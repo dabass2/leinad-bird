@@ -11,14 +11,9 @@ import {
 } from "@pixi/3d";
 import { OrbitCamera } from "@pixi/3d/extras";
 import { Application, extend, useTick } from "@pixi/react";
-import {
-	Assets,
-	type CubeTexture,
-	Matrix,
-	type Texture,
-	type Ticker,
-} from "pixi.js";
+import { Assets, Matrix, type Texture, type Ticker } from "pixi.js";
 import { useEffect, useMemo, useRef, useState } from "react";
+import milkyWayUrl from "#/assets/solar/milky-way.jpg?url";
 import {
 	TEXTURED_PLANETS,
 	type TSolarBody,
@@ -41,7 +36,6 @@ import {
 	sunRadius,
 	type TSolarSettings,
 } from "#/lib/solar/scene";
-import { loadSkybox } from "#/lib/solar/skybox";
 
 extend({ View3D, Container3D, Mesh3D, PointLight });
 
@@ -62,6 +56,11 @@ const DEG = Math.PI / 180;
 /** Axes reach a little past Neptune (30 AU). */
 const AXIS_LENGTH = 40;
 const ORIGIN = { x: 0, y: 0, z: 0 };
+// The Milky Way panorama is in galactic coordinates and, like many such images,
+// mirrored (south at the top), so the sky sphere is flipped in Y and turned so
+// the galaxy meets the planets' orbital plane at its real ~60° angle, from the
+// J2000 directions of the galactic centre and north galactic pole.
+const SKY_ROTATION = { x: -1.05046, y: -0.11121, z: 0.00036 };
 
 type TVec = { x: number; y: number; z: number };
 
@@ -82,7 +81,6 @@ export function SolarCanvas(props: SolarCanvasProps) {
 	const [textures, setTextures] = useState<Record<string, Texture> | null>(
 		null,
 	);
-	const [skybox, setSkybox] = useState<CubeTexture | null>(null);
 	// @pixi/react renders children that change while app.init() is pending
 	// against the uninitialised app (so useTick never starts), so hold the
 	// scene back until init finishes. Cached textures on a revisit hit this.
@@ -91,17 +89,15 @@ export function SolarCanvas(props: SolarCanvasProps) {
 	useEffect(() => {
 		let live = true;
 		Promise.all([
-			Promise.all(
-				SURFACES.map((name) => Assets.load<Texture>(texturePath(name))),
-			),
-			loadSkybox(),
+			...SURFACES.map((name) => Assets.load<Texture>(texturePath(name))),
+			Assets.load<Texture>(milkyWayUrl),
 		])
-			.then(([loaded, sky]) => {
+			.then((loaded) => {
 				if (live) {
-					setTextures(
-						Object.fromEntries(SURFACES.map((n, i) => [n, loaded[i]])),
-					);
-					setSkybox(sky);
+					setTextures({
+						...Object.fromEntries(SURFACES.map((n, i) => [n, loaded[i]])),
+						sky: loaded[SURFACES.length],
+					});
 				}
 			})
 			.catch((err) => console.error("Failed to load solar textures", err));
@@ -132,9 +128,7 @@ export function SolarCanvas(props: SolarCanvasProps) {
 				resolution={window.devicePixelRatio || 1}
 				onInit={() => setReady(true)}
 			>
-				{ready && textures && skybox && (
-					<SolarScene {...props} textures={textures} skybox={skybox} />
-				)}
+				{ready && textures && <SolarScene {...props} textures={textures} />}
 			</Application>
 		</div>
 	);
@@ -142,7 +136,6 @@ export function SolarCanvas(props: SolarCanvasProps) {
 
 interface SolarSceneProps extends SolarCanvasProps {
 	textures: Record<string, Texture>;
-	skybox: CubeTexture;
 }
 
 /** Which bodies to draw: the planets, or the focused body (plus its planet for a moon). */
@@ -164,10 +157,10 @@ function SolarScene({
 	focus,
 	settings,
 	textures,
-	skybox,
 }: SolarSceneProps) {
 	const viewRef = useRef<View3D>(null);
 	const sunRef = useRef<Mesh3D>(null);
+	const skyRef = useRef<Mesh3D>(null);
 	const orbitRef = useRef<OrbitCamera | null>(null);
 	/** Per body: a container that carries position, axial tilt and size. */
 	const [nodes] = useState(() => new Map<string, Container3D>());
@@ -205,6 +198,11 @@ function SolarScene({
 		});
 		return {
 			sun,
+			// Drawn on the inside of the sky sphere; unlit like the sun.
+			sky: new FlatMaterial({
+				baseColorTexture: textures.sky,
+				doubleSided: true,
+			}),
 			lit: build(
 				(o) =>
 					new Material3D({
@@ -355,6 +353,15 @@ function SolarScene({
 			return Math.max(radius, (MIN_BODY_PX * depth) / pxPerUnitAt1);
 		};
 
+		// The sky is a sphere around the camera, just inside the far plane, so it
+		// sits behind everything and never shifts as the camera moves.
+		const sky = skyRef.current;
+		if (sky) {
+			const r = camera.far * 0.9;
+			sky.position.set(camera.position.x, camera.position.y, camera.position.z);
+			sky.scale.set(r, -r, r);
+		}
+
 		const sun = sunRef.current;
 		if (sun) {
 			const r = drawRadius(sunRadius(settings.scale), ORIGIN);
@@ -401,15 +408,17 @@ function SolarScene({
 		};
 
 	return (
-		<pixiView3D
-			ref={viewRef}
-			autoResize
-			camera={{ fov: FOV }}
-			background={skybox}
-		>
+		<pixiView3D ref={viewRef} autoResize camera={{ fov: FOV }}>
 			{settings.realisticLighting && (
 				<pixiPointLight intensity={sunlightIntensity(settings.scale)} />
 			)}
+			<pixiMesh3D
+				ref={skyRef}
+				geometry={sphere}
+				material={materials.sky}
+				rotation={SKY_ROTATION}
+				castShadow={false}
+			/>
 			<pixiMesh3D
 				ref={sunRef}
 				geometry={sphere}
