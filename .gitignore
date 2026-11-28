@@ -15,4 +15,4 @@ test_data.ts
 *.db
 .ds-sync*
 .design-sync*
-ds-bundle*
+ds-bundle*__pycache__
