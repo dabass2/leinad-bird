@@ -1,13 +1,16 @@
-import { Application, extend, useApplication, useTick } from "@pixi/react";
+import "@pixi/react/3d";
 import {
-	Assets,
-	Container,
-	Graphics,
-	Mesh,
-	Texture,
-	type Ticker,
-} from "pixi.js";
-import { type RefObject, useEffect, useRef, useState } from "react";
+	FlatMaterial,
+	Geometry3D,
+	Mesh3D,
+	SphereGeometry,
+	TorusGeometry,
+	View3D,
+} from "@pixi/3d";
+import { OrbitCamera } from "@pixi/3d/extras";
+import { Application, extend, useTick } from "@pixi/react";
+import { Assets, Matrix, type Texture, type Ticker } from "pixi.js";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
 	TEXTURED_PLANETS,
 	type TSolarBody,
@@ -15,59 +18,39 @@ import {
 	texturePath,
 } from "#/lib/solar/bodies";
 import {
-	createProjector,
-	DEFAULT_CAMERA,
+	axialTilt,
+	bodySize,
+	eyeDistance,
 	FRAME_MS,
-	mul,
-	ORBIT_TUBE_DIAMETER,
-	orbitCamera,
-	orbitRing,
-	placeBody,
-	projectSegment,
+	ORBIT_TUBE_RADIUS,
+	orbitAngle,
+	orbitPosition,
+	orbitRadius,
 	SUN_SPIN_PER_FRAME,
-	sunOrientation,
 	sunRadius,
-	type TCamera,
-	type TLayer,
-	type TMat3,
-	type TProjector,
 	type TSolarSettings,
-	type TVec3,
-	zoomCamera,
 } from "#/lib/solar/scene";
-import {
-	createSphereShader,
-	SPHERE_QUAD,
-	type TSphereShader,
-} from "#/lib/solar/sphere-shader";
 
-extend({ Container, Graphics, Mesh });
+extend({ View3D, Mesh3D });
 
 const SURFACES = ["sun", ...TEXTURED_PLANETS] as const;
-const SUN_KEY = "__sun";
-const UNTEXTURED_TINT: [number, number, number] = [0.5, 0.5, 0.5];
+// SphereGeometry maps images mirrored left to right; this flips them back.
+const UNMIRROR = new Matrix(-1, 0, 0, 1, 1, 0);
 const ORBIT_ALPHA = 110 / 255;
-const AXES: [number, TVec3][] = [
-	[0xff0000, [1, 0, 0]],
-	[0xff0000, [-1, 0, 0]],
-	[0x0000ff, [0, 1, 0]],
-	[0x0000ff, [0, -1, 0]],
-	[0x00ff00, [0, 0, 1]],
-	[0x00ff00, [0, 0, -1]],
-];
-const noop = () => {};
+const DEG = Math.PI / 180;
 
 interface SolarCanvasProps {
+	width: number;
+	height: number;
 	planets: TSolarBody[];
 	/** A single body to show instead of the whole system. */
 	focus: TSolarBody | null;
 	settings: TSolarSettings;
 }
 
-/** Pixi renderer for the solar system: drag to orbit, scroll or pinch to zoom. */
+/** @pixi/3d scene: drag to orbit, scroll or pinch to zoom, right-drag to pan. */
 export function SolarCanvas(props: SolarCanvasProps) {
 	const hostRef = useRef<HTMLDivElement>(null);
-	const camera = useRef<TCamera>({ ...DEFAULT_CAMERA });
 	const [textures, setTextures] = useState<Record<string, Texture> | null>(
 		null,
 	);
@@ -92,7 +75,14 @@ export function SolarCanvas(props: SolarCanvasProps) {
 		};
 	}, []);
 
-	useOrbitControls(hostRef, camera);
+	// OrbitCamera listens for the wheel passively, so stop the page scrolling here.
+	useEffect(() => {
+		const el = hostRef.current;
+		if (!el) return;
+		const stop = (e: WheelEvent) => e.preventDefault();
+		el.addEventListener("wheel", stop, { passive: false });
+		return () => el.removeEventListener("wheel", stop);
+	}, []);
 
 	return (
 		<div
@@ -105,275 +95,206 @@ export function SolarCanvas(props: SolarCanvasProps) {
 				antialias
 				autoDensity
 				resolution={window.devicePixelRatio || 1}
-				preference="webgl"
 				onInit={() => setReady(true)}
 			>
-				{ready && textures && (
-					<SolarScene {...props} textures={textures} camera={camera} />
-				)}
+				{ready && textures && <SolarScene {...props} textures={textures} />}
 			</Application>
 		</div>
 	);
 }
 
-/** Pointer drag orbits the camera; wheel and two-finger pinch zoom it. */
-function useOrbitControls(
-	hostRef: RefObject<HTMLDivElement | null>,
-	camera: RefObject<TCamera>,
-) {
-	useEffect(() => {
-		const el = hostRef.current;
-		if (!el) return;
-		const pointers = new Map<number, { x: number; y: number }>();
-		let pinch = 0;
-		const spread = () => {
-			const [a, b] = [...pointers.values()];
-			return Math.hypot(a.x - b.x, a.y - b.y);
-		};
-
-		const down = (e: PointerEvent) => {
-			el.setPointerCapture(e.pointerId);
-			pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-			if (pointers.size === 2) pinch = spread();
-		};
-		const move = (e: PointerEvent) => {
-			const prev = pointers.get(e.pointerId);
-			if (!prev) return;
-			const next = { x: e.clientX, y: e.clientY };
-			pointers.set(e.pointerId, next);
-			if (pointers.size === 1) {
-				orbitCamera(
-					camera.current,
-					next.x - prev.x,
-					next.y - prev.y,
-					Math.min(el.clientWidth, el.clientHeight),
-				);
-			} else if (pointers.size === 2) {
-				const d = spread();
-				if (pinch > 0 && d > 0) zoomCamera(camera.current, pinch / d);
-				pinch = d;
-			}
-		};
-		const up = (e: PointerEvent) => {
-			pointers.delete(e.pointerId);
-			pinch = pointers.size === 2 ? spread() : 0;
-		};
-		const wheel = (e: WheelEvent) => {
-			e.preventDefault();
-			zoomCamera(camera.current, Math.exp(e.deltaY * 0.0005));
-		};
-
-		el.addEventListener("pointerdown", down);
-		el.addEventListener("pointermove", move);
-		el.addEventListener("pointerup", up);
-		el.addEventListener("pointercancel", up);
-		el.addEventListener("wheel", wheel, { passive: false });
-		return () => {
-			el.removeEventListener("pointerdown", down);
-			el.removeEventListener("pointermove", move);
-			el.removeEventListener("pointerup", up);
-			el.removeEventListener("pointercancel", up);
-			el.removeEventListener("wheel", wheel);
-		};
-	}, [hostRef, camera]);
-}
-
-interface TSphereEntry {
-	mesh: Mesh;
-	sphere: TSphereShader;
-}
-
 interface SolarSceneProps extends SolarCanvasProps {
 	textures: Record<string, Texture>;
-	camera: RefObject<TCamera>;
 }
 
 function SolarScene({
+	width,
+	height,
 	planets,
 	focus,
 	settings,
 	textures,
-	camera,
 }: SolarSceneProps) {
-	const { app } = useApplication();
-	const [spheres] = useState(() => new Map<string, TSphereEntry>());
-	const backRef = useRef<Graphics>(null);
-	const frontRef = useRef<Graphics>(null);
+	const viewRef = useRef<View3D>(null);
+	const sunRef = useRef<Mesh3D>(null);
+	const orbitRef = useRef<OrbitCamera | null>(null);
+	const [meshes] = useState(() => new Map<string, Mesh3D>());
+	const [sphere] = useState(
+		() =>
+			new SphereGeometry({ radius: 1, widthSegments: 48, heightSegments: 24 }),
+	);
+	// Unlit, like the p5 version, which never set up lights.
+	const [materials] = useState(
+		(): Record<string, FlatMaterial> => ({
+			...Object.fromEntries(
+				SURFACES.map((name) => [
+					name,
+					new FlatMaterial({
+						baseColorTexture: textures[name],
+						uvTransform: UNMIRROR,
+					}),
+				]),
+			),
+			// p5's fill(128) for bodies without a texture.
+			untextured: new FlatMaterial({ baseColor: 0x808080 }),
+		}),
+	);
 	const sim = useRef({ days: 0, sunSpin: 0 });
+	const eye = eyeDistance(height);
+	const initialEye = useRef(eye);
 
 	const bodies = !focus ? planets : focus.bodyType === "Star" ? [] : [focus];
 
-	const live = useRef({ bodies, settings });
+	const live = useRef({ bodies, settings, width });
 	useEffect(() => {
-		live.current = { bodies, settings };
+		live.current = { bodies, settings, width };
 	});
 
-	useTick((ticker: Ticker) => {
-		const back = backRef.current;
-		const front = frontRef.current;
-		if (!back || !front) return;
-		const { bodies, settings } = live.current;
-		const { width, height } = app.screen;
+	// p5's default camera: on the +z axis looking at the sun, 60° vertical FOV.
+	useEffect(() => {
+		const view = viewRef.current;
+		if (!view) return;
+		const d = initialEye.current;
+		view.camera.position.set(0, 0, d);
+		view.camera.lookAt({ x: 0, y: 0, z: 0 });
+		const orbit = new OrbitCamera({
+			view,
+			autoUpdate: false,
+			// Matches how far p5's orbitControl turned per pixel dragged.
+			rotateSpeed: 0.5,
+			minDistance: d * 0.15,
+			maxDistance: d * 20,
+		});
+		orbitRef.current = orbit;
+		return () => {
+			orbit.destroy();
+			orbitRef.current = null;
+		};
+	}, []);
 
+	useTick((ticker: Ticker) => {
+		const { bodies, settings, width } = live.current;
 		// Advance by real elapsed time so speed doesn't depend on refresh rate
 		// and changing the slider doesn't make planets jump.
 		const frames = Math.min(ticker.deltaMS, 100) / FRAME_MS;
 		sim.current.days += settings.orbitSpeed * frames;
 		sim.current.sunSpin += SUN_SPIN_PER_FRAME * frames;
 
-		const proj = createProjector(camera.current, width, height);
-		const layers: Record<TLayer, Graphics> = { back, front };
-		// Lines sit just behind or just in front of the sun.
-		back.zIndex = -proj.eyeDistance - 0.01;
-		front.zIndex = -proj.eyeDistance + 0.01;
-		back.clear();
-		front.clear();
-
-		if (settings.showAxes) {
-			const extent: TVec3 = [width, height, width];
-			for (const [color, dir] of AXES) {
-				const end: TVec3 = [
-					dir[0] * extent[0],
-					dir[1] * extent[1],
-					dir[2] * extent[2],
-				];
-				const seg = projectSegment(proj, [0, 0, 0], end);
-				if (!seg) continue;
-				layers[seg.layer]
-					.moveTo(...seg.from)
-					.lineTo(...seg.to)
-					.stroke({ width: 1, color });
-			}
+		const sun = sunRef.current;
+		if (sun) {
+			const r = sunRadius(width);
+			sun.scale.set(r, r, r);
+			sun.rotation.y = sim.current.sunSpin * DEG;
 		}
-
-		placeSphere(
-			proj,
-			spheres.get(SUN_KEY),
-			[0, 0, 0],
-			sunRadius(width),
-			sunOrientation(sim.current.sunSpin),
-		);
 
 		for (const body of bodies) {
-			const place = placeBody(body, sim.current.days, settings, width);
-			placeSphere(
-				proj,
-				spheres.get(body.id),
-				place.position,
-				place.size,
-				place.orientation,
-			);
-			if (settings.showOrbits) traceOrbit(proj, layers, place.orbitRadius);
+			const mesh = meshes.get(body.id);
+			if (!mesh) continue;
+			const angle = orbitAngle(body, sim.current.days);
+			const { x, y, z } = orbitPosition(orbitRadius(body, width), angle);
+			const size = bodySize(body, settings, width);
+			mesh.position.set(x, y, z);
+			// p5's y axis points down, so its tilt turns the other way here.
+			mesh.rotation.set(0, angle, -axialTilt(body));
+			mesh.scale.set(size, size, size);
 		}
 
-		if (settings.showOrbits) {
-			const orbitWidth = Math.min(
-				3,
-				Math.max(0.75, ORBIT_TUBE_DIAMETER * proj.scaleAt(proj.eyeDistance)),
-			);
-			for (const g of [back, front]) {
-				g.stroke({ width: orbitWidth, color: 0xffffff, alpha: ORBIT_ALPHA });
-			}
-		}
+		orbitRef.current?.update(ticker);
 	});
 
 	return (
-		<pixiContainer sortableChildren>
-			<pixiGraphics ref={backRef} draw={noop} />
-			<Sphere id={SUN_KEY} texture={textures.sun} spheres={spheres} />
+		<pixiView3D
+			ref={viewRef}
+			autoResize
+			camera={{ fov: 60, near: eye / 10, far: eye * 10 }}
+		>
+			<pixiMesh3D ref={sunRef} geometry={sphere} material={materials.sun} />
 			{bodies.map((body) => {
 				const key = textureKey(body);
 				return (
-					<Sphere
+					<pixiMesh3D
 						key={body.id}
-						id={body.id}
-						texture={key ? textures[key] : Texture.WHITE}
-						tint={key ? undefined : UNTEXTURED_TINT}
-						spheres={spheres}
+						ref={(mesh: Mesh3D | null) => {
+							if (!mesh) return;
+							meshes.set(body.id, mesh);
+							return () => {
+								meshes.delete(body.id);
+							};
+						}}
+						geometry={sphere}
+						material={key ? materials[key] : materials.untextured}
 					/>
 				);
 			})}
-			<pixiGraphics ref={frontRef} draw={noop} />
-		</pixiContainer>
+			{settings.showOrbits &&
+				bodies.map((body) => (
+					<OrbitRing key={body.id} radius={orbitRadius(body, width)} />
+				))}
+			{settings.showAxes && <Axes width={width} height={height} />}
+		</pixiView3D>
 	);
 }
 
-/** Adds an orbit ring's segments to the back/front paths (stroked by the caller). */
-function traceOrbit(
-	proj: TProjector,
-	layers: Record<TLayer, Graphics>,
-	radius: number,
-) {
-	const ends: Record<TLayer, [number, number] | null> = {
-		back: null,
-		front: null,
-	};
-	const ring = orbitRing(radius);
-	for (let i = 0; i < ring.length - 1; i++) {
-		const seg = projectSegment(proj, ring[i], ring[i + 1]);
-		if (!seg) {
-			ends.back = ends.front = null;
-			continue;
-		}
-		const g = layers[seg.layer];
-		const end = ends[seg.layer];
-		if (!end || end[0] !== seg.from[0] || end[1] !== seg.from[1]) {
-			g.moveTo(...seg.from);
-		}
-		g.lineTo(...seg.to);
-		ends[seg.layer] = seg.to;
-	}
-}
+const ringMaterial = () =>
+	new FlatMaterial({
+		baseColor: 0xffffff,
+		alpha: ORBIT_ALPHA,
+		alphaMode: "blend",
+	});
 
-function placeSphere(
-	proj: TProjector,
-	entry: TSphereEntry | undefined,
-	position: TVec3,
-	radius: number,
-	orientation: TMat3,
-) {
-	if (!entry) return;
-	const { mesh, sphere } = entry;
-	const center = proj.project(position);
-	if (!center) {
-		mesh.visible = false;
-		return;
-	}
-	const radiusPx = radius * proj.scaleAt(center.depth);
-	mesh.visible = true;
-	mesh.position.set(center.x, center.y);
-	mesh.scale.set(radiusPx);
-	mesh.zIndex = -center.depth;
-	sphere.update(mul(proj.view, orientation), radiusPx);
-}
-
-interface SphereProps {
-	id: string;
-	texture: Texture;
-	tint?: [number, number, number];
-	spheres: Map<string, TSphereEntry>;
-}
-
-/** A textured sphere impostor; the scene's ticker positions it every frame. */
-function Sphere({ id, texture, tint, spheres }: SphereProps) {
-	const [sphere] = useState(() => createSphereShader(texture, tint));
-	const meshRef = useRef<Mesh>(null);
-
-	useEffect(() => {
-		const mesh = meshRef.current;
-		if (!mesh) return;
-		spheres.set(id, { mesh, sphere });
-		return () => {
-			spheres.delete(id);
-		};
-	}, [id, sphere, spheres]);
-
+/** p5's torus(r, 1): a thin ring in the orbital (XZ) plane. */
+function OrbitRing({ radius }: { radius: number }) {
+	const [material] = useState(ringMaterial);
+	const geometry = useMemo(
+		() =>
+			new TorusGeometry({
+				radius,
+				tube: ORBIT_TUBE_RADIUS,
+				tubularSegments: 128,
+				radialSegments: 24,
+			}),
+		[radius],
+	);
+	useEffect(() => () => geometry.destroy(), [geometry]);
 	return (
-		<pixiMesh
-			ref={meshRef}
-			geometry={SPHERE_QUAD}
-			shader={sphere.shader}
-			visible={false}
-		/>
+		<pixiMesh3D geometry={geometry} material={material} castShadow={false} />
 	);
+}
+
+const AXIS_COLORS = [0xff0000, 0x0000ff, 0x00ff00] as const;
+
+/** Red x, blue y and green z lines through the sun, sized to the canvas like p5's. */
+function Axes({ width, height }: { width: number; height: number }) {
+	const [axisMaterials] = useState(() =>
+		AXIS_COLORS.map((color) => new FlatMaterial({ baseColor: color })),
+	);
+	const geometries = useMemo(
+		() =>
+			[
+				[-width, 0, 0, width, 0, 0],
+				[0, -height, 0, 0, height, 0],
+				[0, 0, -width, 0, 0, width],
+			].map(
+				(line) =>
+					new Geometry3D({
+						positions: new Float32Array(line),
+						topology: "line-list",
+					}),
+			),
+		[width, height],
+	);
+	useEffect(
+		() => () => {
+			for (const g of geometries) g.destroy();
+		},
+		[geometries],
+	);
+	return geometries.map((geometry, i) => (
+		<pixiMesh3D
+			key={i}
+			geometry={geometry}
+			material={axisMaterials[i]}
+			castShadow={false}
+		/>
+	));
 }
