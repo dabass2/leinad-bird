@@ -5,7 +5,7 @@ import { SolarCanvas } from "#/components/solar/SolarCanvas";
 import { SolarControls } from "#/components/solar/SolarControls";
 import { useViewportSize } from "#/hooks/useViewportSize";
 import { planetsByDistance, type TSolarBody } from "#/lib/solar/bodies";
-import { DEFAULT_SOLAR_SETTINGS } from "#/lib/solar/sketch";
+import { DEFAULT_SOLAR_SETTINGS } from "#/lib/solar/scene";
 import { HEADER_FOOTER_CHROME_PX } from "#/lib/typers-settings";
 
 export const Route = createFileRoute("/solar/")({
@@ -22,18 +22,12 @@ function Solar() {
 	const planets = planetsByDistance(bodies);
 	const [settings, setSettings] = useState(DEFAULT_SOLAR_SETTINGS);
 	const [focus, setFocus] = useState<TSolarBody | null>(null);
-	const { width, height } = useViewportSize(HEADER_FOOTER_CHROME_PX);
+	const { height } = useViewportSize(HEADER_FOOTER_CHROME_PX);
 
 	return (
 		<main className="relative overflow-hidden bg-black" style={{ height }}>
 			<h1 className="sr-only">Solar System Simulation</h1>
-			<SolarCanvas
-				width={width}
-				height={height}
-				planets={planets}
-				focus={focus}
-				settings={settings}
-			/>
+			<SolarCanvas planets={planets} focus={focus} settings={settings} />
 			<SolarControls
 				settings={settings}
 				onSettingsChange={setSettings}

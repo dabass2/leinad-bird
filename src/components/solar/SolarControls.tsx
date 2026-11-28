@@ -5,7 +5,7 @@ import { Label } from "#/components/ui/label";
 import { Slider } from "#/components/ui/slider";
 import { Switch } from "#/components/ui/switch";
 import { bodyLabel, type TSolarBody } from "#/lib/solar/bodies";
-import { ORBIT_SPEED_MAX, type TSolarSettings } from "#/lib/solar/sketch";
+import { ORBIT_SPEED_MAX, type TSolarSettings } from "#/lib/solar/scene";
 import { ObjectBrowser } from "./ObjectBrowser";
 
 interface SolarControlsProps {
