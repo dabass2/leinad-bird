@@ -133,31 +133,53 @@ function SolarScene({
 		() =>
 			new SphereGeometry({ radius: 1, widthSegments: 48, heightSegments: 24 }),
 	);
-	// The sun is the only light source: it stays unlit (it glows), and
-	// everything else is a matte surface lit by the point light inside it.
+	// Two sets of planet materials, swapped by the "Realistic lighting" toggle:
+	// - lit: matte surfaces lit only by the point light inside the sun, so each
+	//   planet has a day side and a night side;
+	// - flat: unlit, the original p5 look where every body shows at full colour.
+	// The sun is always unlit, so it reads as glowing either way.
 	const [materials] = useState(() => {
-		const lit = (options: ConstructorParameters<typeof Material3D>[0]) =>
-			new Material3D({ ...options, roughness: 1, metallic: 0 });
-		return {
-			sun: new FlatMaterial({
-				baseColorTexture: textures.sun,
-				uvTransform: UNMIRROR,
-			}),
+		const sun = new FlatMaterial({
+			baseColorTexture: textures.sun,
+			uvTransform: UNMIRROR,
+		});
+		const build = (
+			make: (options: {
+				baseColorTexture?: Texture;
+				baseColor?: number;
+			}) => FlatMaterial | Material3D,
+		): Record<string, FlatMaterial | Material3D> => ({
 			...Object.fromEntries(
 				TEXTURED_PLANETS.map((name) => [
 					name,
-					lit({ baseColorTexture: textures[name], uvTransform: UNMIRROR }),
+					make({ baseColorTexture: textures[name] }),
 				]),
 			),
 			// p5's fill(128) for bodies without a texture.
-			untextured: lit({ baseColor: 0x808080 }),
-		} as Record<string, FlatMaterial | Material3D>;
+			untextured: make({ baseColor: 0x808080 }),
+		});
+		return {
+			sun,
+			lit: build(
+				(o) =>
+					new Material3D({
+						...o,
+						uvTransform: UNMIRROR,
+						roughness: 1,
+						metallic: 0,
+					}),
+			),
+			flat: build((o) => new FlatMaterial({ ...o, uvTransform: UNMIRROR })),
+		};
 	});
 	const sim = useRef({ days: 0, sunSpin: 0 });
 	const eye = eyeDistance(height);
 	const initialEye = useRef(eye);
 
 	const bodies = !focus ? planets : focus.bodyType === "Star" ? [] : [focus];
+	const planetMaterials = settings.realisticLighting
+		? materials.lit
+		: materials.flat;
 
 	const live = useRef({ bodies, settings, width });
 	useEffect(() => {
@@ -222,7 +244,9 @@ function SolarScene({
 			autoResize
 			camera={{ fov: 60, near: eye / 10, far: eye * 10 }}
 		>
-			<pixiPointLight intensity={sunlightIntensity(width)} />
+			{settings.realisticLighting && (
+				<pixiPointLight intensity={sunlightIntensity(width)} />
+			)}
 			<pixiMesh3D
 				ref={sunRef}
 				geometry={sphere}
@@ -242,7 +266,7 @@ function SolarScene({
 							};
 						}}
 						geometry={sphere}
-						material={key ? materials[key] : materials.untextured}
+						material={planetMaterials[key ?? "untextured"]}
 					/>
 				);
 			})}

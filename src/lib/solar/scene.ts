@@ -14,6 +14,8 @@ export interface TSolarSettings {
 	toScale: boolean;
 	showOrbits: boolean;
 	showAxes: boolean;
+	/** Lit only by the sun (day and night sides) vs. the original flat glow. */
+	realisticLighting: boolean;
 }
 
 export const DEFAULT_SOLAR_SETTINGS: TSolarSettings = {
@@ -21,6 +23,7 @@ export const DEFAULT_SOLAR_SETTINGS: TSolarSettings = {
 	toScale: true,
 	showOrbits: false,
 	showAxes: false,
+	realisticLighting: true,
 };
 
 export const ORBIT_SPEED_MAX = 1825;

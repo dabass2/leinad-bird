@@ -21,6 +21,7 @@ const TOGGLES = [
 	["toScale", "To scale"],
 	["showOrbits", "Show orbits"],
 	["showAxes", "Show axes"],
+	["realisticLighting", "Realistic lighting"],
 ] as const;
 
 export function SolarControls({
