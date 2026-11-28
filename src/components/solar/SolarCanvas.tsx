@@ -1,5 +1,6 @@
 import "@pixi/react/3d";
 import {
+	Container3D,
 	FlatMaterial,
 	Geometry3D,
 	Material3D,
@@ -18,6 +19,7 @@ import {
 	textureKey,
 	texturePath,
 } from "#/lib/solar/bodies";
+import { bandRadii, RINGS, type TRingBand } from "#/lib/solar/rings";
 import {
 	axialTilt,
 	bodyPosition,
@@ -32,8 +34,9 @@ import {
 	sunRadius,
 	type TSolarSettings,
 } from "#/lib/solar/scene";
+import { createStarfield } from "#/lib/solar/starfield";
 
-extend({ View3D, Mesh3D, PointLight });
+extend({ View3D, Container3D, Mesh3D, PointLight });
 
 // The dev server only serves files under /src to requests marked as images or
 // scripts, and pixi's default fetch()-in-a-worker texture loader isn't, so it
@@ -147,8 +150,12 @@ function SolarScene({
 	const viewRef = useRef<View3D>(null);
 	const sunRef = useRef<Mesh3D>(null);
 	const orbitRef = useRef<OrbitCamera | null>(null);
-	const [meshes] = useState(() => new Map<string, Mesh3D>());
-	const [rings] = useState(() => new Map<string, Mesh3D>());
+	/** Per body: a container that carries position, axial tilt and size. */
+	const [nodes] = useState(() => new Map<string, Container3D>());
+	/** Per body: the sphere inside it, which spins about the tilted axis. */
+	const [spheres] = useState(() => new Map<string, Mesh3D>());
+	const [orbitLines] = useState(() => new Map<string, Mesh3D>());
+	const [starfield] = useState(createStarfield);
 	const [sphere] = useState(
 		() =>
 			new SphereGeometry({ radius: 1, widthSegments: 48, heightSegments: 24 }),
@@ -339,15 +346,20 @@ function SolarScene({
 
 		for (const body of shown) {
 			const at = bodyPosition(body, days, byId, settings.scale);
-			const mesh = meshes.get(body.id);
-			if (mesh) {
+			const node = nodes.get(body.id);
+			if (node) {
 				const r = drawRadius(bodyRadius(body, settings.scale), at);
-				mesh.position.set(at.x, at.y, at.z);
-				// p5's y axis points down, so its tilt turns the other way here.
-				mesh.rotation.set(0, orbitAngle(body, days), -axialTilt(body));
-				mesh.scale.set(r, r, r);
+				node.position.set(at.x, at.y, at.z);
+				// The axis keeps a fixed direction in space as the planet orbits, so
+				// the rings (which share the node) open and close over the year.
+				// p5's y axis pointed down, so its tilt turns the other way here.
+				node.rotation.set(0, 0, -axialTilt(body));
+				node.scale.set(r, r, r);
 			}
-			const ring = rings.get(body.id);
+			// The original sim spun each body once per orbit; keep that, about
+			// the tilted axis.
+			spheres.get(body.id)?.rotation.set(0, orbitAngle(body, days), 0);
+			const ring = orbitLines.get(body.id);
 			if (ring) {
 				const parent = parentOf(body, byId);
 				const centre = parent
@@ -361,16 +373,22 @@ function SolarScene({
 	});
 
 	const register =
-		(map: Map<string, Mesh3D>, id: string) => (mesh: Mesh3D | null) => {
-			if (!mesh) return;
-			map.set(id, mesh);
+		<T,>(map: Map<string, T>, id: string) =>
+		(node: T | null) => {
+			if (!node) return;
+			map.set(id, node);
 			return () => {
 				map.delete(id);
 			};
 		};
 
 	return (
-		<pixiView3D ref={viewRef} autoResize camera={{ fov: FOV }}>
+		<pixiView3D
+			ref={viewRef}
+			autoResize
+			camera={{ fov: FOV }}
+			background={starfield}
+		>
 			{settings.realisticLighting && (
 				<pixiPointLight intensity={sunlightIntensity(settings.scale)} />
 			)}
@@ -381,20 +399,94 @@ function SolarScene({
 				castShadow={false}
 			/>
 			{shown.map((body) => (
-				<pixiMesh3D
-					key={body.id}
-					ref={register(meshes, body.id)}
-					geometry={sphere}
-					material={planetMaterials[textureKey(body) ?? "untextured"]}
-				/>
+				<pixiContainer3D key={body.id} ref={register(nodes, body.id)}>
+					<pixiMesh3D
+						ref={register(spheres, body.id)}
+						geometry={sphere}
+						material={planetMaterials[textureKey(body) ?? "untextured"]}
+					/>
+					{RINGS[body.id] && (
+						<PlanetRings
+							bands={RINGS[body.id]}
+							planetRadiusKm={body.equaRadius}
+							realisticLighting={settings.realisticLighting}
+						/>
+					)}
+				</pixiContainer3D>
 			))}
 			{settings.showOrbits &&
 				shown.map((body) => (
-					<OrbitLine key={body.id} ref={register(rings, body.id)} />
+					<OrbitLine key={body.id} ref={register(orbitLines, body.id)} />
 				))}
 			{settings.showAxes && <Axes />}
 		</pixiView3D>
 	);
+}
+
+const RING_SEGMENTS = 256;
+
+/** A flat annulus in the XZ plane (the planet's equator), facing +Y. */
+function annulus(inner: number, outer: number) {
+	const positions = new Float32Array((RING_SEGMENTS + 1) * 2 * 3);
+	const normals = new Float32Array((RING_SEGMENTS + 1) * 2 * 3);
+	const indices = new Uint32Array(RING_SEGMENTS * 6);
+	for (let i = 0; i <= RING_SEGMENTS; i++) {
+		const a = (i / RING_SEGMENTS) * Math.PI * 2;
+		const sin = Math.sin(a);
+		const cos = Math.cos(a);
+		positions.set(
+			[inner * sin, 0, inner * cos, outer * sin, 0, outer * cos],
+			i * 6,
+		);
+		normals.set([0, 1, 0, 0, 1, 0], i * 6);
+	}
+	for (let i = 0; i < RING_SEGMENTS; i++) {
+		const a = i * 2;
+		// Counter-clockwise seen from +Y; the material is double-sided anyway.
+		indices.set([a, a + 2, a + 1, a + 1, a + 2, a + 3], i * 6);
+	}
+	return new Geometry3D({ positions, normals, indices });
+}
+
+/**
+ * A planet's rings, in units of the planet's radius so they scale with it.
+ * Each band is a translucent annulus; lit by the sun when realistic lighting
+ * is on, flat otherwise, like the planets.
+ */
+function PlanetRings({
+	bands,
+	planetRadiusKm,
+	realisticLighting,
+}: {
+	bands: TRingBand[];
+	planetRadiusKm: number;
+	realisticLighting: boolean;
+}) {
+	const [parts] = useState(() =>
+		bands.map((band) => {
+			const { inner, outer } = bandRadii(band, planetRadiusKm);
+			const look = {
+				baseColor: band.color,
+				alpha: band.opacity,
+				alphaMode: "blend" as const,
+				doubleSided: true,
+			};
+			return {
+				name: band.name,
+				geometry: annulus(inner, outer),
+				lit: new Material3D({ ...look, roughness: 1, metallic: 0 }),
+				flat: new FlatMaterial(look),
+			};
+		}),
+	);
+	return parts.map((part) => (
+		<pixiMesh3D
+			key={part.name}
+			geometry={part.geometry}
+			material={realisticLighting ? part.lit : part.flat}
+			castShadow={false}
+		/>
+	));
 }
 
 const ORBIT_SEGMENTS = 512;
