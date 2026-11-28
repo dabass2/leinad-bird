@@ -28,7 +28,7 @@ import {
 	orbitRadius,
 	parentOf,
 	SUN_SPIN_PER_SECOND,
-	SUNLIGHT_INTENSITY,
+	sunlightIntensity,
 	sunRadius,
 	type TSolarSettings,
 } from "#/lib/solar/scene";
@@ -238,7 +238,7 @@ function SolarScene({
 		const view = viewRef.current;
 		const orbit = orbitRef.current;
 		if (!view || !orbit) return;
-		const { focus, byId } = live.current;
+		const { focus, byId, settings } = live.current;
 		if (!focus) {
 			orbit.target.set(0, 0, 0);
 			view.camera.position.set(
@@ -252,9 +252,11 @@ function SolarScene({
 		const at =
 			focus.bodyType === "Star"
 				? ORIGIN
-				: bodyPosition(focus, sim.current.days, byId);
+				: bodyPosition(focus, sim.current.days, byId, settings.scale);
 		const distance =
-			focus.bodyType === "Star" ? sunRadius() * 8 : bodyRadius(focus) * 12;
+			focus.bodyType === "Star"
+				? sunRadius(settings.scale) * 8
+				: bodyRadius(focus, settings.scale) * 12;
 		// Look from the sunward side, a little above and to one side, so the
 		// lit face is in view.
 		const sunward =
@@ -290,7 +292,7 @@ function SolarScene({
 		// Follow the focused body: shift the camera and its target by however
 		// far the body moved, keeping the user's angle and zoom.
 		if (focus && focus.bodyType !== "Star") {
-			const at = bodyPosition(focus, days, byId);
+			const at = bodyPosition(focus, days, byId, settings.scale);
 			const prev = followed.current;
 			const d = { x: at.x - prev.x, y: at.y - prev.y, z: at.z - prev.z };
 			orbit.target.set(
@@ -330,16 +332,16 @@ function SolarScene({
 
 		const sun = sunRef.current;
 		if (sun) {
-			const r = drawRadius(sunRadius(), ORIGIN);
+			const r = drawRadius(sunRadius(settings.scale), ORIGIN);
 			sun.scale.set(r, r, r);
 			sun.rotation.y = sim.current.sunSpin * DEG;
 		}
 
 		for (const body of shown) {
-			const at = bodyPosition(body, days, byId);
+			const at = bodyPosition(body, days, byId, settings.scale);
 			const mesh = meshes.get(body.id);
 			if (mesh) {
-				const r = drawRadius(bodyRadius(body), at);
+				const r = drawRadius(bodyRadius(body, settings.scale), at);
 				mesh.position.set(at.x, at.y, at.z);
 				// p5's y axis points down, so its tilt turns the other way here.
 				mesh.rotation.set(0, orbitAngle(body, days), -axialTilt(body));
@@ -348,8 +350,12 @@ function SolarScene({
 			const ring = rings.get(body.id);
 			if (ring) {
 				const parent = parentOf(body, byId);
-				const centre = parent ? bodyPosition(parent, days, byId) : ORIGIN;
+				const centre = parent
+					? bodyPosition(parent, days, byId, settings.scale)
+					: ORIGIN;
+				const radius = orbitRadius(body, byId, settings.scale);
 				ring.position.set(centre.x, centre.y, centre.z);
+				ring.scale.set(radius, radius, radius);
 			}
 		}
 	});
@@ -366,7 +372,7 @@ function SolarScene({
 	return (
 		<pixiView3D ref={viewRef} autoResize camera={{ fov: FOV }}>
 			{settings.realisticLighting && (
-				<pixiPointLight intensity={SUNLIGHT_INTENSITY} />
+				<pixiPointLight intensity={sunlightIntensity(settings.scale)} />
 			)}
 			<pixiMesh3D
 				ref={sunRef}
@@ -384,11 +390,7 @@ function SolarScene({
 			))}
 			{settings.showOrbits &&
 				shown.map((body) => (
-					<OrbitLine
-						key={body.id}
-						ref={register(rings, body.id)}
-						radius={orbitRadius(body, byId)}
-					/>
+					<OrbitLine key={body.id} ref={register(rings, body.id)} />
 				))}
 			{settings.showAxes && <Axes />}
 		</pixiView3D>
@@ -397,12 +399,13 @@ function SolarScene({
 
 const ORBIT_SEGMENTS = 512;
 
-/** A 1px circle of the given radius in the orbital (XZ) plane. */
+/**
+ * A 1px unit circle in the orbital (XZ) plane; the scene scales and moves it
+ * to each orbit every frame, so the scale slider never rebuilds geometry.
+ */
 function OrbitLine({
-	radius,
 	ref,
 }: {
-	radius: number;
 	ref: (mesh: Mesh3D | null) => (() => void) | undefined;
 }) {
 	const [material] = useState(
@@ -413,21 +416,13 @@ function OrbitLine({
 				alphaMode: "blend",
 			}),
 	);
-	// Orbit radii are fixed in AU, so each line is built once.
 	const [geometry] = useState(() => {
 		const positions = new Float32Array(ORBIT_SEGMENTS * 6);
 		for (let i = 0; i < ORBIT_SEGMENTS; i++) {
 			const a = (i / ORBIT_SEGMENTS) * Math.PI * 2;
 			const b = ((i + 1) / ORBIT_SEGMENTS) * Math.PI * 2;
 			positions.set(
-				[
-					radius * Math.sin(a),
-					0,
-					radius * Math.cos(a),
-					radius * Math.sin(b),
-					0,
-					radius * Math.cos(b),
-				],
+				[Math.sin(a), 0, Math.cos(a), Math.sin(b), 0, Math.cos(b)],
 				i * 6,
 			);
 		}

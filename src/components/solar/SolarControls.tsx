@@ -102,6 +102,22 @@ export function SolarControls({
 							/>
 						</div>
 
+						<div className="flex flex-col gap-2.5">
+							<Label id={`${id}-scale`}>Scale</Label>
+							<Slider
+								aria-labelledby={`${id}-scale`}
+								min={0}
+								max={1}
+								step={0.01}
+								value={[settings.scale]}
+								onValueChange={([scale]) => set({ scale })}
+							/>
+							<div className="flex justify-between text-xs text-white/60">
+								<span>Real</span>
+								<span>Original</span>
+							</div>
+						</div>
+
 						{TOGGLES.map(([key, label]) => (
 							<div key={key} className="flex items-center justify-between">
 								<Label htmlFor={`${id}-${key}`}>{label}</Label>

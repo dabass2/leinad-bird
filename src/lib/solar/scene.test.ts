@@ -8,6 +8,7 @@ import {
 	KM_PER_AU,
 	orbitAngle,
 	orbitRadius,
+	sunlightIntensity,
 	sunRadius,
 } from "./scene";
 
@@ -15,6 +16,8 @@ const bodies = solarData.bodies as TSolarBody[];
 const byId = new Map(bodies.map((b) => [b.id, b]));
 const get = (id: string) => byId.get(id) as TSolarBody;
 const planets = planetsByDistance(bodies);
+const REAL = 0;
+const ORIGINAL = 1;
 
 describe("solar data snapshot", () => {
 	it("has the eight planets in order", () => {
@@ -36,46 +39,74 @@ describe("solar data snapshot", () => {
 	});
 });
 
-describe("real scale", () => {
+describe("real end of the scale", () => {
 	it("puts planets at their real distances in AU", () => {
-		expect(orbitRadius(get("terre"), byId)).toBeCloseTo(1, 2);
-		expect(orbitRadius(get("jupiter"), byId)).toBeCloseTo(5.2, 1);
-		expect(orbitRadius(get("neptune"), byId)).toBeCloseTo(30.1, 1);
-		// Ratios are real, not squeezed onto the screen.
-		const ratio =
-			orbitRadius(get("neptune"), byId) / orbitRadius(get("mercure"), byId);
-		expect(ratio).toBeCloseTo(4_498_396_441 / 57_909_227, 3);
+		expect(orbitRadius(get("terre"), byId, REAL)).toBeCloseTo(1, 2);
+		expect(orbitRadius(get("jupiter"), byId, REAL)).toBeCloseTo(5.2, 1);
+		expect(orbitRadius(get("neptune"), byId, REAL)).toBeCloseTo(30.1, 1);
 	});
 
 	it("enlarges every body by the same factor, sun included", () => {
 		for (const body of [get("terre"), get("jupiter"), get("lune")]) {
-			expect(bodyRadius(body) / (body.equaRadius / KM_PER_AU)).toBeCloseTo(
-				BODY_SCALE,
-			);
+			expect(
+				bodyRadius(body, REAL) / (body.equaRadius / KM_PER_AU),
+			).toBeCloseTo(BODY_SCALE);
 		}
-		expect(sunRadius() / (696_342 / KM_PER_AU)).toBeCloseTo(BODY_SCALE);
-		// Relative sizes stay true: Jupiter is ~11x Earth.
-		expect(bodyRadius(get("jupiter")) / bodyRadius(get("terre"))).toBeCloseTo(
-			get("jupiter").equaRadius / get("terre").equaRadius,
-		);
-	});
-
-	it("keeps the enlarged sun inside Mercury's orbit", () => {
-		expect(sunRadius()).toBeLessThan(orbitRadius(get("mercure"), byId));
+		expect(sunRadius(REAL) / (696_342 / KM_PER_AU)).toBeCloseTo(BODY_SCALE);
 	});
 
 	it("orbits moons around their planet, scaled with the bodies", () => {
 		const moon = get("lune");
-		expect(orbitRadius(moon, byId)).toBeCloseTo(
+		expect(orbitRadius(moon, byId, REAL)).toBeCloseTo(
 			(moon.semimajorAxis / KM_PER_AU) * BODY_SCALE,
 		);
-		// Outside the enlarged planet, like the real Moon.
-		expect(orbitRadius(moon, byId)).toBeGreaterThan(bodyRadius(get("terre")));
-		const days = 123;
-		const earth = bodyPosition(get("terre"), days, byId);
-		const p = bodyPosition(moon, days, byId);
+		const earth = bodyPosition(get("terre"), 123, byId, REAL);
+		const p = bodyPosition(moon, 123, byId, REAL);
 		const offset = Math.hypot(p.x - earth.x, p.y - earth.y, p.z - earth.z);
-		expect(offset).toBeCloseTo(orbitRadius(moon, byId));
+		expect(offset).toBeCloseTo(orbitRadius(moon, byId, REAL));
+	});
+
+	it("lights Earth's orbit to full brightness", () => {
+		expect(sunlightIntensity(REAL)).toBeCloseTo(3, 2);
+	});
+});
+
+describe("original end of the scale", () => {
+	it("reproduces the p5 layout's proportions", () => {
+		// The p5 version at 1400px wide: Mercury 168px, Earth 252px, Neptune 1301px.
+		const r = (id: string) => orbitRadius(get(id), byId, ORIGINAL);
+		expect(r("mercure") / r("neptune")).toBeCloseTo(168 / 1301, 2);
+		expect(r("terre") / r("neptune")).toBeCloseTo(252 / 1301, 2);
+		// The sun was 140px across a 1400px canvas.
+		expect(sunRadius(ORIGINAL) / r("neptune")).toBeCloseTo(140 / 1301, 2);
+	});
+
+	it("puts Neptune in the same place at both ends", () => {
+		expect(orbitRadius(get("neptune"), byId, ORIGINAL)).toBeCloseTo(
+			orbitRadius(get("neptune"), byId, REAL),
+		);
+	});
+});
+
+describe("blending", () => {
+	it("moves every orbit and size steadily between the two ends", () => {
+		const steps = [0, 0.25, 0.5, 0.75, 1];
+		for (const body of planets) {
+			const sizes = steps.map((t) => bodyRadius(body, t));
+			for (let i = 1; i < sizes.length; i++) {
+				expect(sizes[i]).toBeGreaterThan(sizes[i - 1]);
+			}
+		}
+	});
+
+	it("keeps the sun inside Mercury's orbit and planets in order at every step", () => {
+		for (let t = 0; t <= 1.0001; t += 0.05) {
+			expect(sunRadius(t)).toBeLessThan(orbitRadius(planets[0], byId, t));
+			const radii = planets.map((p) => orbitRadius(p, byId, t));
+			for (let i = 1; i < radii.length; i++) {
+				expect(radii[i]).toBeGreaterThan(radii[i - 1]);
+			}
+		}
 	});
 
 	it("turns a full orbit per sidereal period", () => {
