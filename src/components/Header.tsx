@@ -44,6 +44,13 @@ export default function Header() {
 					>
 						Games
 					</Link>
+					<Link
+						to="/solar"
+						className="nav-link"
+						activeProps={{ className: "nav-link is-active" }}
+					>
+						Solar
+					</Link>
 				</div>
 
 				<div className="order-2 ml-auto flex items-center sm:order-3">
