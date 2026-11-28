@@ -22,15 +22,15 @@ function Solar() {
 	const planets = planetsByDistance(bodies);
 	const [settings, setSettings] = useState(DEFAULT_SOLAR_SETTINGS);
 	const [focus, setFocus] = useState<TSolarBody | null>(null);
-	const { width, height } = useViewportSize(HEADER_FOOTER_CHROME_PX);
+	const { height } = useViewportSize(HEADER_FOOTER_CHROME_PX);
 
 	return (
 		<main className="relative overflow-hidden bg-black" style={{ height }}>
 			<h1 className="sr-only">Solar System Simulation</h1>
 			<SolarCanvas
-				width={width}
 				height={height}
 				planets={planets}
+				bodies={bodies}
 				focus={focus}
 				settings={settings}
 			/>

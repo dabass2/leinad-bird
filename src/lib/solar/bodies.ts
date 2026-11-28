@@ -33,20 +33,6 @@ export const TEXTURED_PLANETS = [
 	"neptune",
 ] as const;
 
-// Orbits are squeezed onto the screen, so each planet gets its own multiplier
-// to keep the inner ones from piling up on the sun.
-export const PLANET_ORBIT_ZOOM: Record<string, number> = {
-	mercury: 0.4,
-	venus: 0.5,
-	earth: 0.6,
-	mars: 0.7,
-	jupiter: 1.1,
-	saturn: 1.6,
-	uranus: 2.2,
-	neptune: 2.9,
-};
-export const DEFAULT_ORBIT_ZOOM = 3;
-
 // Bundled through Vite so they ship as hashed files under /assets/ with the
 // rest of the build. Don't move them to public/solar: in production,
 // /solar/* is routed to the legacy Vue app, so those URLs never reach bird.

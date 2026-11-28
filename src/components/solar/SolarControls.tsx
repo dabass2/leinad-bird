@@ -5,7 +5,7 @@ import { Label } from "#/components/ui/label";
 import { Slider } from "#/components/ui/slider";
 import { Switch } from "#/components/ui/switch";
 import { bodyLabel, type TSolarBody } from "#/lib/solar/bodies";
-import { ORBIT_SPEED_MAX, type TSolarSettings } from "#/lib/solar/scene";
+import { DAYS_PER_SECOND_MAX, type TSolarSettings } from "#/lib/solar/scene";
 import { ObjectBrowser } from "./ObjectBrowser";
 
 interface SolarControlsProps {
@@ -18,7 +18,6 @@ interface SolarControlsProps {
 }
 
 const TOGGLES = [
-	["toScale", "To scale"],
 	["showOrbits", "Show orbits"],
 	["showAxes", "Show axes"],
 	["realisticLighting", "Realistic lighting"],
@@ -90,16 +89,16 @@ export function SolarControls({
 							<div className="flex items-baseline justify-between">
 								<Label id={`${id}-speed`}>Orbital speed</Label>
 								<span className="text-xs tabular-nums text-white/60">
-									{settings.orbitSpeed} days/frame
+									{settings.daysPerSecond} days/s
 								</span>
 							</div>
 							<Slider
 								aria-labelledby={`${id}-speed`}
 								min={0}
-								max={ORBIT_SPEED_MAX}
+								max={DAYS_PER_SECOND_MAX}
 								step={1}
-								value={[settings.orbitSpeed]}
-								onValueChange={([orbitSpeed]) => set({ orbitSpeed })}
+								value={[settings.daysPerSecond]}
+								onValueChange={([daysPerSecond]) => set({ daysPerSecond })}
 							/>
 						</div>
 

@@ -2,23 +2,23 @@ import { describe, expect, it } from "vitest";
 import solarData from "#/data/solar-bodies.json";
 import { groupBodies, planetsByDistance, type TSolarBody } from "./bodies";
 import {
-	bodySize,
-	DEFAULT_SOLAR_SETTINGS,
-	eyeDistance,
+	BODY_SCALE,
+	bodyPosition,
+	bodyRadius,
+	KM_PER_AU,
 	orbitAngle,
-	orbitPosition,
 	orbitRadius,
-	sunlightIntensity,
 	sunRadius,
 } from "./scene";
 
 const bodies = solarData.bodies as TSolarBody[];
-const W = 1400;
-const byId = (id: string) => bodies.find((b) => b.id === id) as TSolarBody;
+const byId = new Map(bodies.map((b) => [b.id, b]));
+const get = (id: string) => byId.get(id) as TSolarBody;
+const planets = planetsByDistance(bodies);
 
 describe("solar data snapshot", () => {
 	it("has the eight planets in order", () => {
-		expect(planetsByDistance(bodies).map((b) => b.englishName)).toEqual([
+		expect(planets.map((b) => b.englishName)).toEqual([
 			"Mercury",
 			"Venus",
 			"Earth",
@@ -36,48 +36,52 @@ describe("solar data snapshot", () => {
 	});
 });
 
-describe("simulation rules (kept from the p5 version)", () => {
-	it("uses p5's default camera distance", () => {
-		expect(eyeDistance(750)).toBeCloseTo(375 / Math.tan(Math.PI / 6));
+describe("real scale", () => {
+	it("puts planets at their real distances in AU", () => {
+		expect(orbitRadius(get("terre"), byId)).toBeCloseTo(1, 2);
+		expect(orbitRadius(get("jupiter"), byId)).toBeCloseTo(5.2, 1);
+		expect(orbitRadius(get("neptune"), byId)).toBeCloseTo(30.1, 1);
+		// Ratios are real, not squeezed onto the screen.
+		const ratio =
+			orbitRadius(get("neptune"), byId) / orbitRadius(get("mercure"), byId);
+		expect(ratio).toBeCloseTo(4_498_396_441 / 57_909_227, 3);
 	});
 
-	it("keeps planets outside the sun and in order", () => {
-		const radii = planetsByDistance(bodies).map((b) => orbitRadius(b, W));
-		expect(radii[0]).toBeGreaterThan(sunRadius(W));
-		for (let i = 1; i < radii.length; i++) {
-			expect(radii[i]).toBeGreaterThan(radii[i - 1]);
+	it("enlarges every body by the same factor, sun included", () => {
+		for (const body of [get("terre"), get("jupiter"), get("lune")]) {
+			expect(bodyRadius(body) / (body.equaRadius / KM_PER_AU)).toBeCloseTo(
+				BODY_SCALE,
+			);
 		}
+		expect(sunRadius() / (696_342 / KM_PER_AU)).toBeCloseTo(BODY_SCALE);
+		// Relative sizes stay true: Jupiter is ~11x Earth.
+		expect(bodyRadius(get("jupiter")) / bodyRadius(get("terre"))).toBeCloseTo(
+			get("jupiter").equaRadius / get("terre").equaRadius,
+		);
 	});
 
-	it("turns one degree per orbital period of days, like p5", () => {
-		const earth = byId("terre");
-		expect(orbitAngle(earth, earth.sideralOrbit * 90)).toBeCloseTo(Math.PI / 2);
-		const p = orbitPosition(100, Math.PI / 2);
-		expect(p.x).toBeCloseTo(100);
-		expect(p.z).toBeCloseTo(0);
+	it("keeps the enlarged sun inside Mercury's orbit", () => {
+		expect(sunRadius()).toBeLessThan(orbitRadius(get("mercure"), byId));
 	});
 
-	it("doesn't produce NaN for bodies with no orbital period", () => {
+	it("orbits moons around their planet, scaled with the bodies", () => {
+		const moon = get("lune");
+		expect(orbitRadius(moon, byId)).toBeCloseTo(
+			(moon.semimajorAxis / KM_PER_AU) * BODY_SCALE,
+		);
+		// Outside the enlarged planet, like the real Moon.
+		expect(orbitRadius(moon, byId)).toBeGreaterThan(bodyRadius(get("terre")));
+		const days = 123;
+		const earth = bodyPosition(get("terre"), days, byId);
+		const p = bodyPosition(moon, days, byId);
+		const offset = Math.hypot(p.x - earth.x, p.y - earth.y, p.z - earth.z);
+		expect(offset).toBeCloseTo(orbitRadius(moon, byId));
+	});
+
+	it("turns a full orbit per sidereal period", () => {
+		const earth = get("terre");
+		expect(orbitAngle(earth, earth.sideralOrbit)).toBeCloseTo(Math.PI * 2);
 		const still = bodies.find((b) => !b.sideralOrbit) as TSolarBody;
 		expect(orbitAngle(still, 1000)).toBe(0);
-	});
-
-	it("sizes bodies to scale or not", () => {
-		const earth = byId("terre");
-		expect(bodySize(earth, DEFAULT_SOLAR_SETTINGS, W)).toBeCloseTo(
-			earth.equaRadius * 0.0008,
-		);
-		const tiny = bodySize(byId("io"), DEFAULT_SOLAR_SETTINGS, W);
-		expect(tiny).toBeGreaterThanOrEqual(1.5);
-		const notToScale = { ...DEFAULT_SOLAR_SETTINGS, toScale: false };
-		expect(bodySize(earth, notToScale, W)).toBeGreaterThan(10);
-	});
-
-	it("lights Earth's orbit to full brightness, falling off with distance", () => {
-		const ps = planetsByDistance(bodies);
-		const light = (b: TSolarBody) =>
-			sunlightIntensity(W) / orbitRadius(b, W) ** 2;
-		expect(light(byId("terre"))).toBeCloseTo(3);
-		expect(light(ps[0])).toBeGreaterThan(light(ps[7]));
 	});
 });

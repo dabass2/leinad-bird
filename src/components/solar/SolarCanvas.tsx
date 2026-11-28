@@ -6,7 +6,6 @@ import {
 	Mesh3D,
 	PointLight,
 	SphereGeometry,
-	TorusGeometry,
 	View3D,
 } from "@pixi/3d";
 import { OrbitCamera } from "@pixi/3d/extras";
@@ -21,15 +20,15 @@ import {
 } from "#/lib/solar/bodies";
 import {
 	axialTilt,
-	bodySize,
-	eyeDistance,
-	FRAME_MS,
-	ORBIT_TUBE_RADIUS,
+	bodyPosition,
+	bodyRadius,
+	MIN_BODY_PX,
+	OVERVIEW_CAMERA,
 	orbitAngle,
-	orbitPosition,
 	orbitRadius,
-	SUN_SPIN_PER_FRAME,
-	sunlightIntensity,
+	parentOf,
+	SUN_SPIN_PER_SECOND,
+	SUNLIGHT_INTENSITY,
 	sunRadius,
 	type TSolarSettings,
 } from "#/lib/solar/scene";
@@ -47,13 +46,21 @@ const SURFACES = ["sun", ...TEXTURED_PLANETS] as const;
 // SphereGeometry maps images mirrored left to right; this flips them back.
 const UNMIRROR = new Matrix(-1, 0, 0, 1, 1, 0);
 const ORBIT_ALPHA = 110 / 255;
+const FOV = 60;
 const DEG = Math.PI / 180;
+/** Axes reach a little past Neptune (30 AU). */
+const AXIS_LENGTH = 40;
+const ORIGIN = { x: 0, y: 0, z: 0 };
+
+type TVec = { x: number; y: number; z: number };
 
 interface SolarCanvasProps {
-	width: number;
 	height: number;
+	/** The eight planets, shown in the overview. */
 	planets: TSolarBody[];
-	/** A single body to show instead of the whole system. */
+	/** Every body, for looking up a moon's planet. */
+	bodies: TSolarBody[];
+	/** A single body to fly to and follow instead of the whole system. */
 	focus: TSolarBody | null;
 	settings: TSolarSettings;
 }
@@ -117,10 +124,22 @@ interface SolarSceneProps extends SolarCanvasProps {
 	textures: Record<string, Texture>;
 }
 
+/** Which bodies to draw: the planets, or the focused body (plus its planet for a moon). */
+function shownBodies(
+	planets: TSolarBody[],
+	focus: TSolarBody | null,
+	byId: ReadonlyMap<string, TSolarBody>,
+) {
+	if (!focus) return planets;
+	if (focus.bodyType === "Star") return [];
+	const parent = parentOf(focus, byId);
+	return parent ? [parent, focus] : [focus];
+}
+
 function SolarScene({
-	width,
 	height,
 	planets,
+	bodies,
 	focus,
 	settings,
 	textures,
@@ -129,6 +148,7 @@ function SolarScene({
 	const sunRef = useRef<Mesh3D>(null);
 	const orbitRef = useRef<OrbitCamera | null>(null);
 	const [meshes] = useState(() => new Map<string, Mesh3D>());
+	const [rings] = useState(() => new Map<string, Mesh3D>());
 	const [sphere] = useState(
 		() =>
 			new SphereGeometry({ radius: 1, widthSegments: 48, heightSegments: 24 }),
@@ -173,33 +193,36 @@ function SolarScene({
 		};
 	});
 	const sim = useRef({ days: 0, sunSpin: 0 });
-	const eye = eyeDistance(height);
-	const initialEye = useRef(eye);
+	/** Where the followed body was last frame, to move the camera with it. */
+	const followed = useRef<TVec>(ORIGIN);
 
-	const bodies = !focus ? planets : focus.bodyType === "Star" ? [] : [focus];
+	const byId = useMemo(() => new Map(bodies.map((b) => [b.id, b])), [bodies]);
+	const shown = shownBodies(planets, focus, byId);
 	const planetMaterials = settings.realisticLighting
 		? materials.lit
 		: materials.flat;
 
-	const live = useRef({ bodies, settings, width });
+	const live = useRef({ shown, settings, focus, byId, height });
 	useEffect(() => {
-		live.current = { bodies, settings, width };
+		live.current = { shown, settings, focus, byId, height };
 	});
 
-	// p5's default camera: on the +z axis looking at the sun, 60° vertical FOV.
 	useEffect(() => {
 		const view = viewRef.current;
 		if (!view) return;
-		const d = initialEye.current;
-		view.camera.position.set(0, 0, d);
-		view.camera.lookAt({ x: 0, y: 0, z: 0 });
+		view.camera.position.set(
+			OVERVIEW_CAMERA.x,
+			OVERVIEW_CAMERA.y,
+			OVERVIEW_CAMERA.z,
+		);
+		view.camera.lookAt(ORIGIN);
 		const orbit = new OrbitCamera({
 			view,
 			autoUpdate: false,
 			// Matches how far p5's orbitControl turned per pixel dragged.
 			rotateSpeed: 0.5,
-			minDistance: d * 0.15,
-			maxDistance: d * 20,
+			minDistance: 1e-5,
+			maxDistance: 5000,
 		});
 		orbitRef.current = orbit;
 		return () => {
@@ -208,44 +231,142 @@ function SolarScene({
 		};
 	}, []);
 
+	// Fly to the focused body (or back to the overview) when the focus changes.
+	const focusId = focus?.id ?? null;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: runs only when the focused body changes; it reads the latest state from `live`.
+	useEffect(() => {
+		const view = viewRef.current;
+		const orbit = orbitRef.current;
+		if (!view || !orbit) return;
+		const { focus, byId } = live.current;
+		if (!focus) {
+			orbit.target.set(0, 0, 0);
+			view.camera.position.set(
+				OVERVIEW_CAMERA.x,
+				OVERVIEW_CAMERA.y,
+				OVERVIEW_CAMERA.z,
+			);
+			followed.current = ORIGIN;
+			return;
+		}
+		const at =
+			focus.bodyType === "Star"
+				? ORIGIN
+				: bodyPosition(focus, sim.current.days, byId);
+		const distance =
+			focus.bodyType === "Star" ? sunRadius() * 8 : bodyRadius(focus) * 12;
+		// Look from the sunward side, a little above and to one side, so the
+		// lit face is in view.
+		const sunward =
+			Math.hypot(at.x, at.z) > 0 ? { x: -at.x, z: -at.z } : { x: 0, z: 1 };
+		const len = Math.hypot(sunward.x, sunward.z);
+		const dir = {
+			x: sunward.x / len + (sunward.z / len) * 0.6,
+			y: 0.35,
+			z: sunward.z / len - (sunward.x / len) * 0.6,
+		};
+		const dirLen = Math.hypot(dir.x, dir.y, dir.z);
+		orbit.target.set(at.x, at.y, at.z);
+		view.camera.position.set(
+			at.x + (dir.x / dirLen) * distance,
+			at.y + (dir.y / dirLen) * distance,
+			at.z + (dir.z / dirLen) * distance,
+		);
+		followed.current = at;
+	}, [focusId]);
+
 	useTick((ticker: Ticker) => {
-		const { bodies, settings, width } = live.current;
-		// Advance by real elapsed time so speed doesn't depend on refresh rate
-		// and changing the slider doesn't make planets jump.
-		const frames = Math.min(ticker.deltaMS, 100) / FRAME_MS;
-		sim.current.days += settings.orbitSpeed * frames;
-		sim.current.sunSpin += SUN_SPIN_PER_FRAME * frames;
+		const view = viewRef.current;
+		const orbit = orbitRef.current;
+		if (!view || !orbit) return;
+		const { shown, settings, focus, byId, height } = live.current;
+		const camera = view.camera;
+
+		const seconds = Math.min(ticker.deltaMS, 100) / 1000;
+		sim.current.days += settings.daysPerSecond * seconds;
+		sim.current.sunSpin += SUN_SPIN_PER_SECOND * seconds;
+		const days = sim.current.days;
+
+		// Follow the focused body: shift the camera and its target by however
+		// far the body moved, keeping the user's angle and zoom.
+		if (focus && focus.bodyType !== "Star") {
+			const at = bodyPosition(focus, days, byId);
+			const prev = followed.current;
+			const d = { x: at.x - prev.x, y: at.y - prev.y, z: at.z - prev.z };
+			orbit.target.set(
+				orbit.target.x + d.x,
+				orbit.target.y + d.y,
+				orbit.target.z + d.z,
+			);
+			camera.position.set(
+				camera.position.x + d.x,
+				camera.position.y + d.y,
+				camera.position.z + d.z,
+			);
+			followed.current = at;
+		}
+		orbit.update(ticker);
+
+		// The scene spans a moon's radius to ~1,000 AU, so keep the depth range
+		// relative to how far out the camera is.
+		const distance = Math.hypot(
+			camera.position.x - orbit.target.x,
+			camera.position.y - orbit.target.y,
+			camera.position.z - orbit.target.z,
+		);
+		camera.near = Math.max(distance * 1e-3, 1e-7);
+		camera.far = distance + 3000;
+
+		// Bodies never shrink below MIN_BODY_PX on screen.
+		const pxPerUnitAt1 = height / 2 / Math.tan((FOV / 2) * DEG);
+		const drawRadius = (radius: number, at: TVec) => {
+			const depth = Math.hypot(
+				camera.position.x - at.x,
+				camera.position.y - at.y,
+				camera.position.z - at.z,
+			);
+			return Math.max(radius, (MIN_BODY_PX * depth) / pxPerUnitAt1);
+		};
 
 		const sun = sunRef.current;
 		if (sun) {
-			const r = sunRadius(width);
+			const r = drawRadius(sunRadius(), ORIGIN);
 			sun.scale.set(r, r, r);
 			sun.rotation.y = sim.current.sunSpin * DEG;
 		}
 
-		for (const body of bodies) {
+		for (const body of shown) {
+			const at = bodyPosition(body, days, byId);
 			const mesh = meshes.get(body.id);
-			if (!mesh) continue;
-			const angle = orbitAngle(body, sim.current.days);
-			const { x, y, z } = orbitPosition(orbitRadius(body, width), angle);
-			const size = bodySize(body, settings, width);
-			mesh.position.set(x, y, z);
-			// p5's y axis points down, so its tilt turns the other way here.
-			mesh.rotation.set(0, angle, -axialTilt(body));
-			mesh.scale.set(size, size, size);
+			if (mesh) {
+				const r = drawRadius(bodyRadius(body), at);
+				mesh.position.set(at.x, at.y, at.z);
+				// p5's y axis points down, so its tilt turns the other way here.
+				mesh.rotation.set(0, orbitAngle(body, days), -axialTilt(body));
+				mesh.scale.set(r, r, r);
+			}
+			const ring = rings.get(body.id);
+			if (ring) {
+				const parent = parentOf(body, byId);
+				const centre = parent ? bodyPosition(parent, days, byId) : ORIGIN;
+				ring.position.set(centre.x, centre.y, centre.z);
+			}
 		}
-
-		orbitRef.current?.update(ticker);
 	});
 
+	const register =
+		(map: Map<string, Mesh3D>, id: string) => (mesh: Mesh3D | null) => {
+			if (!mesh) return;
+			map.set(id, mesh);
+			return () => {
+				map.delete(id);
+			};
+		};
+
 	return (
-		<pixiView3D
-			ref={viewRef}
-			autoResize
-			camera={{ fov: 60, near: eye / 10, far: eye * 10 }}
-		>
+		<pixiView3D ref={viewRef} autoResize camera={{ fov: FOV }}>
 			{settings.realisticLighting && (
-				<pixiPointLight intensity={sunlightIntensity(width)} />
+				<pixiPointLight intensity={SUNLIGHT_INTENSITY} />
 			)}
 			<pixiMesh3D
 				ref={sunRef}
@@ -253,91 +374,97 @@ function SolarScene({
 				material={materials.sun}
 				castShadow={false}
 			/>
-			{bodies.map((body) => {
-				const key = textureKey(body);
-				return (
-					<pixiMesh3D
-						key={body.id}
-						ref={(mesh: Mesh3D | null) => {
-							if (!mesh) return;
-							meshes.set(body.id, mesh);
-							return () => {
-								meshes.delete(body.id);
-							};
-						}}
-						geometry={sphere}
-						material={planetMaterials[key ?? "untextured"]}
-					/>
-				);
-			})}
+			{shown.map((body) => (
+				<pixiMesh3D
+					key={body.id}
+					ref={register(meshes, body.id)}
+					geometry={sphere}
+					material={planetMaterials[textureKey(body) ?? "untextured"]}
+				/>
+			))}
 			{settings.showOrbits &&
-				bodies.map((body) => (
-					<OrbitRing key={body.id} radius={orbitRadius(body, width)} />
+				shown.map((body) => (
+					<OrbitLine
+						key={body.id}
+						ref={register(rings, body.id)}
+						radius={orbitRadius(body, byId)}
+					/>
 				))}
-			{settings.showAxes && <Axes width={width} height={height} />}
+			{settings.showAxes && <Axes />}
 		</pixiView3D>
 	);
 }
 
-const ringMaterial = () =>
-	new FlatMaterial({
-		baseColor: 0xffffff,
-		alpha: ORBIT_ALPHA,
-		alphaMode: "blend",
-	});
+const ORBIT_SEGMENTS = 512;
 
-/** p5's torus(r, 1): a thin ring in the orbital (XZ) plane. */
-function OrbitRing({ radius }: { radius: number }) {
-	const [material] = useState(ringMaterial);
-	const geometry = useMemo(
+/** A 1px circle of the given radius in the orbital (XZ) plane. */
+function OrbitLine({
+	radius,
+	ref,
+}: {
+	radius: number;
+	ref: (mesh: Mesh3D | null) => (() => void) | undefined;
+}) {
+	const [material] = useState(
 		() =>
-			new TorusGeometry({
-				radius,
-				tube: ORBIT_TUBE_RADIUS,
-				tubularSegments: 128,
-				radialSegments: 24,
+			new FlatMaterial({
+				baseColor: 0xffffff,
+				alpha: ORBIT_ALPHA,
+				alphaMode: "blend",
 			}),
-		[radius],
 	);
-	useEffect(() => () => geometry.destroy(), [geometry]);
+	// Orbit radii are fixed in AU, so each line is built once.
+	const [geometry] = useState(() => {
+		const positions = new Float32Array(ORBIT_SEGMENTS * 6);
+		for (let i = 0; i < ORBIT_SEGMENTS; i++) {
+			const a = (i / ORBIT_SEGMENTS) * Math.PI * 2;
+			const b = ((i + 1) / ORBIT_SEGMENTS) * Math.PI * 2;
+			positions.set(
+				[
+					radius * Math.sin(a),
+					0,
+					radius * Math.cos(a),
+					radius * Math.sin(b),
+					0,
+					radius * Math.cos(b),
+				],
+				i * 6,
+			);
+		}
+		return new Geometry3D({ positions, topology: "line-list" });
+	});
 	return (
-		<pixiMesh3D geometry={geometry} material={material} castShadow={false} />
+		<pixiMesh3D
+			ref={ref}
+			geometry={geometry}
+			material={material}
+			castShadow={false}
+		/>
 	);
 }
 
 const AXIS_COLORS = [0xff0000, 0x0000ff, 0x00ff00] as const;
 
-/** Red x, blue y and green z lines through the sun, sized to the canvas like p5's. */
-function Axes({ width, height }: { width: number; height: number }) {
-	const [axisMaterials] = useState(() =>
-		AXIS_COLORS.map((color) => new FlatMaterial({ baseColor: color })),
+/** Red x, blue y and green z lines through the sun. */
+function Axes() {
+	const [parts] = useState(() =>
+		[
+			[-AXIS_LENGTH, 0, 0, AXIS_LENGTH, 0, 0],
+			[0, -AXIS_LENGTH, 0, 0, AXIS_LENGTH, 0],
+			[0, 0, -AXIS_LENGTH, 0, 0, AXIS_LENGTH],
+		].map((line, i) => ({
+			geometry: new Geometry3D({
+				positions: new Float32Array(line),
+				topology: "line-list",
+			}),
+			material: new FlatMaterial({ baseColor: AXIS_COLORS[i] }),
+		})),
 	);
-	const geometries = useMemo(
-		() =>
-			[
-				[-width, 0, 0, width, 0, 0],
-				[0, -height, 0, 0, height, 0],
-				[0, 0, -width, 0, 0, width],
-			].map(
-				(line) =>
-					new Geometry3D({
-						positions: new Float32Array(line),
-						topology: "line-list",
-					}),
-			),
-		[width, height],
-	);
-	useEffect(
-		() => () => {
-			for (const g of geometries) g.destroy();
-		},
-		[geometries],
-	);
-	return geometries.map((geometry, i) => (
+	return parts.map(({ geometry, material }, i) => (
 		<pixiMesh3D
 			key={i}
 			geometry={geometry}
-			material={axisMaterials[i]}
+			material={material}
 			castShadow={false}
 		/>
 	));
