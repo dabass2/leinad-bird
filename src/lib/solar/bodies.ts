@@ -47,8 +47,20 @@ export const PLANET_ORBIT_ZOOM: Record<string, number> = {
 };
 export const DEFAULT_ORBIT_ZOOM = 3;
 
-export const texturePath = (name: string) =>
-	`${import.meta.env.BASE_URL}solar/${name}.webp`;
+// Bundled through Vite so they ship as hashed files under /assets/ with the
+// rest of the build. Don't move them to public/solar: in production,
+// /solar/* is routed to the legacy Vue app, so those URLs never reach bird.
+const TEXTURE_URLS = import.meta.glob<string>("../../assets/solar/*.webp", {
+	eager: true,
+	query: "?url",
+	import: "default",
+});
+
+export const texturePath = (name: string) => {
+	const url = TEXTURE_URLS[`../../assets/solar/${name}.webp`];
+	if (!url) throw new Error(`No solar texture named "${name}"`);
+	return url;
+};
 
 export const bodyLabel = (body: TSolarBody) => body.englishName || body.id;
 
