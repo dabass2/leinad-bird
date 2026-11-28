@@ -56,11 +56,12 @@ const DEG = Math.PI / 180;
 /** Axes reach a little past Neptune (30 AU). */
 const AXIS_LENGTH = 40;
 const ORIGIN = { x: 0, y: 0, z: 0 };
-// The Milky Way panorama is in galactic coordinates and, like many such images,
-// mirrored (south at the top), so the sky sphere is flipped in Y and turned so
-// the galaxy meets the planets' orbital plane at its real ~60° angle, from the
-// J2000 directions of the galactic centre and north galactic pole.
-const SKY_ROTATION = { x: -1.05046, y: -0.11121, z: 0.00036 };
+// How many times the sky image repeats across the sphere in each direction.
+// Stretched once around 360°, a 2000px panorama gives ~5.6px per degree while
+// the screen shows ~12.5px per degree, so stars come out blocky. Three repeats
+// draw it slightly smaller than 1:1, like a photo viewer fitting the image;
+// mirrored repeats avoid visible seams.
+const SKY_TILES = 3;
 
 type TVec = { x: number; y: number; z: number };
 
@@ -199,10 +200,21 @@ function SolarScene({
 		return {
 			sun,
 			// Drawn on the inside of the sky sphere; unlit like the sun.
-			sky: new FlatMaterial({
-				baseColorTexture: textures.sky,
-				doubleSided: true,
-			}),
+			sky: (() => {
+				const source = textures.sky.source;
+				source.style.addressMode = "mirror-repeat";
+				source.style.mipmapFilter = "linear";
+				source.style.update();
+				// Repeated 3x the image is drawn slightly smaller than 1:1, so it
+				// needs mipmaps or faint stars shimmer as the camera moves.
+				source.autoGenerateMipmaps = true;
+				source.updateMipmaps();
+				return new FlatMaterial({
+					baseColorTexture: textures.sky,
+					uvTransform: new Matrix().scale(SKY_TILES, SKY_TILES),
+					doubleSided: true,
+				});
+			})(),
 			lit: build(
 				(o) =>
 					new Material3D({
@@ -359,7 +371,7 @@ function SolarScene({
 		if (sky) {
 			const r = camera.far * 0.9;
 			sky.position.set(camera.position.x, camera.position.y, camera.position.z);
-			sky.scale.set(r, -r, r);
+			sky.scale.set(r, r, r);
 		}
 
 		const sun = sunRef.current;
@@ -416,7 +428,6 @@ function SolarScene({
 				ref={skyRef}
 				geometry={sphere}
 				material={materials.sky}
-				rotation={SKY_ROTATION}
 				castShadow={false}
 			/>
 			<pixiMesh3D
