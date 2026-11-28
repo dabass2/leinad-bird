@@ -9,7 +9,7 @@ import { DEFAULT_SOLAR_SETTINGS } from "#/lib/solar/scene";
 import { HEADER_FOOTER_CHROME_PX } from "#/lib/typers-settings";
 
 export const Route = createFileRoute("/solar/")({
-	// Snapshot of GET /rest/bodies; refresh with scripts/fetch-solar-bodies.mjs.
+	// Snapshot of GET /rest/bodies from the Solar System OpenData API.
 	loader: async () =>
 		(await import("#/data/solar-bodies.json")).default.bodies as TSolarBody[],
 	pendingComponent: Loading,

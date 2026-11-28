@@ -1,9 +1,8 @@
 import { Assets, CubeTexture, type Texture } from "pixi.js";
 
-// The Milky Way skybox: six cube-map faces built from an equirectangular
-// panorama by scripts/build-skybox.py (which also rotates it so the galaxy
-// crosses the planets' orbits at its real angle). Bundled through Vite, like
-// the planet textures, so they're served from /assets/ in production.
+// The Milky Way skybox: six cube-map faces, rotated so the galaxy crosses the
+// planets' orbits at its real angle. Bundled through Vite, like the planet
+// textures, so they're served from /assets/ in production.
 const FACE_URLS = import.meta.glob<string>("../../assets/solar/skybox/*.webp", {
 	eager: true,
 	query: "?url",
