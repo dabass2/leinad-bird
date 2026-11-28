@@ -1,9 +1,9 @@
 // Planetary rings. The Solar System OpenData API has no ring data, so these
 // are hand-entered from NASA's planetary ring fact sheets
 // (nssdc.gsfc.nasa.gov/planetary/factsheet/*ringfact.html): distances are km
-// from the planet's centre. Colours and opacities are approximations of how
-// each system looks in spacecraft images: Saturn's bright icy rings, Uranus's
-// very dark narrow rings, and the faint dusty rings of Jupiter and Neptune.
+// from the planet's centre. Saturn uses a ring texture; the others are flat
+// colours approximating spacecraft images: Uranus's very dark narrow rings and
+// the faint dusty rings of Jupiter and Neptune.
 
 export interface TRingBand {
 	name: string;
@@ -12,6 +12,12 @@ export interface TRingBand {
 	color: number;
 	/** 0..1; how much light the band blocks. */
 	opacity: number;
+	/**
+	 * A texture under src/assets/solar/ that runs radially from innerKm (left
+	 * edge) to outerKm (right edge); its alpha is the ring's opacity, and
+	 * `color` and `opacity` then tint it.
+	 */
+	texture?: string;
 }
 
 /**
@@ -25,54 +31,16 @@ export const MIN_BAND_WIDTH = 0.004;
 export const RINGS: Record<string, TRingBand[]> = {
 	saturne: [
 		{
-			name: "D",
-			innerKm: 66_900,
-			outerKm: 74_510,
-			color: 0x7d7262,
-			opacity: 0.08,
-		},
-		{
-			name: "C",
-			innerKm: 74_658,
-			outerKm: 92_000,
-			color: 0x9a8e7b,
-			opacity: 0.3,
-		},
-		{
-			name: "B",
-			innerKm: 92_000,
-			outerKm: 117_580,
-			color: 0xd9c9a7,
-			opacity: 0.9,
-		},
-		{
-			name: "Cassini Division",
-			innerKm: 117_580,
-			outerKm: 122_170,
-			color: 0x6e6455,
-			opacity: 0.12,
-		},
-		{
-			name: "A",
-			innerKm: 122_170,
-			outerKm: 133_409,
-			color: 0xc8b796,
-			opacity: 0.65,
-		},
-		// The Encke gap (133,409-133,745 km) is left empty.
-		{
-			name: "A (outer)",
-			innerKm: 133_745,
-			outerKm: 136_775,
-			color: 0xc2b190,
-			opacity: 0.55,
-		},
-		{
-			name: "F",
-			innerKm: 140_130,
-			outerKm: 140_230,
-			color: 0xbfb197,
-			opacity: 0.5,
+			// The texture's span was fitted to its features (C ring inner edge,
+			// B ring inner edge, Cassini Division, A ring outer edge at 74,658,
+			// 92,000, 117,580 and 136,775 km): ~35 km per pixel, every feature
+			// within 550 km. Its faint outer tail lands on the F ring (140,180).
+			name: "Main rings",
+			innerKm: 70_460,
+			outerKm: 140_572,
+			color: 0xffffff,
+			opacity: 1,
+			texture: "saturn-rings",
 		},
 	],
 	jupiter: [

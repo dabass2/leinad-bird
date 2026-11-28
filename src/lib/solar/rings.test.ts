@@ -41,12 +41,24 @@ describe("rings", () => {
 		expect(outer - inner).toBeCloseTo(MIN_BAND_WIDTH);
 	});
 
-	it("keeps Saturn's main rings inside Mimas's orbit", () => {
-		const outerA = Math.max(
-			...RINGS.saturne
-				.filter((b) => b.name.startsWith("A"))
-				.map((b) => b.outerKm),
-		);
-		expect(outerA).toBeLessThan(byId.get("mimas")?.semimajorAxis as number);
+	it("keeps Saturn's rings inside Mimas's orbit", () => {
+		const outer = Math.max(...RINGS.saturne.map((b) => b.outerKm));
+		expect(outer).toBeLessThan(byId.get("mimas")?.semimajorAxis as number);
+	});
+
+	it("maps Saturn's ring texture onto the real ring radii", () => {
+		const [ring] = RINGS.saturne;
+		expect(ring.texture).toBe("saturn-rings");
+		// Texture pixel (of 2000) where each feature was measured, vs its radius.
+		const kmAt = (px: number) =>
+			ring.innerKm + ((ring.outerKm - ring.innerKm) * px) / 2000;
+		for (const [px, km] of [
+			[110, 74_658], // C ring inner edge
+			[630, 92_000], // B ring inner edge
+			[1340, 117_580], // Cassini Division
+			[1890, 136_775], // A ring outer edge
+		]) {
+			expect(Math.abs(kmAt(px) - km)).toBeLessThan(600);
+		}
 	});
 });

@@ -11,7 +11,13 @@ import {
 } from "@pixi/3d";
 import { OrbitCamera } from "@pixi/3d/extras";
 import { Application, extend, useTick } from "@pixi/react";
-import { Assets, Matrix, type Texture, type Ticker } from "pixi.js";
+import {
+	Assets,
+	type CubeTexture,
+	Matrix,
+	type Texture,
+	type Ticker,
+} from "pixi.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
 	TEXTURED_PLANETS,
@@ -30,11 +36,12 @@ import {
 	orbitRadius,
 	parentOf,
 	SUN_SPIN_PER_SECOND,
+	sunlightFraction,
 	sunlightIntensity,
 	sunRadius,
 	type TSolarSettings,
 } from "#/lib/solar/scene";
-import { createStarfield } from "#/lib/solar/starfield";
+import { loadSkybox } from "#/lib/solar/skybox";
 
 extend({ View3D, Container3D, Mesh3D, PointLight });
 
@@ -45,7 +52,8 @@ if (import.meta.env.DEV) {
 	Assets.setPreferences({ preferCreateImageBitmap: false });
 }
 
-const SURFACES = ["sun", ...TEXTURED_PLANETS] as const;
+// Ring textures load alongside the planet surfaces.
+const SURFACES = ["sun", ...TEXTURED_PLANETS, "saturn-rings"] as const;
 // SphereGeometry maps images mirrored left to right; this flips them back.
 const UNMIRROR = new Matrix(-1, 0, 0, 1, 1, 0);
 const ORBIT_ALPHA = 110 / 255;
@@ -74,6 +82,7 @@ export function SolarCanvas(props: SolarCanvasProps) {
 	const [textures, setTextures] = useState<Record<string, Texture> | null>(
 		null,
 	);
+	const [skybox, setSkybox] = useState<CubeTexture | null>(null);
 	// @pixi/react renders children that change while app.init() is pending
 	// against the uninitialised app (so useTick never starts), so hold the
 	// scene back until init finishes. Cached textures on a revisit hit this.
@@ -81,12 +90,18 @@ export function SolarCanvas(props: SolarCanvasProps) {
 
 	useEffect(() => {
 		let live = true;
-		Promise.all(SURFACES.map((name) => Assets.load<Texture>(texturePath(name))))
-			.then((loaded) => {
+		Promise.all([
+			Promise.all(
+				SURFACES.map((name) => Assets.load<Texture>(texturePath(name))),
+			),
+			loadSkybox(),
+		])
+			.then(([loaded, sky]) => {
 				if (live) {
 					setTextures(
 						Object.fromEntries(SURFACES.map((n, i) => [n, loaded[i]])),
 					);
+					setSkybox(sky);
 				}
 			})
 			.catch((err) => console.error("Failed to load solar textures", err));
@@ -117,7 +132,9 @@ export function SolarCanvas(props: SolarCanvasProps) {
 				resolution={window.devicePixelRatio || 1}
 				onInit={() => setReady(true)}
 			>
-				{ready && textures && <SolarScene {...props} textures={textures} />}
+				{ready && textures && skybox && (
+					<SolarScene {...props} textures={textures} skybox={skybox} />
+				)}
 			</Application>
 		</div>
 	);
@@ -125,6 +142,7 @@ export function SolarCanvas(props: SolarCanvasProps) {
 
 interface SolarSceneProps extends SolarCanvasProps {
 	textures: Record<string, Texture>;
+	skybox: CubeTexture;
 }
 
 /** Which bodies to draw: the planets, or the focused body (plus its planet for a moon). */
@@ -146,6 +164,7 @@ function SolarScene({
 	focus,
 	settings,
 	textures,
+	skybox,
 }: SolarSceneProps) {
 	const viewRef = useRef<View3D>(null);
 	const sunRef = useRef<Mesh3D>(null);
@@ -155,7 +174,6 @@ function SolarScene({
 	/** Per body: the sphere inside it, which spins about the tilted axis. */
 	const [spheres] = useState(() => new Map<string, Mesh3D>());
 	const [orbitLines] = useState(() => new Map<string, Mesh3D>());
-	const [starfield] = useState(createStarfield);
 	const [sphere] = useState(
 		() =>
 			new SphereGeometry({ radius: 1, widthSegments: 48, heightSegments: 24 }),
@@ -387,7 +405,7 @@ function SolarScene({
 			ref={viewRef}
 			autoResize
 			camera={{ fov: FOV }}
-			background={starfield}
+			background={skybox}
 		>
 			{settings.realisticLighting && (
 				<pixiPointLight intensity={sunlightIntensity(settings.scale)} />
@@ -409,7 +427,15 @@ function SolarScene({
 						<PlanetRings
 							bands={RINGS[body.id]}
 							planetRadiusKm={body.equaRadius}
-							realisticLighting={settings.realisticLighting}
+							brightness={
+								settings.realisticLighting
+									? sunlightFraction(
+											orbitRadius(body, byId, settings.scale),
+											settings.scale,
+										)
+									: 1
+							}
+							textures={textures}
 						/>
 					)}
 				</pixiContainer3D>
@@ -429,6 +455,9 @@ const RING_SEGMENTS = 256;
 function annulus(inner: number, outer: number) {
 	const positions = new Float32Array((RING_SEGMENTS + 1) * 2 * 3);
 	const normals = new Float32Array((RING_SEGMENTS + 1) * 2 * 3);
+	// u runs from the inner edge (0) to the outer edge (1), so a texture
+	// strip maps radially.
+	const uvs = new Float32Array((RING_SEGMENTS + 1) * 2 * 2);
 	const indices = new Uint32Array(RING_SEGMENTS * 6);
 	for (let i = 0; i <= RING_SEGMENTS; i++) {
 		const a = (i / RING_SEGMENTS) * Math.PI * 2;
@@ -439,51 +468,77 @@ function annulus(inner: number, outer: number) {
 			i * 6,
 		);
 		normals.set([0, 1, 0, 0, 1, 0], i * 6);
+		uvs.set([0, 0.5, 1, 0.5], i * 4);
 	}
 	for (let i = 0; i < RING_SEGMENTS; i++) {
 		const a = i * 2;
 		// Counter-clockwise seen from +Y; the material is double-sided anyway.
 		indices.set([a, a + 2, a + 1, a + 1, a + 2, a + 3], i * 6);
 	}
-	return new Geometry3D({ positions, normals, indices });
+	return new Geometry3D({ positions, normals, uvs, indices });
 }
+
+const toLinear = (c: number) =>
+	c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+const toSrgb = (c: number) =>
+	c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055;
+
+/**
+ * Scales a 0xRRGGBB colour by `k` (0..1) of light. Lighting is computed in
+ * linear light, so dim in linear space too, or rings come out darker than a
+ * planet getting the same sunlight.
+ */
+const dim = (color: number, k: number) =>
+	[16, 8, 0].reduce((out, shift) => {
+		const c = ((color >> shift) & 0xff) / 255;
+		return out | (Math.round(toSrgb(toLinear(c) * k) * 255) << shift);
+	}, 0);
 
 /**
  * A planet's rings, in units of the planet's radius so they scale with it.
- * Each band is a translucent annulus; lit by the sun when realistic lighting
- * is on, flat otherwise, like the planets.
+ * Each band is a translucent annulus (textured for Saturn). Rings are clouds of
+ * ice and dust that scatter sunlight through to both sides, so instead of
+ * surface shading (which would turn the side facing away from the sun black)
+ * they're unlit and dimmed by `brightness`: the share of sunlight reaching the
+ * planet with realistic lighting on, full brightness otherwise.
  */
 function PlanetRings({
 	bands,
 	planetRadiusKm,
-	realisticLighting,
+	brightness,
+	textures,
 }: {
 	bands: TRingBand[];
 	planetRadiusKm: number;
-	realisticLighting: boolean;
+	brightness: number;
+	textures: Record<string, Texture>;
 }) {
 	const [parts] = useState(() =>
 		bands.map((band) => {
 			const { inner, outer } = bandRadii(band, planetRadiusKm);
-			const look = {
-				baseColor: band.color,
-				alpha: band.opacity,
-				alphaMode: "blend" as const,
-				doubleSided: true,
-			};
 			return {
-				name: band.name,
+				band,
 				geometry: annulus(inner, outer),
-				lit: new Material3D({ ...look, roughness: 1, metallic: 0 }),
-				flat: new FlatMaterial(look),
+				material: new FlatMaterial({
+					baseColor: band.color,
+					baseColorTexture: band.texture ? textures[band.texture] : undefined,
+					alpha: band.opacity,
+					alphaMode: "blend",
+					doubleSided: true,
+				}),
 			};
 		}),
 	);
+	useEffect(() => {
+		for (const { band, material } of parts) {
+			material.baseColor = dim(band.color, brightness);
+		}
+	}, [parts, brightness]);
 	return parts.map((part) => (
 		<pixiMesh3D
-			key={part.name}
+			key={part.band.name}
 			geometry={part.geometry}
-			material={realisticLighting ? part.lit : part.flat}
+			material={part.material}
 			castShadow={false}
 		/>
 	));

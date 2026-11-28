@@ -205,5 +205,12 @@ export function sunlightIntensity(scale: number) {
 	return FULL_LIGHT * earthOrbit * earthOrbit;
 }
 
+/**
+ * Share of full sunlight (0..1) reaching `distance` AU from the sun, with the
+ * same falloff as the point light: 1 at Earth's orbit, less farther out.
+ */
+export const sunlightFraction = (distance: number, scale: number) =>
+	Math.min(1, sunlightIntensity(scale) / (FULL_LIGHT * distance * distance));
+
 /** Overview camera: above the ecliptic, far enough out to frame Neptune. */
 export const OVERVIEW_CAMERA = { x: 0, y: 22, z: 52 } as const;

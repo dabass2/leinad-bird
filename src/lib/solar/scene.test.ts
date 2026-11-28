@@ -8,6 +8,7 @@ import {
 	KM_PER_AU,
 	orbitAngle,
 	orbitRadius,
+	sunlightFraction,
 	sunlightIntensity,
 	sunRadius,
 } from "./scene";
@@ -68,6 +69,16 @@ describe("real end of the scale", () => {
 
 	it("lights Earth's orbit to full brightness", () => {
 		expect(sunlightIntensity(REAL)).toBeCloseTo(3, 2);
+	});
+
+	it("gives the share of sunlight reaching a distance", () => {
+		const earth = orbitRadius(get("terre"), byId, REAL);
+		expect(sunlightFraction(earth, REAL)).toBeCloseTo(1, 2);
+		// Saturn is ~9.5 AU out: about 1/90 of Earth's sunlight.
+		const saturn = orbitRadius(get("saturne"), byId, REAL);
+		expect(sunlightFraction(saturn, REAL)).toBeCloseTo((earth / saturn) ** 2);
+		// Never brighter than full sun, even inside Earth's orbit.
+		expect(sunlightFraction(0.3, REAL)).toBe(1);
 	});
 });
 
