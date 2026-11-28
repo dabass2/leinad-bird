@@ -87,3 +87,21 @@ export const orbitPosition = (radius: number, angle: number) => ({
 });
 
 export const axialTilt = (body: TSolarBody) => body.axialTilt * DEG;
+
+const EARTH_SEMI_MAJOR_KM = 149_598_023;
+// @pixi/3d divides direct light by π, so ~3 lights a surface to its full colour.
+const FULL_LIGHT = 3;
+
+/**
+ * Strength of the sun's point light. Light falls off with the square of the
+ * distance, so this sets surfaces at Earth's orbit to full brightness; closer
+ * planets come out brighter and farther ones dimmer.
+ */
+export function sunlightIntensity(width: number) {
+	const earthOrbit = scaleToCanvas(
+		EARTH_SEMI_MAJOR_KM,
+		PLANET_ORBIT_ZOOM.earth,
+		width,
+	);
+	return FULL_LIGHT * earthOrbit * earthOrbit;
+}

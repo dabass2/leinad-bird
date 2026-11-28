@@ -8,6 +8,7 @@ import {
 	orbitAngle,
 	orbitPosition,
 	orbitRadius,
+	sunlightIntensity,
 	sunRadius,
 } from "./scene";
 
@@ -70,5 +71,13 @@ describe("simulation rules (kept from the p5 version)", () => {
 		expect(tiny).toBeGreaterThanOrEqual(1.5);
 		const notToScale = { ...DEFAULT_SOLAR_SETTINGS, toScale: false };
 		expect(bodySize(earth, notToScale, W)).toBeGreaterThan(10);
+	});
+
+	it("lights Earth's orbit to full brightness, falling off with distance", () => {
+		const ps = planetsByDistance(bodies);
+		const light = (b: TSolarBody) =>
+			sunlightIntensity(W) / orbitRadius(b, W) ** 2;
+		expect(light(byId("terre"))).toBeCloseTo(3);
+		expect(light(ps[0])).toBeGreaterThan(light(ps[7]));
 	});
 });

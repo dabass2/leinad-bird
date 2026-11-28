@@ -2,7 +2,9 @@ import "@pixi/react/3d";
 import {
 	FlatMaterial,
 	Geometry3D,
+	Material3D,
 	Mesh3D,
+	PointLight,
 	SphereGeometry,
 	TorusGeometry,
 	View3D,
@@ -27,11 +29,19 @@ import {
 	orbitPosition,
 	orbitRadius,
 	SUN_SPIN_PER_FRAME,
+	sunlightIntensity,
 	sunRadius,
 	type TSolarSettings,
 } from "#/lib/solar/scene";
 
-extend({ View3D, Mesh3D });
+extend({ View3D, Mesh3D, PointLight });
+
+// The dev server only serves files under /src to requests marked as images or
+// scripts, and pixi's default fetch()-in-a-worker texture loader isn't, so it
+// 404s in dev. Load through an <img> there; production serves either way.
+if (import.meta.env.DEV) {
+	Assets.setPreferences({ preferCreateImageBitmap: false });
+}
 
 const SURFACES = ["sun", ...TEXTURED_PLANETS] as const;
 // SphereGeometry maps images mirrored left to right; this flips them back.
@@ -123,22 +133,26 @@ function SolarScene({
 		() =>
 			new SphereGeometry({ radius: 1, widthSegments: 48, heightSegments: 24 }),
 	);
-	// Unlit, like the p5 version, which never set up lights.
-	const [materials] = useState(
-		(): Record<string, FlatMaterial> => ({
+	// The sun is the only light source: it stays unlit (it glows), and
+	// everything else is a matte surface lit by the point light inside it.
+	const [materials] = useState(() => {
+		const lit = (options: ConstructorParameters<typeof Material3D>[0]) =>
+			new Material3D({ ...options, roughness: 1, metallic: 0 });
+		return {
+			sun: new FlatMaterial({
+				baseColorTexture: textures.sun,
+				uvTransform: UNMIRROR,
+			}),
 			...Object.fromEntries(
-				SURFACES.map((name) => [
+				TEXTURED_PLANETS.map((name) => [
 					name,
-					new FlatMaterial({
-						baseColorTexture: textures[name],
-						uvTransform: UNMIRROR,
-					}),
+					lit({ baseColorTexture: textures[name], uvTransform: UNMIRROR }),
 				]),
 			),
 			// p5's fill(128) for bodies without a texture.
-			untextured: new FlatMaterial({ baseColor: 0x808080 }),
-		}),
-	);
+			untextured: lit({ baseColor: 0x808080 }),
+		} as Record<string, FlatMaterial | Material3D>;
+	});
 	const sim = useRef({ days: 0, sunSpin: 0 });
 	const eye = eyeDistance(height);
 	const initialEye = useRef(eye);
@@ -208,7 +222,13 @@ function SolarScene({
 			autoResize
 			camera={{ fov: 60, near: eye / 10, far: eye * 10 }}
 		>
-			<pixiMesh3D ref={sunRef} geometry={sphere} material={materials.sun} />
+			<pixiPointLight intensity={sunlightIntensity(width)} />
+			<pixiMesh3D
+				ref={sunRef}
+				geometry={sphere}
+				material={materials.sun}
+				castShadow={false}
+			/>
 			{bodies.map((body) => {
 				const key = textureKey(body);
 				return (
