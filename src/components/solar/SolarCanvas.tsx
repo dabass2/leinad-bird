@@ -445,9 +445,12 @@ function SolarScene({
 				node.scale.set(r, r, r);
 				growHitSphere(body.id, r, at);
 			}
-			// The original sim spun each body once per orbit; keep that, about
-			// the tilted axis.
-			spheres.get(body.id)?.rotation.set(0, orbitAngle(body, days), 0);
+			// The original sim spun each body once per orbit, about its tilted
+			// axis. The followed body holds still instead: up close, a moon
+			// spinning twice a second is nauseating.
+			if (body.id !== focus?.id) {
+				spheres.get(body.id)?.rotation.set(0, orbitAngle(body, days), 0);
+			}
 			const ring = orbitLines.get(body.id);
 			if (ring) {
 				const parent = parentOf(body, byId);
