@@ -1,18 +1,12 @@
 import { Link } from "@tanstack/react-router";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Pencil } from "lucide-react";
 import { Application, Container } from "pixi.js";
 import { useEffect, useRef, useState } from "react";
-import { drawTerrain, type TerrainRules } from "#/lib/battle/terrain";
-import { parseTiledMap, type TiledMapJson } from "#/lib/battle/tiled";
+import { Button } from "#/components/ui/button";
+import { fetchJson, loadRules, type MapFile, parseMap } from "#/lib/battle/map";
+import { MapView } from "#/lib/battle/render";
 
-const MAP_URL = "/battle/maps/test-map.tmj";
-const TERRAIN_URL = "/battle/terrain.json";
-
-async function fetchJson<T>(url: string): Promise<T> {
-	const res = await fetch(url);
-	if (!res.ok) throw new Error(`Couldn't load ${url} (${res.status}).`);
-	return res.json();
-}
+const MAP_URL = "/battle/maps/test-map.json";
 
 export function BattleMap() {
 	const hostRef = useRef<HTMLDivElement>(null);
@@ -33,23 +27,23 @@ export function BattleMap() {
 		let cancelled = false;
 
 		(async () => {
-			const [mapJson, rules] = await Promise.all([
-				fetchJson<TiledMapJson>(MAP_URL),
-				fetchJson<TerrainRules>(TERRAIN_URL),
+			const [mapFile, rules] = await Promise.all([
+				fetchJson<MapFile>(MAP_URL),
+				loadRules(),
 				ready,
 			]);
 			if (cancelled) return;
 			host.appendChild(app.canvas);
 
-			const map = parseTiledMap(mapJson);
-			// Everything in the map lives in `world`; moving or scaling it is
-			// the camera. For now it just fits the whole map on screen.
+			const map = parseMap(mapFile, rules);
+			// Everything in the map lives in `world`, in tile units; moving or
+			// scaling it is the camera. For now it just fits the whole map.
 			const world = new Container();
-			world.addChild(drawTerrain(map, rules));
+			world.addChild(new MapView(map, rules).container);
 			app.stage.addChild(world);
 
-			const mapWidth = map.width * map.tileSize;
-			const mapHeight = map.height * map.tileSize;
+			const mapWidth = map.width;
+			const mapHeight = map.height;
 			const fitToScreen = () => {
 				const { width, height } = app.screen;
 				const scale = Math.min(width / mapWidth, height / mapHeight);
@@ -85,9 +79,16 @@ export function BattleMap() {
 				<ArrowLeft className="size-4" /> All games
 			</Link>
 
-			<h1 className="mt-3 mb-4 text-4xl font-extrabold tracking-tight text-(--sea-ink)">
-				{mapName ?? "Battle"}
-			</h1>
+			<header className="mt-3 mb-4 flex flex-wrap items-end justify-between gap-3">
+				<h1 className="m-0 text-4xl font-extrabold tracking-tight text-(--sea-ink)">
+					{mapName ?? "Battle"}
+				</h1>
+				<Button asChild variant="outline">
+					<Link to="/games/battle-editor">
+						<Pencil /> Map editor
+					</Link>
+				</Button>
+			</header>
 
 			{error && (
 				<p className="mt-0 mb-4 rounded-lg border border-(--danger-line) bg-(--danger-soft) px-3 py-2 text-sm text-(--sea-ink)">

@@ -22,6 +22,7 @@ import { Route as GamesMancalaRouteImport } from './routes/games/mancala'
 import { Route as GamesDotsAndBoxesRouteImport } from './routes/games/dots-and-boxes'
 import { Route as GamesConnectFourRouteImport } from './routes/games/connect-four'
 import { Route as GamesConcentrationRouteImport } from './routes/games/concentration'
+import { Route as GamesBattleEditorRouteImport } from './routes/games/battle-editor'
 import { Route as GamesBattleRouteImport } from './routes/games/battle'
 
 const IndexRoute = IndexRouteImport.update({
@@ -89,6 +90,11 @@ const GamesConcentrationRoute = GamesConcentrationRouteImport.update({
   path: '/games/concentration',
   getParentRoute: () => rootRouteImport,
 } as any)
+const GamesBattleEditorRoute = GamesBattleEditorRouteImport.update({
+  id: '/games/battle-editor',
+  path: '/games/battle-editor',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const GamesBattleRoute = GamesBattleRouteImport.update({
   id: '/games/battle',
   path: '/games/battle',
@@ -98,6 +104,7 @@ const GamesBattleRoute = GamesBattleRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/games/battle': typeof GamesBattleRoute
+  '/games/battle-editor': typeof GamesBattleEditorRoute
   '/games/concentration': typeof GamesConcentrationRoute
   '/games/connect-four': typeof GamesConnectFourRoute
   '/games/dots-and-boxes': typeof GamesDotsAndBoxesRoute
@@ -114,6 +121,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/games/battle': typeof GamesBattleRoute
+  '/games/battle-editor': typeof GamesBattleEditorRoute
   '/games/concentration': typeof GamesConcentrationRoute
   '/games/connect-four': typeof GamesConnectFourRoute
   '/games/dots-and-boxes': typeof GamesDotsAndBoxesRoute
@@ -131,6 +139,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/games/battle': typeof GamesBattleRoute
+  '/games/battle-editor': typeof GamesBattleEditorRoute
   '/games/concentration': typeof GamesConcentrationRoute
   '/games/connect-four': typeof GamesConnectFourRoute
   '/games/dots-and-boxes': typeof GamesDotsAndBoxesRoute
@@ -149,6 +158,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/games/battle'
+    | '/games/battle-editor'
     | '/games/concentration'
     | '/games/connect-four'
     | '/games/dots-and-boxes'
@@ -165,6 +175,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/games/battle'
+    | '/games/battle-editor'
     | '/games/concentration'
     | '/games/connect-four'
     | '/games/dots-and-boxes'
@@ -181,6 +192,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/games/battle'
+    | '/games/battle-editor'
     | '/games/concentration'
     | '/games/connect-four'
     | '/games/dots-and-boxes'
@@ -198,6 +210,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   GamesBattleRoute: typeof GamesBattleRoute
+  GamesBattleEditorRoute: typeof GamesBattleEditorRoute
   GamesConcentrationRoute: typeof GamesConcentrationRoute
   GamesConnectFourRoute: typeof GamesConnectFourRoute
   GamesDotsAndBoxesRoute: typeof GamesDotsAndBoxesRoute
@@ -305,6 +318,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof GamesConcentrationRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/games/battle-editor': {
+      id: '/games/battle-editor'
+      path: '/games/battle-editor'
+      fullPath: '/games/battle-editor'
+      preLoaderRoute: typeof GamesBattleEditorRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/games/battle': {
       id: '/games/battle'
       path: '/games/battle'
@@ -318,6 +338,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   GamesBattleRoute: GamesBattleRoute,
+  GamesBattleEditorRoute: GamesBattleEditorRoute,
   GamesConcentrationRoute: GamesConcentrationRoute,
   GamesConnectFourRoute: GamesConnectFourRoute,
   GamesDotsAndBoxesRoute: GamesDotsAndBoxesRoute,

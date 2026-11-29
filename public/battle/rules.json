@@ -1,0 +1,86 @@
+{
+	"terrain": {
+		"grass": {
+			"key": "g",
+			"name": "Grass",
+			"color": "#b9c98a",
+			"description": "Open ground. Good for marching and fighting in formation."
+		},
+		"forest": {
+			"key": "f",
+			"name": "Forest",
+			"color": "#5f8a4e",
+			"description": "Woods that slow movement, break up formations and give cover."
+		},
+		"hill": {
+			"key": "h",
+			"name": "Hill",
+			"color": "#c9b27c",
+			"description": "Higher ground. Slower to climb, an advantage to hold."
+		},
+		"marsh": {
+			"key": "m",
+			"name": "Marsh",
+			"color": "#8fae9a",
+			"description": "Soft, wet ground. Very slow going, hard to hold a line in."
+		},
+		"water": {
+			"key": "w",
+			"name": "Water",
+			"color": "#6f9fc4",
+			"description": "Rivers and lakes. Impassable except at bridges and fords."
+		}
+	},
+	"features": {
+		"road": {
+			"key": "r",
+			"name": "Road",
+			"color": "#a58a5f",
+			"description": "A dirt road. Faster marching in column."
+		},
+		"bridge": {
+			"key": "b",
+			"name": "Bridge",
+			"color": "#7a5a3a",
+			"description": "Crosses water, but only a narrow column at a time."
+		},
+		"ford": {
+			"key": "f",
+			"name": "Ford",
+			"color": "#9cc4dc",
+			"description": "Shallow water that can be waded, slowly."
+		},
+		"wall": {
+			"key": "w",
+			"name": "Wall",
+			"color": "#77736b",
+			"description": "A stone wall or earthwork. Blocks movement, gives cover."
+		},
+		"building": {
+			"key": "u",
+			"name": "Building",
+			"color": "#9c6b4e",
+			"description": "A farmstead or village house that can be held."
+		}
+	},
+	"hazards": {
+		"stakes": {
+			"key": "s",
+			"name": "Stakes",
+			"color": "#4f3b26",
+			"description": "Sharpened stakes. Deadly to charging cavalry."
+		},
+		"mud": {
+			"key": "m",
+			"name": "Mud",
+			"color": "#6b5638",
+			"description": "Churned ground that bogs down horses and men."
+		},
+		"fire": {
+			"key": "x",
+			"name": "Fire",
+			"color": "#e0662f",
+			"description": "Burning ground. Nothing can pass while it burns."
+		}
+	}
+}

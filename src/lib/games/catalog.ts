@@ -2,7 +2,7 @@ export const GAMES = [
 	{
 		to: "/games/battle",
 		title: "Battle",
-		description: "A top-down battle map rendered from Tiled. Early preview.",
+		description: "A top-down battle map, with a map editor. Early preview.",
 		players: "Preview",
 	},
 	{

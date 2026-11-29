@@ -1,12 +1,10 @@
-import { Container, Graphics } from "pixi.js";
-import type { TerrainMap } from "./tiled";
+import type { BattleMap, LayerName } from "./map";
 
 /**
- * The contents of terrain.json: everything the game knows about each terrain.
- * The order of the entries is the drawing order: the first terrain is the
- * ground everywhere, and each later one is drawn on top of the ones before it.
+ * Turns the tile grid into smooth shapes for drawing. The grid itself is
+ * unchanged; this only decides how it looks. Shapes are in map units of one
+ * per tile, and can spill past the map edge, so draw them clipped to the map.
  */
-export type TerrainRules = Record<string, { name: string; color: string }>;
 
 /** How many times outlines are smoothed. More gives gentler curves. */
 const SMOOTHING_PASSES = 6;
@@ -16,69 +14,45 @@ const ROUNDING_PASSES = 2;
 const PAD = 4;
 
 /** A filled region: its outline and any holes, as flat [x0, y0, ...] lists. */
-export interface TerrainShape {
+export interface Shape {
 	outline: number[];
 	holes: number[][];
 }
 
-export interface TerrainLayer {
-	terrain: string;
-	shapes: TerrainShape[];
+/** All the shapes for one rule: `value` is its number in the map layer. */
+export interface ShapeGroup {
+	value: number;
+	shapes: Shape[];
 }
 
 /**
- * Turns the tile grid into smooth outlines, one layer per terrain after the
- * ground, in drawing order and in map pixels. The grid itself is unchanged;
- * this only decides how it looks. Shapes can spill past the map edge, so
- * draw them clipped to the map.
+ * Shapes for one layer, in drawing order.
+ *
+ * Terrain covers every tile, so each terrain after the first also covers the
+ * tiles of the terrains drawn after it. That way two terrains that touch
+ * never leave a sliver of ground between them. The first terrain is the
+ * ground under everything and isn't returned; fill the whole map with it.
+ *
+ * Features and hazards only cover their own tiles.
  */
-export function terrainLayers(
-	map: TerrainMap,
-	order: string[],
-): TerrainLayer[] {
-	const rank = new Map(order.map((t, i) => [t, i]));
-	const ranks = map.cells.map((t) => {
-		const r = rank.get(t);
-		if (r === undefined) throw new Error(`terrain.json has no "${t}".`);
-		return r;
-	});
+export function layerShapes(map: BattleMap, layer: LayerName): ShapeGroup[] {
+	const data = map.layers[layer];
+	let highest = 0;
+	for (const v of data) if (v > highest) highest = v;
 
-	const layers: TerrainLayer[] = [];
-	for (let layer = 1; layer < order.length; layer++) {
-		// A layer also covers the ground under every layer drawn above it, so
-		// two terrains that touch never leave a sliver of ground between them.
-		const inside = ranks.map((r) => r >= layer);
+	const groups: ShapeGroup[] = [];
+	for (let value = layer === "terrain" ? 2 : 1; value <= highest; value++) {
+		const inside =
+			layer === "terrain"
+				? Array.from(data, (v) => v >= value)
+				: Array.from(data, (v) => v === value);
 		if (!inside.includes(true)) continue;
-		layers.push({
-			terrain: order[layer],
-			shapes: traceShapes(map, inside),
-		});
+		groups.push({ value, shapes: traceShapes(map, inside) });
 	}
-	return layers;
+	return groups;
 }
 
-/** Draws the map's terrain with Pixi, in map pixels, clipped to the map. */
-export function drawTerrain(map: TerrainMap, rules: TerrainRules): Container {
-	const order = Object.keys(rules);
-	const width = map.width * map.tileSize;
-	const height = map.height * map.tileSize;
-
-	const g = new Graphics();
-	g.rect(0, 0, width, height).fill(rules[order[0]].color);
-	for (const { terrain, shapes } of terrainLayers(map, order)) {
-		const color = rules[terrain].color;
-		for (const { outline, holes } of shapes) {
-			g.poly(outline).fill(color);
-			for (const hole of holes) g.poly(hole).cut();
-		}
-	}
-
-	const clip = new Graphics().rect(0, 0, width, height).fill(0xffffff);
-	const terrain = new Container();
-	terrain.addChild(g, clip);
-	g.mask = clip;
-	return terrain;
-}
+type Grid = { width: number; height: number };
 
 // ---- Tracing ----------------------------------------------------------------
 
@@ -91,7 +65,7 @@ type Point = { x: number; y: number };
 type Loop = { points: Point[]; area: number };
 
 /** Finds the outlines of the inside tiles and smooths them into shapes. */
-function traceShapes(map: TerrainMap, inside: boolean[]): TerrainShape[] {
+function traceShapes(map: Grid, inside: boolean[]): Shape[] {
 	// Loops go clockwise on screen around inside tiles, so outlines have a
 	// positive area and holes (inside tiles all around them) a negative one.
 	const loops = traceLoops(map, inside);
@@ -114,10 +88,7 @@ function traceShapes(map: TerrainMap, inside: boolean[]): TerrainShape[] {
 	}
 
 	const toPixels = (loop: Loop) =>
-		smooth(loop).flatMap((p) => [
-			(p.x - PAD) * map.tileSize,
-			(p.y - PAD) * map.tileSize,
-		]);
+		smooth(loop).flatMap((p) => [p.x - PAD, p.y - PAD]);
 	return shapes.map((s) => ({
 		outline: toPixels(s.outline),
 		holes: s.holes.map(toPixels),
@@ -130,7 +101,7 @@ function traceShapes(map: TerrainMap, inside: boolean[]): TerrainShape[] {
  * the midpoints of its tile edges, which already turns 45-degree staircases
  * into straight diagonals.
  */
-function traceLoops(map: TerrainMap, inside: boolean[]): Loop[] {
+function traceLoops(map: Grid, inside: boolean[]): Loop[] {
 	const w = map.width + PAD * 2;
 	const h = map.height + PAD * 2;
 	const at = (x: number, y: number) => {
