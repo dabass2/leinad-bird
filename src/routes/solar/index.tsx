@@ -27,14 +27,14 @@ function Solar() {
 	const [viewKey, setViewKey] = useState(0);
 	const byId = useMemo(() => new Map(bodies.map((b) => [b.id, b])), [bodies]);
 
-	// Closing the info panel also puts the camera back on the overview.
+	// Closing the info panel while following a body flies back to the overview;
+	// otherwise the camera stays where it is.
 	const select = (body: TSolarBody | null) => {
 		if (body) {
 			setSelected(body);
 		} else if (selected) {
 			setSelected(null);
 			setFocus(null);
-			setViewKey((k) => k + 1);
 		}
 	};
 	const { height } = useViewportSize(HEADER_FOOTER_CHROME_PX);
