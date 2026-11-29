@@ -6,7 +6,7 @@ import { Copy } from "lucide-react";
 import { useState } from "react";
 import { z } from "zod";
 import { Field, FieldDescription } from "#/components/ui/field";
-import { guessStore } from "#/lib/guess-store";
+import { guessStore } from "#/lib/defy/guess-store";
 import { getCurrentFormattedDate } from "#/lib/utils";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";

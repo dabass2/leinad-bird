@@ -1,6 +1,6 @@
 import { Store } from "@tanstack/store";
 import type { TGuess } from "#/types/defy";
-import { getCurrentFormattedDate } from "./utils";
+import { getCurrentFormattedDate } from "../utils";
 
 export type TGuessStore = {
 	guesses: TGuess[];

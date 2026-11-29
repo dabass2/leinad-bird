@@ -6,7 +6,7 @@ import { SolarControls } from "#/components/solar/SolarControls";
 import { useViewportSize } from "#/hooks/useViewportSize";
 import { planetsByDistance, type TSolarBody } from "#/lib/solar/bodies";
 import { DEFAULT_SOLAR_SETTINGS } from "#/lib/solar/scene";
-import { HEADER_FOOTER_CHROME_PX } from "#/lib/typers-settings";
+import { HEADER_FOOTER_CHROME_PX } from "#/lib/typers/settings";
 
 export const Route = createFileRoute("/solar/")({
 	// Snapshot of GET /rest/bodies from the Solar System OpenData API.

@@ -4,8 +4,8 @@ import { Button } from "#/components/ui/button";
 import {
 	getDiagramGenerator,
 	PAINT_MAX_DIAGRAM_SIZE,
-} from "#/lib/paint-diagrams";
-import { rememberCanvasId } from "#/lib/paint-storage";
+} from "#/lib/paint/diagrams";
+import { rememberCanvasId } from "#/lib/paint/storage";
 import { getPaintState, savePaintState } from "#/routes/paint/-paint.functions";
 import type {
 	TDiagramGenerator,

@@ -3,7 +3,7 @@ import {
 	DEFAULT_DIFFICULTY,
 	DEFAULT_TIME_LENGTH_SECONDS,
 	type TDifficulty,
-} from "./typers-settings";
+} from "./settings";
 
 export type TTypersSettingsStore = {
 	difficulty: TDifficulty;

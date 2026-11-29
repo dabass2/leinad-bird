@@ -1,4 +1,5 @@
-import { markInstructionsSeen } from "#/lib/app-store";
+import {useNavigate} from "@tanstack/react-router"
+import { markInstructionsSeen } from "#/lib/defy/app-store";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -9,7 +10,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import {useNavigate} from "@tanstack/react-router"
 
 export type TInstructions = {
   isOpen: boolean
