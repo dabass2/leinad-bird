@@ -14,13 +14,13 @@ import {
 	DIFFICULTY_PRESETS,
 	type TDifficulty,
 	TIME_LENGTH_BOUNDS,
-} from "#/lib/typers-settings";
+} from "#/lib/typers/settings";
 import {
 	setDifficulty,
 	setEndlessMode,
 	setTimeLengthSeconds,
 	typersSettingsStore,
-} from "#/lib/typers-settings-store";
+} from "#/lib/typers/settings-store";
 
 const DIFFICULTY_LABELS: Record<TDifficulty, string> = {
 	easy: "Easy",

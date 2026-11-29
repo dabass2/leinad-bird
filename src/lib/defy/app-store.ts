@@ -1,5 +1,5 @@
 import { Store } from "@tanstack/store"
-import { getCurrentFormattedDate } from "./utils"
+import { getCurrentFormattedDate } from "../utils"
 
 export type TAppStore = {
   seenInstructions?: boolean,

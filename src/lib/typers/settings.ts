@@ -1,5 +1,5 @@
 import type { TFallingWord, TTypersSettings } from "#/types/typers";
-import { getAsteroidDiameter } from "./typers-visuals";
+import { getAsteroidDiameter } from "./visuals";
 
 export const VIEWPORT_BOUNDS = {
 	minWidth: 360,

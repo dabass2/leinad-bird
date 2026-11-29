@@ -6,12 +6,12 @@ import {
 	getTypersSettings,
 	TYPED_INPUT_BAR_HEIGHT,
 	TYPERS_HEADER_HEIGHT,
-} from "#/lib/typers-settings";
+} from "#/lib/typers/settings";
 import {
 	ASTEROID_TEXT_COLOR,
 	ASTEROID_TEXT_STROKE_LIGHT,
 	GAME_OVER_TEXT_COLORS,
-} from "#/lib/typers-visuals";
+} from "#/lib/typers/visuals";
 import { FallingWords } from "./FallingWords";
 import { GameOverOverlay } from "./GameOverOverlay";
 import { Impacts } from "./Impacts";

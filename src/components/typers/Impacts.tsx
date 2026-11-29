@@ -3,7 +3,7 @@ import {
 	hashStringToInt,
 	IMPACT_COLOR,
 	IMPACT_DURATION_MS,
-} from "#/lib/typers-visuals";
+} from "#/lib/typers/visuals";
 import type { TImpact } from "#/types/typers";
 
 export type TImpacts = {

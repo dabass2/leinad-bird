@@ -1,7 +1,7 @@
 import type Konva from "konva";
 import { useRef, useState } from "react";
 import { Group, Layer, Line, Stage } from "react-konva";
-import { PAINT_OUTLINE_COLOR } from "#/lib/paint-diagrams";
+import { PAINT_OUTLINE_COLOR } from "#/lib/paint/diagrams";
 import type { TPaintTool, TRegion, TStroke } from "#/types/paint";
 
 type TKonvaPointerEvent = Konva.KonvaEventObject<PointerEvent>;

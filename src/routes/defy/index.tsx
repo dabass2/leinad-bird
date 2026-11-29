@@ -4,13 +4,13 @@ import { useStore } from "@tanstack/react-store";
 import confetti from "canvas-confetti";
 import { Flame } from "lucide-react";
 import { useEffect } from "react";
-import { LoadError } from "#/components/LoadError";
 import { Instructions } from "#/components/defy/Instructions";
 import { WordDef } from "#/components/defy/WordDef";
 import { WordGuesses } from "#/components/defy/WordGuesses";
+import { LoadError } from "#/components/LoadError";
 import { Loading } from "#/components/Loading";
-import { appStore } from "#/lib/app-store";
-import { addGuess, guessStore, setGameOver } from "#/lib/guess-store";
+import { appStore } from "#/lib/defy/app-store";
+import { addGuess, guessStore, setGameOver } from "#/lib/defy/guess-store";
 import { formatUtcDate } from "#/lib/utils";
 import { getWord, guessWord } from "./-defy.functions";
 

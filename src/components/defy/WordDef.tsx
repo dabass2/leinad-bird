@@ -1,8 +1,8 @@
-import { guessStore, increaseHintsUsed } from "#/lib/guess-store";
-import type { TWordOfDay } from "#/types/defy";
 import { useQuery } from "@tanstack/react-query";
 import { useStore } from "@tanstack/react-store";
 import { ExternalLink } from "lucide-react";
+import { guessStore, increaseHintsUsed } from "#/lib/defy/guess-store";
+import type { TWordOfDay } from "#/types/defy";
 import { Button } from "../ui/button";
 
 export type WordDefProps = {
