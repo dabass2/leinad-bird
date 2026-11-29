@@ -1,24 +1,11 @@
 import ringData from "#/data/solar-rings.json";
 
-// Planetary rings. The Solar System OpenData API has no ring data, so the
-// bands in src/data/solar-rings.json are hand-entered from NASA's planetary ring fact sheets
-// (nssdc.gsfc.nasa.gov/planetary/factsheet/*ringfact.html): distances are km
-// from the planet's centre. Saturn uses a ring texture; the others are flat
-// colours approximating spacecraft images: Uranus's very dark narrow rings and
-// the faint dusty rings of Jupiter and Neptune.
-
 export interface TRingBand {
 	name: string;
 	innerKm: number;
 	outerKm: number;
 	color: number;
-	/** 0..1; how much light the band blocks. */
 	opacity: number;
-	/**
-	 * A texture under src/assets/solar/ that runs radially from innerKm (left
-	 * edge) to outerKm (right edge); its alpha is the ring's opacity, and
-	 * `color` and `opacity` then tint it.
-	 */
 	texture?: string;
 }
 
@@ -29,11 +16,6 @@ export interface TRingBand {
  */
 export const MIN_BAND_WIDTH = 0.004;
 
-/**
- * Ring bands by body id, innermost first (src/data/solar-rings.json). Saturn's
- * single textured band spans 70,460-140,572 km: fitted to the texture's C/B
- * ring edges, Cassini Division and A ring edge, each within 550 km.
- */
 export const RINGS: Record<string, TRingBand[]> = Object.fromEntries(
 	Object.entries(ringData).map(([id, bands]) => [
 		id,
