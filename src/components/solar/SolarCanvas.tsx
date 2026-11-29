@@ -76,6 +76,8 @@ interface SolarCanvasProps {
 	settings: TSolarSettings;
 	/** Called with the body that was clicked, or null for empty space. */
 	onSelect: (body: TSolarBody | null) => void;
+	/** Changing this sends the camera back to the focused body or overview. */
+	viewKey: number;
 }
 
 /** @pixi/3d scene: drag to orbit, scroll or pinch to zoom, right-drag to pan. */
@@ -161,6 +163,7 @@ function SolarScene({
 	settings,
 	textures,
 	onSelect,
+	viewKey,
 }: SolarSceneProps) {
 	const viewRef = useRef<View3D>(null);
 	const sunRef = useRef<Mesh3D>(null);
@@ -302,9 +305,10 @@ function SolarScene({
 		};
 	}, []);
 
-	// Fly to the focused body (or back to the overview) when the focus changes.
+	// Fly to the focused body (or back to the overview) when the focus changes
+	// or the view is reset.
 	const focusId = focus?.id ?? null;
-	// biome-ignore lint/correctness/useExhaustiveDependencies: runs only when the focused body changes; it reads the latest state from `live`.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: runs only when the focus or viewKey changes; it reads the latest state from `live`.
 	useEffect(() => {
 		const view = viewRef.current;
 		const orbit = orbitRef.current;
@@ -346,7 +350,7 @@ function SolarScene({
 			at.z + (dir.z / dirLen) * distance,
 		);
 		followed.current = at;
-	}, [focusId]);
+	}, [focusId, viewKey]);
 
 	useTick((ticker: Ticker) => {
 		const view = viewRef.current;

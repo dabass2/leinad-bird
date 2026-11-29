@@ -24,7 +24,19 @@ function Solar() {
 	const [settings, setSettings] = useState(DEFAULT_SOLAR_SETTINGS);
 	const [focus, setFocus] = useState<TSolarBody | null>(null);
 	const [selected, setSelected] = useState<TSolarBody | null>(null);
+	const [viewKey, setViewKey] = useState(0);
 	const byId = useMemo(() => new Map(bodies.map((b) => [b.id, b])), [bodies]);
+
+	// Closing the info panel also puts the camera back on the overview.
+	const select = (body: TSolarBody | null) => {
+		if (body) {
+			setSelected(body);
+		} else if (selected) {
+			setSelected(null);
+			setFocus(null);
+			setViewKey((k) => k + 1);
+		}
+	};
 	const { height } = useViewportSize(HEADER_FOOTER_CHROME_PX);
 
 	return (
@@ -36,7 +48,8 @@ function Solar() {
 				bodies={bodies}
 				focus={focus}
 				settings={settings}
-				onSelect={setSelected}
+				onSelect={select}
+				viewKey={viewKey}
 			/>
 			<SolarControls
 				settings={settings}
@@ -48,6 +61,7 @@ function Solar() {
 					setSettings(DEFAULT_SOLAR_SETTINGS);
 					setFocus(null);
 					setSelected(null);
+					setViewKey((k) => k + 1);
 				}}
 			/>
 			{selected && (
@@ -56,7 +70,7 @@ function Solar() {
 					byId={byId}
 					focused={focus?.id === selected.id}
 					onFocus={setFocus}
-					onSelect={setSelected}
+					onSelect={select}
 				/>
 			)}
 		</main>
