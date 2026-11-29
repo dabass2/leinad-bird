@@ -12,7 +12,7 @@ import {
 	createSeededRandom,
 	getAsteroidDiameter,
 	hashStringToInt,
-} from "#/lib/typers-visuals";
+} from "#/lib/typers/visuals";
 import type { TFallingWord } from "#/types/typers";
 
 export type TAsteroid = {

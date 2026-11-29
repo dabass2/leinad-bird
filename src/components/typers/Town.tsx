@@ -16,7 +16,7 @@ import {
 	TOWN_WINDOW_DARK_COLOR,
 	TOWN_WINDOW_LIT_COLOR,
 	type TTownDamageTier,
-} from "#/lib/typers-visuals";
+} from "#/lib/typers/visuals";
 
 export type TTown = {
 	health: number;

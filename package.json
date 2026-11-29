@@ -22,6 +22,8 @@
   },
   "dependencies": {
     "@libsql/client": "^0.17.2",
+    "@pixi/3d": "^0.1.0",
+    "@pixi/react": "^9.0.0",
     "@tailwindcss/vite": "^4.1.18",
     "@tanstack/react-devtools": "latest",
     "@tanstack/react-form-start": "latest",

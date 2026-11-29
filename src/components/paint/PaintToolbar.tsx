@@ -16,7 +16,7 @@ import {
 import { Button } from "#/components/ui/button";
 import { Separator } from "#/components/ui/separator";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group";
-import { PAINT_BRUSH_BOUNDS } from "#/lib/paint-diagrams";
+import { PAINT_BRUSH_BOUNDS } from "#/lib/paint/diagrams";
 import type { TPaintTool } from "#/types/paint";
 
 const TOOLS: {

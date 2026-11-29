@@ -14,8 +14,8 @@ import {
 } from "#/components/ui/alert-dialog";
 import { Button } from "#/components/ui/button";
 import { Spinner } from "#/components/ui/spinner";
-import { diagramGenerators } from "#/lib/paint-diagrams";
-import { forgetCanvasId, getKnownCanvasIds } from "#/lib/paint-storage";
+import { diagramGenerators } from "#/lib/paint/diagrams";
+import { forgetCanvasId, getKnownCanvasIds } from "#/lib/paint/storage";
 import {
 	deletePaintState,
 	listPaintStates,

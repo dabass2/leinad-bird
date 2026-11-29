@@ -1,0 +1,31 @@
+{
+"saturne":[
+{"name": "Main rings", "innerKm": 70460, "outerKm": 140572, "color": "#ffffff", "opacity": 1, "texture": "saturn-rings"}
+],
+"jupiter":[
+{"name": "Halo", "innerKm": 92000, "outerKm": 122500, "color": "#8a6e5a", "opacity": 0.04},
+{"name": "Main", "innerKm": 122500, "outerKm": 129000, "color": "#a08470", "opacity": 0.16},
+{"name": "Amalthea gossamer", "innerKm": 129000, "outerKm": 182000, "color": "#8a6e5a", "opacity": 0.035},
+{"name": "Thebe gossamer", "innerKm": 182000, "outerKm": 226000, "color": "#8a6e5a", "opacity": 0.025}
+],
+"uranus":[
+{"name": "6", "innerKm": 41836, "outerKm": 41838, "color": "#5c5c5c", "opacity": 0.55},
+{"name": "5", "innerKm": 42233, "outerKm": 42235, "color": "#5c5c5c", "opacity": 0.55},
+{"name": "4", "innerKm": 42570, "outerKm": 42572, "color": "#5c5c5c", "opacity": 0.55},
+{"name": "Alpha", "innerKm": 44714, "outerKm": 44722, "color": "#5e5e5e", "opacity": 0.6},
+{"name": "Beta", "innerKm": 45655, "outerKm": 45666, "color": "#5e5e5e", "opacity": 0.6},
+{"name": "Eta", "innerKm": 47175, "outerKm": 47177, "color": "#5c5c5c", "opacity": 0.5},
+{"name": "Gamma", "innerKm": 47625, "outerKm": 47629, "color": "#5e5e5e", "opacity": 0.6},
+{"name": "Delta", "innerKm": 48297, "outerKm": 48303, "color": "#5e5e5e", "opacity": 0.6},
+{"name": "Epsilon", "innerKm": 51120, "outerKm": 51178, "color": "#686868", "opacity": 0.75},
+{"name": "Nu", "innerKm": 66100, "outerKm": 69900, "color": "#6a5e5e", "opacity": 0.03},
+{"name": "Mu", "innerKm": 86000, "outerKm": 103000, "color": "#5e6a78", "opacity": 0.025}
+],
+"neptune":[
+{"name": "Galle", "innerKm": 40900, "outerKm": 42900, "color": "#6d5d52", "opacity": 0.05},
+{"name": "Le Verrier", "innerKm": 53143, "outerKm": 53257, "color": "#7a665a", "opacity": 0.3},
+{"name": "Lassell", "innerKm": 53200, "outerKm": 57200, "color": "#6d5d52", "opacity": 0.035},
+{"name": "Arago", "innerKm": 57180, "outerKm": 57220, "color": "#7a665a", "opacity": 0.15},
+{"name": "Adams", "innerKm": 62915, "outerKm": 62950, "color": "#7d6556", "opacity": 0.35}
+]
+}

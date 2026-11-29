@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as TypersIndexRouteImport } from './routes/typers/index'
+import { Route as SolarIndexRouteImport } from './routes/solar/index'
 import { Route as PaintIndexRouteImport } from './routes/paint/index'
 import { Route as GamesIndexRouteImport } from './routes/games/index'
 import { Route as DefyIndexRouteImport } from './routes/defy/index'
@@ -31,6 +32,11 @@ const IndexRoute = IndexRouteImport.update({
 const TypersIndexRoute = TypersIndexRouteImport.update({
   id: '/typers/',
   path: '/typers/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SolarIndexRoute = SolarIndexRouteImport.update({
+  id: '/solar/',
+  path: '/solar/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PaintIndexRoute = PaintIndexRouteImport.update({
@@ -102,6 +108,7 @@ export interface FileRoutesByFullPath {
   '/defy/': typeof DefyIndexRoute
   '/games/': typeof GamesIndexRoute
   '/paint/': typeof PaintIndexRoute
+  '/solar/': typeof SolarIndexRoute
   '/typers/': typeof TypersIndexRoute
 }
 export interface FileRoutesByTo {
@@ -117,6 +124,7 @@ export interface FileRoutesByTo {
   '/defy': typeof DefyIndexRoute
   '/games': typeof GamesIndexRoute
   '/paint': typeof PaintIndexRoute
+  '/solar': typeof SolarIndexRoute
   '/typers': typeof TypersIndexRoute
 }
 export interface FileRoutesById {
@@ -133,6 +141,7 @@ export interface FileRoutesById {
   '/defy/': typeof DefyIndexRoute
   '/games/': typeof GamesIndexRoute
   '/paint/': typeof PaintIndexRoute
+  '/solar/': typeof SolarIndexRoute
   '/typers/': typeof TypersIndexRoute
 }
 export interface FileRouteTypes {
@@ -150,6 +159,7 @@ export interface FileRouteTypes {
     | '/defy/'
     | '/games/'
     | '/paint/'
+    | '/solar/'
     | '/typers/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -165,6 +175,7 @@ export interface FileRouteTypes {
     | '/defy'
     | '/games'
     | '/paint'
+    | '/solar'
     | '/typers'
   id:
     | '__root__'
@@ -180,6 +191,7 @@ export interface FileRouteTypes {
     | '/defy/'
     | '/games/'
     | '/paint/'
+    | '/solar/'
     | '/typers/'
   fileRoutesById: FileRoutesById
 }
@@ -196,6 +208,7 @@ export interface RootRouteChildren {
   DefyIndexRoute: typeof DefyIndexRoute
   GamesIndexRoute: typeof GamesIndexRoute
   PaintIndexRoute: typeof PaintIndexRoute
+  SolarIndexRoute: typeof SolarIndexRoute
   TypersIndexRoute: typeof TypersIndexRoute
 }
 
@@ -213,6 +226,13 @@ declare module '@tanstack/react-router' {
       path: '/typers'
       fullPath: '/typers/'
       preLoaderRoute: typeof TypersIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/solar/': {
+      id: '/solar/'
+      path: '/solar'
+      fullPath: '/solar/'
+      preLoaderRoute: typeof SolarIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/paint/': {
@@ -308,6 +328,7 @@ const rootRouteChildren: RootRouteChildren = {
   DefyIndexRoute: DefyIndexRoute,
   GamesIndexRoute: GamesIndexRoute,
   PaintIndexRoute: PaintIndexRoute,
+  SolarIndexRoute: SolarIndexRoute,
   TypersIndexRoute: TypersIndexRoute,
 }
 export const routeTree = rootRouteImport

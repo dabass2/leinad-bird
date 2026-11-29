@@ -1,5 +1,5 @@
 import { useId } from "react";
-import { PAINT_OUTLINE_COLOR } from "#/lib/paint-diagrams";
+import { PAINT_OUTLINE_COLOR } from "#/lib/paint/diagrams";
 import type { TPaintState } from "#/types/paint";
 
 const THUMBNAIL_BG = "#ffffff";

@@ -11,13 +11,13 @@ import {
 	HEALTH_MAX,
 	POINTS_PER_CHAR,
 	type TDifficulty,
-} from "#/lib/typers-settings";
-import { typersSettingsStore } from "#/lib/typers-settings-store";
+} from "#/lib/typers/settings";
+import { typersSettingsStore } from "#/lib/typers/settings-store";
 import {
 	ASTEROID_PATHS,
 	getAsteroidDiameter,
 	IMPACT_DURATION_MS,
-} from "#/lib/typers-visuals";
+} from "#/lib/typers/visuals";
 import type { TFallingWord, TImpact } from "#/types/typers";
 
 export type TTypersGameLoopParams = {

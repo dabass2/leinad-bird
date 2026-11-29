@@ -65,10 +65,10 @@ export const PROJECTS: Project[] = [
 	{
 		title: "Solar System Simulation",
 		description:
-			"A roughly-to-scale solar system rendered in WebGL with p5.js, built from the Solar System OpenData API. Toggle orbits, filter planets, and change the speed.",
-		tech: ["JavaScript", "Vue", "Vuetify", "p5.js", "APIs"],
-		siteUrl: "https://leinad.dev/solar",
-		sourceUrl: "https://github.com/dabass2/p5-solar-system",
+			"A roughly-to-scale solar system rendered in WebGL with p5.js, built from the Solar System OpenData API. Toggle orbits, browse all 554 bodies, and change the speed.",
+		tech: ["React", "p5.js", "TanStack", "APIs"],
+		siteUrl: "/solar",
+		sourceUrl: REPO_URL,
 		image: homeImage("solar"),
 		wide: true,
 	},
