@@ -1,18 +1,18 @@
-import "@pixi/react/3d";
 import {
 	Container3D,
 	FlatMaterial,
 	Geometry3D,
 	Material3D,
 	Mesh3D,
+	type Pointer3DEvent,
 	PointLight,
+	Sphere,
 	SphereGeometry,
+	Vector3,
 	View3D,
 } from "@pixi/3d";
 import { OrbitCamera } from "@pixi/3d/extras";
 import { Application, extend, useTick } from "@pixi/react";
-import { Assets, Matrix, type Texture, type Ticker } from "pixi.js";
-import { useEffect, useMemo, useRef, useState } from "react";
 import milkyWayUrl from "#/assets/solar/milky-way.jpg?url";
 import {
 	TEXTURED_PLANETS,
@@ -36,6 +36,9 @@ import {
 	sunRadius,
 	type TSolarSettings,
 } from "#/lib/solar/scene";
+import "@pixi/react/3d";
+import { Assets, Matrix, type Texture, type Ticker } from "pixi.js";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 extend({ View3D, Container3D, Mesh3D, PointLight });
 
@@ -46,21 +49,18 @@ if (import.meta.env.DEV) {
 	Assets.setPreferences({ preferCreateImageBitmap: false });
 }
 
-// Ring textures load alongside the planet surfaces.
 const SURFACES = ["sun", ...TEXTURED_PLANETS, "saturn-rings"] as const;
-// SphereGeometry maps images mirrored left to right; this flips them back.
 const UNMIRROR = new Matrix(-1, 0, 0, 1, 1, 0);
 const ORBIT_ALPHA = 110 / 255;
 const FOV = 60;
 const DEG = Math.PI / 180;
-/** Axes reach a little past Neptune (30 AU). */
 const AXIS_LENGTH = 40;
 const ORIGIN = { x: 0, y: 0, z: 0 };
-// How many times the sky image repeats across the sphere in each direction.
-// Stretched once around 360°, a 2000px panorama gives ~5.6px per degree while
-// the screen shows ~12.5px per degree, so stars come out blocky. Three repeats
-// draw it slightly smaller than 1:1, like a photo viewer fitting the image;
-// mirrored repeats avoid visible seams.
+const SUN_ID = "soleil";
+/** Bodies are clickable within at least this radius on screen. */
+const CLICK_RADIUS_PX = 12;
+/** A press that moves further than this is an orbit drag, not a click. */
+const CLICK_SLOP_PX = 6;
 const SKY_TILES = 3;
 
 type TVec = { x: number; y: number; z: number };
@@ -74,6 +74,8 @@ interface SolarCanvasProps {
 	/** A single body to fly to and follow instead of the whole system. */
 	focus: TSolarBody | null;
 	settings: TSolarSettings;
+	/** Called with the body that was clicked, or null for empty space. */
+	onSelect: (body: TSolarBody | null) => void;
 }
 
 /** @pixi/3d scene: drag to orbit, scroll or pinch to zoom, right-drag to pan. */
@@ -158,25 +160,30 @@ function SolarScene({
 	focus,
 	settings,
 	textures,
+	onSelect,
 }: SolarSceneProps) {
 	const viewRef = useRef<View3D>(null);
 	const sunRef = useRef<Mesh3D>(null);
 	const skyRef = useRef<Mesh3D>(null);
 	const orbitRef = useRef<OrbitCamera | null>(null);
-	/** Per body: a container that carries position, axial tilt and size. */
 	const [nodes] = useState(() => new Map<string, Container3D>());
-	/** Per body: the sphere inside it, which spins about the tilted axis. */
 	const [spheres] = useState(() => new Map<string, Mesh3D>());
 	const [orbitLines] = useState(() => new Map<string, Mesh3D>());
+	/** Per body: a hit sphere, grown each frame so small bodies stay clickable. */
+	const [hitSpheres] = useState(() => new Map<string, Sphere>());
+	const hitSphere = (id: string) => {
+		let hit = hitSpheres.get(id);
+		if (!hit) {
+			hit = new Sphere(new Vector3(0, 0, 0), 1);
+			hitSpheres.set(id, hit);
+		}
+		return hit;
+	};
 	const [sphere] = useState(
 		() =>
 			new SphereGeometry({ radius: 1, widthSegments: 48, heightSegments: 24 }),
 	);
-	// Two sets of planet materials, swapped by the "Realistic lighting" toggle:
-	// - lit: matte surfaces lit only by the point light inside the sun, so each
-	//   planet has a day side and a night side;
-	// - flat: unlit, the original p5 look where every body shows at full colour.
-	// The sun is always unlit, so it reads as glowing either way.
+
 	const [materials] = useState(() => {
 		const sun = new FlatMaterial({
 			baseColorTexture: textures.sun,
@@ -237,10 +244,39 @@ function SolarScene({
 		? materials.lit
 		: materials.flat;
 
-	const live = useRef({ shown, settings, focus, byId, height });
+	const live = useRef({ shown, settings, focus, byId, height, onSelect });
 	useEffect(() => {
-		live.current = { shown, settings, focus, byId, height };
+		live.current = { shown, settings, focus, byId, height, onSelect };
 	});
+
+	// Click a body to select it, empty space to clear. A press that moves is
+	// the orbit camera's drag, so only near-stationary presses count.
+	useEffect(() => {
+		const view = viewRef.current;
+		if (!view) return;
+		let down: { x: number; y: number } | null = null;
+		const onDown = (e: Pointer3DEvent) => {
+			down = e.button === 0 ? { x: e.global.x, y: e.global.y } : null;
+		};
+		const onUp = (e: Pointer3DEvent) => {
+			const start = down;
+			down = null;
+			if (!start || e.button !== 0) return;
+			if (
+				Math.hypot(e.global.x - start.x, e.global.y - start.y) > CLICK_SLOP_PX
+			)
+				return;
+			const { byId, onSelect } = live.current;
+			const id = e.target3D?.label;
+			onSelect((id && byId.get(id)) || null);
+		};
+		view.on("pointerdown", onDown);
+		view.on("pointerup", onUp);
+		return () => {
+			view.off("pointerdown", onDown);
+			view.off("pointerup", onUp);
+		};
+	}, []);
 
 	useEffect(() => {
 		const view = viewRef.current;
@@ -364,6 +400,16 @@ function SolarScene({
 			);
 			return Math.max(radius, (MIN_BODY_PX * depth) / pxPerUnitAt1);
 		};
+		// Hit spheres live in the body's own (scaled) space, so 1 is its surface.
+		const growHitSphere = (id: string, drawn: number, at: TVec) => {
+			const depth = Math.hypot(
+				camera.position.x - at.x,
+				camera.position.y - at.y,
+				camera.position.z - at.z,
+			);
+			const clickRadius = (CLICK_RADIUS_PX * depth) / pxPerUnitAt1;
+			hitSphere(id).radius = Math.max(1, clickRadius / drawn);
+		};
 
 		// The sky is a sphere around the camera, just inside the far plane, so it
 		// sits behind everything and never shifts as the camera moves.
@@ -379,6 +425,7 @@ function SolarScene({
 			const r = drawRadius(sunRadius(settings.scale), ORIGIN);
 			sun.scale.set(r, r, r);
 			sun.rotation.y = sim.current.sunSpin * DEG;
+			growHitSphere(SUN_ID, r, ORIGIN);
 		}
 
 		for (const body of shown) {
@@ -392,6 +439,7 @@ function SolarScene({
 				// p5's y axis pointed down, so its tilt turns the other way here.
 				node.rotation.set(0, 0, -axialTilt(body));
 				node.scale.set(r, r, r);
+				growHitSphere(body.id, r, at);
 			}
 			// The original sim spun each body once per orbit; keep that, about
 			// the tilted axis.
@@ -432,16 +480,24 @@ function SolarScene({
 			/>
 			<pixiMesh3D
 				ref={sunRef}
+				label={SUN_ID}
 				geometry={sphere}
 				material={materials.sun}
 				castShadow={false}
+				eventMode="static"
+				cursor="pointer"
+				hitVolume={hitSphere(SUN_ID)}
 			/>
 			{shown.map((body) => (
 				<pixiContainer3D key={body.id} ref={register(nodes, body.id)}>
 					<pixiMesh3D
 						ref={register(spheres, body.id)}
+						label={body.id}
 						geometry={sphere}
 						material={planetMaterials[textureKey(body) ?? "untextured"]}
+						eventMode="static"
+						cursor="pointer"
+						hitVolume={hitSphere(body.id)}
 					/>
 					{RINGS[body.id] && (
 						<PlanetRings

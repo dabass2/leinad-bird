@@ -1,8 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Loading } from "#/components/Loading";
 import { SolarCanvas } from "#/components/solar/SolarCanvas";
 import { SolarControls } from "#/components/solar/SolarControls";
+import { SolarInfoPanel } from "#/components/solar/SolarInfoPanel";
 import { useViewportSize } from "#/hooks/useViewportSize";
 import { planetsByDistance, type TSolarBody } from "#/lib/solar/bodies";
 import { DEFAULT_SOLAR_SETTINGS } from "#/lib/solar/scene";
@@ -22,6 +23,8 @@ function Solar() {
 	const planets = planetsByDistance(bodies);
 	const [settings, setSettings] = useState(DEFAULT_SOLAR_SETTINGS);
 	const [focus, setFocus] = useState<TSolarBody | null>(null);
+	const [selected, setSelected] = useState<TSolarBody | null>(null);
+	const byId = useMemo(() => new Map(bodies.map((b) => [b.id, b])), [bodies]);
 	const { height } = useViewportSize(HEADER_FOOTER_CHROME_PX);
 
 	return (
@@ -33,6 +36,7 @@ function Solar() {
 				bodies={bodies}
 				focus={focus}
 				settings={settings}
+				onSelect={setSelected}
 			/>
 			<SolarControls
 				settings={settings}
@@ -43,8 +47,18 @@ function Solar() {
 				onReset={() => {
 					setSettings(DEFAULT_SOLAR_SETTINGS);
 					setFocus(null);
+					setSelected(null);
 				}}
 			/>
+			{selected && (
+				<SolarInfoPanel
+					body={selected}
+					byId={byId}
+					focused={focus?.id === selected.id}
+					onFocus={setFocus}
+					onSelect={setSelected}
+				/>
+			)}
 		</main>
 	);
 }

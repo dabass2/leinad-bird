@@ -18,7 +18,7 @@ export interface TSolarBody {
 	discoveryDate: string;
 	mass: { massValue: number; massExponent: number } | null;
 	aroundPlanet: { planet: string } | null;
-	moons: { moon: string }[] | null;
+	moons: { moon: string; rel: string }[] | null;
 }
 
 /** Planet names that have a texture under public/solar/. */
