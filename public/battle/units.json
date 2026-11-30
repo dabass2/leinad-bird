@@ -1,0 +1,9 @@
+{
+	"spearman": {
+		"name": "Spearman",
+		"description": "Infantry armed with a long spear. Holds a line well against cavalry.",
+		"health": 100,
+		"speed": 10,
+		"accuracy": 70
+	}
+}
