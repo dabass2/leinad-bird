@@ -1,8 +1,16 @@
 import { Link } from "@tanstack/react-router";
-import { ArrowLeft, Pause, Pencil, Play, RotateCcw } from "lucide-react";
+import {
+	ArrowLeft,
+	Maximize,
+	Pause,
+	Pencil,
+	Play,
+	RotateCcw,
+} from "lucide-react";
 import { Application, Container } from "pixi.js";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "#/components/ui/button";
+import { Separator } from "#/components/ui/separator";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group";
 import { orderStop } from "#/lib/battle/commands";
 import { loadRules, TILE_METERS } from "#/lib/battle/map";
@@ -19,14 +27,18 @@ import {
 	STEP_SECONDS,
 	stepBattle,
 } from "#/lib/battle/simulation";
+import { buildTerrainField } from "#/lib/battle/terrain";
 import { loadUnitTypes } from "#/lib/battle/units";
 import { createRng, randomSeed } from "#/lib/games/engine";
+import { BattleCamera } from "./BattleCamera";
 import { BattleControls } from "./BattleControls";
 
 const SCENARIO = "test-battle";
 /** How many times faster than real time the battle can run. */
 const SPEEDS = [1, 5, 20] as const;
 type Speed = (typeof SPEEDS)[number];
+/** The team picker's value for letting the AI run every team. */
+const WATCH = "watch";
 
 type Status = {
 	name: string;
@@ -37,13 +49,13 @@ type Status = {
 	result: Battle["result"];
 };
 
-/** The team picker's value for letting the AI run every team. */
-const WATCH = "watch";
-
 const clock = (seconds: number) =>
 	`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 
-export function BattleMap() {
+const SWATCH = "inline-block h-2.5 w-3.5 rounded-[2px] border border-black/40";
+
+/** The battle, filling the page below the site header. */
+export function BattleMap({ height }: { height: number }) {
 	const hostRef = useRef<HTMLDivElement>(null);
 	const [status, setStatus] = useState<Status | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -60,6 +72,7 @@ export function BattleMap() {
 		speed,
 		restart: () => {},
 		changeTeam: (_team: string | null) => {},
+		fitMap: () => {},
 	});
 	controls.current.playing = playing;
 	controls.current.speed = speed;
@@ -76,7 +89,7 @@ export function BattleMap() {
 			resolution: window.devicePixelRatio || 1,
 		});
 		let cancelled = false;
-		let cleanupInput = () => {};
+		let cleanup = () => {};
 
 		(async () => {
 			const [rules, unitTypes] = await Promise.all([
@@ -84,20 +97,32 @@ export function BattleMap() {
 				loadUnitTypes(),
 			]);
 			const { scenario, map } = await loadScenario(SCENARIO, rules, unitTypes);
+			const terrain = buildTerrainField(map, rules);
 			await ready;
 			if (cancelled) return;
 			host.appendChild(app.canvas);
 
-			// Everything lives in `world`, in tile units; moving or scaling it
-			// is the camera. For now it just fits the whole map.
+			// Everything lives in `world`, in tile units; the camera moves and
+			// scales it.
 			const world = new Container();
 			world.addChild(new MapView(map, rules).container);
 			app.stage.addChild(world);
 
-			let scale = 1;
+			const camera = new BattleCamera({
+				canvas: app.canvas,
+				world,
+				mapSize: { width: map.width, height: map.height },
+				screen: () => app.screen,
+			});
+			app.renderer.on("resize", () => camera.resized());
+			controls.current.fitMap = () => camera.fitMap();
+
 			let unitsView: UnitsView | null = null;
 			// You command the first team to start with; the AI runs the rest.
-			let battle = createBattle([], scenario.teams[0].id);
+			let battle = createBattle([], {
+				playerTeam: scenario.teams[0].id,
+				terrain,
+			});
 			let rng = createRng(1);
 			let lastStatus = "";
 
@@ -148,9 +173,11 @@ export function BattleMap() {
 				unitsView?.destroy();
 				const units = createUnits(scenario, unitTypes);
 				unitsView = new UnitsView(units, scenario.teams, unitTypes);
-				unitsView.setZoom(scale);
 				world.addChild(unitsView.container);
-				battle = createBattle(units, battle.playerTeam);
+				battle = createBattle(units, {
+					playerTeam: battle.playerTeam,
+					terrain,
+				});
 				rng = createRng(randomSeed());
 				input.clearSelection();
 				publish();
@@ -168,19 +195,6 @@ export function BattleMap() {
 				setPlayerTeam(team);
 			};
 			setPlayerTeam(battle.playerTeam);
-
-			const fitToScreen = () => {
-				const { width, height } = app.screen;
-				scale = Math.min(width / map.width, height / map.height);
-				world.scale.set(scale);
-				world.position.set(
-					(width - map.width * scale) / 2,
-					(height - map.height * scale) / 2,
-				);
-				unitsView?.setZoom(scale);
-			};
-			fitToScreen();
-			app.renderer.on("resize", fitToScreen);
 			startBattle();
 
 			// Run as many fixed steps as the elapsed time and speed call for.
@@ -195,20 +209,25 @@ export function BattleMap() {
 						pending -= STEP_SECONDS;
 					}
 				}
-				// Orders can be given while paused, so draw every frame.
+				// The camera and orders can change while paused, so draw every frame.
+				camera.tick(ticker.deltaMS);
+				unitsView?.setZoom(camera.scale);
 				unitsView?.update(battle.units);
 				input.update();
 				unitsView?.setSelected(input.selectedIds());
 				publish();
 			});
-			cleanupInput = () => input.destroy();
+			cleanup = () => {
+				input.destroy();
+				camera.destroy();
+			};
 		})().catch((e: unknown) => {
 			if (!cancelled) setError(e instanceof Error ? e.message : String(e));
 		});
 
 		return () => {
 			cancelled = true;
-			cleanupInput();
+			cleanup();
 			// Pixi can't be destroyed mid-init, so wait for init to settle first.
 			ready.then(
 				() => app.destroy(true, { children: true }),
@@ -222,39 +241,26 @@ export function BattleMap() {
 		: undefined;
 
 	return (
-		<main className="page-wrap px-4 pt-6 pb-10">
-			<Link
-				to="/games"
-				className="inline-flex items-center gap-1 text-sm font-semibold text-(--sea-ink-soft)! no-underline hover:underline"
-			>
-				<ArrowLeft className="size-4" /> All games
-			</Link>
-
-			<header className="mt-3 mb-4 flex flex-wrap items-end justify-between gap-3">
-				<div>
-					<h1 className="m-0 text-4xl font-extrabold tracking-tight text-(--sea-ink)">
-						{status?.name ?? "Battle"}
-					</h1>
-					{status && (
-						<p className="mt-1 mb-0 text-sm text-(--sea-ink-soft)">
-							On {status.mapName}
-						</p>
-					)}
-				</div>
-				<Button asChild variant="outline">
-					<Link to="/games/battle-editor">
-						<Pencil /> Map editor
+		<div className="flex flex-col" style={{ height }}>
+			<div className="flex w-full flex-wrap items-center gap-x-3 gap-y-2 border-b border-(--line) px-3 py-2 text-sm">
+				<Button asChild size="sm" variant="ghost">
+					<Link to="/games">
+						<ArrowLeft /> Games
 					</Link>
 				</Button>
-			</header>
+				<div className="mr-1 leading-tight">
+					<div className="font-extrabold text-(--sea-ink)">
+						{status?.name ?? "Battle"}
+					</div>
+					{status && (
+						<div className="text-xs text-(--sea-ink-soft)">
+							On {status.mapName}
+						</div>
+					)}
+				</div>
 
-			{error && (
-				<p className="mt-0 mb-4 rounded-lg border border-(--danger-line) bg-(--danger-soft) px-3 py-2 text-sm text-(--sea-ink)">
-					{error}
-				</p>
-			)}
+				<Separator orientation="vertical" className="h-6!" />
 
-			<div className="mb-3 flex flex-wrap items-center gap-3">
 				<Button
 					size="sm"
 					onClick={() => setPlaying((p) => !p)}
@@ -290,63 +296,68 @@ export function BattleMap() {
 					))}
 				</ToggleGroup>
 				{status && (
-					<span className="text-sm font-semibold text-(--sea-ink-soft) tabular-nums">
+					<span className="font-semibold text-(--sea-ink-soft) tabular-nums">
 						{clock(status.time)}
 					</span>
 				)}
+
+				<Separator orientation="vertical" className="h-6!" />
+
+				{status && (
+					<div className="flex items-center gap-2">
+						<span className="font-semibold text-(--sea-ink)">Play as</span>
+						<ToggleGroup
+							type="single"
+							variant="outline"
+							size="sm"
+							value={playerTeam ?? WATCH}
+							onValueChange={(v) =>
+								v && controls.current.changeTeam(v === WATCH ? null : v)
+							}
+							aria-label="Team you command"
+						>
+							{status.teams.map(({ team }) => (
+								<ToggleGroupItem
+									key={team.id}
+									value={team.id}
+									className="w-auto gap-1.5 px-3 whitespace-nowrap"
+								>
+									<span
+										className={SWATCH}
+										style={{ backgroundColor: team.color }}
+									/>
+									{team.name}
+								</ToggleGroupItem>
+							))}
+							<ToggleGroupItem
+								value={WATCH}
+								className="w-auto px-3 whitespace-nowrap"
+							>
+								Watch only
+							</ToggleGroupItem>
+						</ToggleGroup>
+					</div>
+				)}
+
+				<Button asChild size="sm" variant="outline" className="ml-auto">
+					<Link to="/games/battle-editor">
+						<Pencil /> Map editor
+					</Link>
+				</Button>
 			</div>
 
-			{status && (
-				<div className="mb-3 flex flex-wrap items-center gap-3 text-sm">
-					<span className="font-semibold text-(--sea-ink)">Play as</span>
-					<ToggleGroup
-						type="single"
-						variant="outline"
-						size="sm"
-						value={playerTeam ?? WATCH}
-						onValueChange={(v) =>
-							v && controls.current.changeTeam(v === WATCH ? null : v)
-						}
-						aria-label="Team you command"
-					>
-						{status.teams.map(({ team }) => (
-							<ToggleGroupItem
-								key={team.id}
-								value={team.id}
-								className="w-auto gap-1.5 px-3 whitespace-nowrap"
-							>
-								<span
-									className="inline-block h-2.5 w-3.5 rounded-[2px] border border-black/40"
-									style={{ backgroundColor: team.color }}
-								/>
-								{team.name}
-							</ToggleGroupItem>
-						))}
-						<ToggleGroupItem
-							value={WATCH}
-							className="w-auto px-3 whitespace-nowrap"
-						>
-							Watch only
-						</ToggleGroupItem>
-					</ToggleGroup>
-					<span className="text-(--sea-ink-soft)">
-						{!playerTeam
-							? "The AI runs every team."
-							: selection.length > 0
-								? `Selected: ${selection.join(", ")}. Right-click to move or attack, S to stop, Esc to deselect.`
-								: "Click or drag to select your units, then right-click to move or attack."}
-					</span>
-				</div>
+			{error && (
+				<p className="m-0 border-b border-(--danger-line) bg-(--danger-soft) px-4 py-2 text-sm text-(--sea-ink)">
+					{error}
+				</p>
 			)}
 
-			<div className="relative">
-				<div
-					ref={hostRef}
-					className="h-[70vh] min-h-80 w-full overflow-hidden rounded-2xl border border-(--game-line)"
-				/>
+			<div className="relative min-h-0 flex-1">
+				<div ref={hostRef} className="absolute inset-0 overflow-hidden" />
+
 				{status?.result && (
-					<div className="absolute inset-x-0 top-6 flex justify-center">
-						<div className="flex items-center gap-3 rounded-xl border border-(--line) bg-(--surface-strong) px-4 py-2.5 shadow-lg">
+					<div className="pointer-events-none absolute inset-x-0 top-4 flex justify-center">
+						<div className="pointer-events-auto flex items-center gap-3 rounded-xl border border-(--line) bg-(--surface-strong) px-4 py-2.5 shadow-lg">
 							{winner && (
 								<span
 									className="inline-block h-3.5 w-5 rounded-[2px] border border-black/40"
@@ -363,27 +374,46 @@ export function BattleMap() {
 						</div>
 					</div>
 				)}
-			</div>
 
-			{status && (
-				<ul className="mt-3 mb-0 flex list-none flex-wrap gap-x-5 gap-y-1 p-0 text-sm text-(--sea-ink-soft)">
-					{status.teams.map(({ team, units }) => (
-						<li
-							key={team.id}
-							className={`inline-flex items-center gap-1.5 ${units === 0 ? "line-through opacity-60" : ""}`}
-						>
-							<span
-								className="inline-block h-2.5 w-3.5 rounded-[2px] border border-black/40"
-								style={{ backgroundColor: team.color }}
-							/>
-							<span className="font-semibold text-(--sea-ink)">
-								{team.name}
-							</span>
-							{units} {units === 1 ? "unit" : "units"} left
-						</li>
-					))}
-				</ul>
-			)}
-		</main>
+				{status && (
+					<div className="pointer-events-none absolute bottom-3 left-3 flex max-w-[calc(100%-8rem)] flex-col gap-1.5">
+						<ul className="m-0 flex w-fit list-none flex-wrap gap-x-4 gap-y-1 rounded-lg bg-(--surface-strong) px-3 py-1.5 text-xs text-(--sea-ink-soft) shadow-sm">
+							{status.teams.map(({ team, units }) => (
+								<li
+									key={team.id}
+									className={`inline-flex items-center gap-1.5 ${units === 0 ? "line-through opacity-60" : ""}`}
+								>
+									<span
+										className={SWATCH}
+										style={{ backgroundColor: team.color }}
+									/>
+									<span className="font-semibold text-(--sea-ink)">
+										{team.name}
+									</span>
+									{units} left
+								</li>
+							))}
+						</ul>
+						<p className="m-0 w-fit rounded-lg bg-(--surface-strong) px-3 py-1.5 text-xs text-(--sea-ink-soft) shadow-sm">
+							{!playerTeam
+								? "The AI runs every team."
+								: selection.length > 0
+									? `Selected: ${selection.join(", ")}. Right-click to move or attack, S to stop, Esc to deselect.`
+									: "Click or drag to select your units, then right-click to move or attack."}{" "}
+							Scroll to zoom; middle-drag, Space-drag or arrow keys to pan.
+						</p>
+					</div>
+				)}
+
+				<Button
+					size="sm"
+					variant="outline"
+					className="absolute right-3 bottom-3 bg-(--surface-strong)"
+					onClick={() => controls.current.fitMap()}
+				>
+					<Maximize /> Fit map
+				</Button>
+			</div>
+		</div>
 	);
 }

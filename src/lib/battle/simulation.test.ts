@@ -127,10 +127,9 @@ describe("player orders", () => {
 	};
 
 	it("player units with no orders hold their ground instead of charging", () => {
-		const battle = createBattle(
-			[unit("a", "red", 0), unit("b", "blue", 500)],
-			"red",
-		);
+		const battle = createBattle([unit("a", "red", 0), unit("b", "blue", 500)], {
+			playerTeam: "red",
+		});
 		steps(battle, 20);
 		expect(battle.units[0].x).toBe(0);
 		// The AI side still comes for them.
@@ -138,10 +137,9 @@ describe("player orders", () => {
 	});
 
 	it("idle player units fight back against enemies in range", () => {
-		const battle = createBattle(
-			[unit("a", "red", 0), unit("b", "blue", 15)],
-			"red",
-		);
+		const battle = createBattle([unit("a", "red", 0), unit("b", "blue", 15)], {
+			playerTeam: "red",
+		});
 		steps(battle, 1);
 		expect(battle.units[1].health).toBe(20);
 	});
@@ -149,7 +147,7 @@ describe("player orders", () => {
 	it("a move order walks there, ignoring enemies on the way", () => {
 		const a = unit("a", "red", 0);
 		const enemy = unit("b", "blue", 10, 0);
-		const battle = createBattle([a, enemy], "red");
+		const battle = createBattle([a, enemy], { playerTeam: "red" });
 		orderMove([a], { x: 0, y: 300 }, bounds);
 		steps(battle, 5);
 		// Walked off instead of fighting the enemy right next to it.
@@ -159,7 +157,9 @@ describe("player orders", () => {
 
 	it("a move order ends on arrival", () => {
 		const a = unit("a", "red", 0);
-		const battle = createBattle([a, unit("b", "blue", 5000)], "red");
+		const battle = createBattle([a, unit("b", "blue", 5000)], {
+			playerTeam: "red",
+		});
 		orderMove([a], { x: 0, y: 300 }, bounds);
 		steps(battle, 300);
 		expect(a.order).toBeNull();
@@ -186,7 +186,7 @@ describe("player orders", () => {
 		const a = { ...unit("a", "red", 0), health: 1000 };
 		const near = unit("near", "blue", 100);
 		const far = unit("far", "blue", 400);
-		const battle = createBattle([a, near, far], "red");
+		const battle = createBattle([a, near, far], { playerTeam: "red" });
 		orderAttack([a], far);
 		steps(battle, 10);
 		// Went past the nearer enemy toward the one it was told to attack.

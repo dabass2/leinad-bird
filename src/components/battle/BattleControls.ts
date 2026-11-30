@@ -2,7 +2,7 @@ import { type Container, Graphics } from "pixi.js";
 import { orderAttack, orderMove, orderStop } from "#/lib/battle/commands";
 import { TILE_METERS } from "#/lib/battle/map";
 import type { Unit } from "#/lib/battle/scenario";
-import type { Battle } from "#/lib/battle/simulation";
+import { type Battle, plannedRoute } from "#/lib/battle/simulation";
 
 /**
  * RTS-style control of the player's team, on top of the battle canvas:
@@ -254,7 +254,14 @@ export class BattleControls {
 			const from = this.toScreen(unit);
 			if (unit.order.kind === "move") {
 				const to = this.toScreen(unit.order);
-				dashedLine(g, from, to, 6, 4);
+				// Follow the route around obstacles, if it has one.
+				let a = from;
+				for (const waypoint of plannedRoute(unit) ?? []) {
+					const b = this.toScreen(waypoint);
+					dashedLine(g, a, b, 6, 4);
+					a = b;
+				}
+				dashedLine(g, a, to, 6, 4);
 				g.stroke({ color: MOVE_COLOR, width: 1.5, alpha: 0.9 });
 				g.circle(to.x, to.y, 3).fill({ color: MOVE_COLOR, alpha: 0.9 });
 			} else {

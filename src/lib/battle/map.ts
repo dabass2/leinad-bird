@@ -14,6 +14,14 @@ export interface Rule {
 	name: string;
 	color: string;
 	description: string;
+	// Effects on units. A feature's value replaces its terrain's; a hazard
+	// multiplies speed and adds damage. Left out means no effect.
+	/** Movement speed multiplier; 0 means units can't enter. */
+	speed?: number;
+	/** Percent less damage taken by units standing here, 0 to 100. */
+	defense?: number;
+	/** Health lost each second by units standing here. */
+	damagePerSecond?: number;
 }
 
 export const LAYERS = ["terrain", "features", "hazards"] as const;
@@ -178,6 +186,27 @@ export function validateRules(rules: Rules) {
 				);
 			}
 			seen.add(key);
+
+			const { speed, defense, damagePerSecond } = rules[layer][id];
+			const bad = (field: string, range: string) =>
+				new Error(`${layer} "${id}" needs a ${field} ${range}.`);
+			const isNumber = (n: unknown) =>
+				typeof n === "number" && Number.isFinite(n);
+			if (speed !== undefined && !(isNumber(speed) && speed >= 0)) {
+				throw bad("speed", "of 0 or more");
+			}
+			if (
+				defense !== undefined &&
+				!(isNumber(defense) && defense >= 0 && defense <= 100)
+			) {
+				throw bad("defense", "from 0 to 100");
+			}
+			if (
+				damagePerSecond !== undefined &&
+				!(isNumber(damagePerSecond) && damagePerSecond >= 0)
+			) {
+				throw bad("damagePerSecond", "of 0 or more");
+			}
 		}
 	}
 }
