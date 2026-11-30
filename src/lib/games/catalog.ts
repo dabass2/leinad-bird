@@ -1,5 +1,11 @@
 export const GAMES = [
 	{
+		to: "/games/battle",
+		title: "Battle",
+		description: "A top-down battle map, with a map editor. Early preview.",
+		players: "Preview",
+	},
+	{
 		to: "/games/tic-tac-toe",
 		title: "Tic-Tac-Toe",
 		description: "Three in a row. Play the computer or a friend.",
