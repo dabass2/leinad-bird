@@ -32,6 +32,7 @@ describe("unit types", () => {
 			accuracy: 70,
 			symbol: "infantry",
 		});
+		expect(siteUnits.cavalry?.symbol).toBe("cavalry");
 	});
 
 	it("names the unit and field that's wrong", () => {
@@ -47,7 +48,7 @@ describe("unit types", () => {
 		expect(() => validateUnitTypes(withSpearman({ name: "" }))).toThrow(/name/);
 		expect(() =>
 			validateUnitTypes(withSpearman({ symbol: "dragon" as "infantry" })),
-		).toThrow(/symbol, one of: infantry/);
+		).toThrow(/symbol, one of: infantry, cavalry/);
 		expect(() => validateUnitTypes({})).toThrow(/at least one/);
 	});
 });

@@ -6,5 +6,13 @@
 		"speed": 10,
 		"accuracy": 70,
 		"symbol": "infantry"
+	},
+	"cavalry": {
+		"name": "Cavalry",
+		"description": "Mounted troops. Fast, and strongest in a charge.",
+		"health": 120,
+		"speed": 20,
+		"accuracy": 60,
+		"symbol": "cavalry"
 	}
 }

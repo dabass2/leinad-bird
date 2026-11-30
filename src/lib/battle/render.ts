@@ -89,17 +89,20 @@ type Box = { left: number; top: number; right: number; bottom: number };
 
 /**
  * The mark inside the box for each symbol, drawn as a path that's stroked
- * in the frame's color. Adding a symbol to UNIT_SYMBOLS without a drawing
- * here is a type error.
+ * in the frame's color, or null for a plain box. Adding a symbol to
+ * UNIT_SYMBOLS without an entry here is a type error.
  */
-const SYMBOL_MARKS: Record<UnitSymbol, (g: GraphicsContext, box: Box) => void> =
-	{
-		// Infantry: a cross from corner to corner.
-		infantry: (g, { left, top, right, bottom }) => {
-			g.moveTo(left, top).lineTo(right, bottom);
-			g.moveTo(right, top).lineTo(left, bottom);
-		},
-	};
+const SYMBOL_MARKS: Record<
+	UnitSymbol,
+	((g: GraphicsContext, box: Box) => void) | null
+> = {
+	// Infantry: a plain box.
+	infantry: null,
+	// Cavalry: one diagonal, bottom-left to top-right.
+	cavalry: (g, { left, top, right, bottom }) => {
+		g.moveTo(left, bottom).lineTo(right, top);
+	},
+};
 
 /** A unit's box in its team's color, centered on the unit's position. */
 function unitShape(teamColor: string, symbol: UnitSymbol): GraphicsContext {
@@ -108,8 +111,11 @@ function unitShape(teamColor: string, symbol: UnitSymbol): GraphicsContext {
 	const box = { left: -w / 2, top: -h / 2, right: w / 2, bottom: h / 2 };
 	const ink = shade(teamColor, 0.6);
 	const g = new GraphicsContext().rect(box.left, box.top, w, h).fill(teamColor);
-	SYMBOL_MARKS[symbol](g, box);
-	g.stroke({ color: ink, width: 1.5 });
+	const mark = SYMBOL_MARKS[symbol];
+	if (mark) {
+		mark(g, box);
+		g.stroke({ color: ink, width: 1.5 });
+	}
 	return g.rect(box.left, box.top, w, h).stroke({ color: ink, width: 2 });
 }
 

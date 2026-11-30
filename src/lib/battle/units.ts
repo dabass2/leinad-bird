@@ -3,9 +3,10 @@ import { fetchJson } from "./map";
 /**
  * Map symbols a unit can be drawn with, in the style of NATO unit symbols: a
  * box in the team's color with a mark inside for the kind of troops.
- * "infantry" is the crossed box. Each symbol needs a drawing in render.ts.
+ * "infantry" is a plain box and "cavalry" has one diagonal line. Each symbol
+ * needs an entry in render.ts.
  */
-export const UNIT_SYMBOLS = ["infantry"] as const;
+export const UNIT_SYMBOLS = ["infantry", "cavalry"] as const;
 export type UnitSymbol = (typeof UNIT_SYMBOLS)[number];
 
 /**
