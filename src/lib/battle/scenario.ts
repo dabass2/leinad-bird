@@ -48,6 +48,8 @@ export interface Unit {
 	x: number;
 	y: number;
 	health: number;
+	/** Seconds until it can attack again. */
+	cooldown: number;
 }
 
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
@@ -108,6 +110,7 @@ export function createUnits(scenario: Scenario, unitTypes: UnitTypes): Unit[] {
 			x: placement.x,
 			y: placement.y,
 			health: unitTypes[placement.type].health,
+			cooldown: 0,
 		};
 	});
 }

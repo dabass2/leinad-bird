@@ -119,43 +119,100 @@ function unitShape(teamColor: string, symbol: UnitSymbol): GraphicsContext {
 	return g.rect(box.left, box.top, w, h).stroke({ color: ink, width: 2 });
 }
 
+/** Health bar under each box, in screen pixels. */
+const HEALTH_BAR = { height: 4, gap: 3 } as const;
+
+type Marker = {
+	container: Container;
+	bar: Graphics;
+	maxHealth: number;
+	shownHealth: number;
+};
+
 /**
  * Draws each unit as a map symbol: a box in its team's color with a mark for
- * its kind of troops, in the style of NATO unit symbols. Uses the same tile
- * units as MapView so it can sit on top of the map in the same container.
- * Boxes keep the same size on screen at any zoom: call `setZoom` with the
- * world's scale whenever it changes.
+ * its kind of troops, in the style of NATO unit symbols, and a health bar
+ * underneath. Uses the same tile units as MapView so it can sit on top of
+ * the map in the same container. Boxes keep the same size on screen at any
+ * zoom: call `setZoom` with the world's scale whenever it changes, and
+ * `update` whenever units move, take damage or fall.
  */
 export class UnitsView {
 	readonly container = new Container();
-	private readonly markers: Graphics[] = [];
+	private readonly markers = new Map<string, Marker>();
 	// One shape per team and symbol, shared by all units that look alike.
 	private readonly shapes = new Map<string, GraphicsContext>();
+	private zoom = 1;
 
 	constructor(units: Unit[], teams: Team[], unitTypes: UnitTypes) {
 		const colorOf = new Map(teams.map((t) => [t.id, t.color]));
 		for (const unit of units) {
-			const symbol = unitTypes[unit.type].symbol;
+			const { symbol, health } = unitTypes[unit.type];
 			const key = `${unit.team}/${symbol}`;
 			let shape = this.shapes.get(key);
 			if (!shape) {
 				shape = unitShape(colorOf.get(unit.team) ?? "#808080", symbol);
 				this.shapes.set(key, shape);
 			}
-			const marker = new Graphics(shape);
-			marker.label = unit.id;
-			marker.position.set(unit.x / TILE_METERS, unit.y / TILE_METERS);
-			this.markers.push(marker);
-			this.container.addChild(marker);
+			const container = new Container({ label: unit.id });
+			const bar = new Graphics();
+			container.addChild(new Graphics(shape), bar);
+			this.container.addChild(container);
+			this.markers.set(unit.id, {
+				container,
+				bar,
+				maxHealth: health,
+				shownHealth: Number.NaN,
+			});
 		}
+		this.update(units);
 	}
 
 	setZoom(worldScale: number) {
-		for (const marker of this.markers) marker.scale.set(1 / worldScale);
+		this.zoom = worldScale;
+		for (const { container } of this.markers.values()) {
+			container.scale.set(1 / worldScale);
+		}
+	}
+
+	/** Moves markers to their units, redraws health, and drops fallen units. */
+	update(units: Unit[]) {
+		const standing = new Set<string>();
+		for (const unit of units) {
+			const marker = this.markers.get(unit.id);
+			if (!marker) continue;
+			standing.add(unit.id);
+			marker.container.position.set(unit.x / TILE_METERS, unit.y / TILE_METERS);
+			if (unit.health !== marker.shownHealth) {
+				drawHealthBar(marker.bar, unit.health / marker.maxHealth);
+				marker.shownHealth = unit.health;
+			}
+		}
+		for (const [id, marker] of this.markers) {
+			if (standing.has(id)) continue;
+			marker.container.destroy({ children: true });
+			this.markers.delete(id);
+		}
+		this.setZoom(this.zoom);
 	}
 
 	destroy() {
 		this.container.destroy({ children: true });
 		for (const shape of this.shapes.values()) shape.destroy();
 	}
+}
+
+function drawHealthBar(bar: Graphics, fraction: number) {
+	const w = UNIT_BOX.width;
+	const left = -w / 2;
+	const top = UNIT_BOX.height / 2 + HEALTH_BAR.gap;
+	const f = Math.max(0, Math.min(1, fraction));
+	// Green when healthy, through amber, to red when nearly gone.
+	const color = f > 0.6 ? 0x3fa34d : f > 0.3 ? 0xe0a526 : 0xd2402f;
+	bar
+		.clear()
+		.rect(left, top, w, HEALTH_BAR.height)
+		.fill({ color: 0x000000, alpha: 0.45 })
+		.rect(left, top, w * f, HEALTH_BAR.height)
+		.fill(color);
 }

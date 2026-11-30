@@ -23,6 +23,10 @@ export interface UnitType {
 	speed: number;
 	/** Chance to hit, as a percentage from 0 to 100. */
 	accuracy: number;
+	/** Health taken from the target by each hit. */
+	damage: number;
+	/** How close, in meters, it has to be to attack. */
+	range: number;
 	/** How the unit is drawn on the map. */
 	symbol: UnitSymbol;
 }
@@ -43,7 +47,7 @@ export function validateUnitTypes(units: UnitTypes) {
 			fail("needs a name");
 		}
 		if (typeof unit.description !== "string") fail("needs a description");
-		for (const field of ["health", "speed"] as const) {
+		for (const field of ["health", "speed", "damage", "range"] as const) {
 			const value = unit[field];
 			if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
 				fail(`needs a ${field} above 0`);

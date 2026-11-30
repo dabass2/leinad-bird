@@ -15,6 +15,8 @@ const spearman: UnitType = {
 	health: 100,
 	speed: 10,
 	accuracy: 70,
+	damage: 10,
+	range: 20,
 	symbol: "infantry",
 };
 
@@ -41,6 +43,12 @@ describe("unit types", () => {
 		);
 		expect(() => validateUnitTypes(withSpearman({ speed: -1 }))).toThrow(
 			/speed/,
+		);
+		expect(() => validateUnitTypes(withSpearman({ damage: 0 }))).toThrow(
+			/damage above 0/,
+		);
+		expect(() => validateUnitTypes(withSpearman({ range: 0 }))).toThrow(
+			/range above 0/,
 		);
 		expect(() => validateUnitTypes(withSpearman({ accuracy: 120 }))).toThrow(
 			/accuracy from 0 to 100/,

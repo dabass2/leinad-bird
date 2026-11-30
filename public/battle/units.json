@@ -5,6 +5,8 @@
 		"health": 100,
 		"speed": 10,
 		"accuracy": 70,
+		"damage": 10,
+		"range": 20,
 		"symbol": "infantry"
 	},
 	"cavalry": {
@@ -13,6 +15,8 @@
 		"health": 120,
 		"speed": 20,
 		"accuracy": 60,
+		"damage": 15,
+		"range": 20,
 		"symbol": "cavalry"
 	}
 }

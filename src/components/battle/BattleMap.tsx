@@ -1,25 +1,49 @@
 import { Link } from "@tanstack/react-router";
-import { ArrowLeft, Pencil } from "lucide-react";
+import { ArrowLeft, Pause, Pencil, Play, RotateCcw } from "lucide-react";
 import { Application, Container } from "pixi.js";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "#/components/ui/button";
+import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group";
 import { loadRules } from "#/lib/battle/map";
 import { MapView, UnitsView } from "#/lib/battle/render";
 import { createUnits, loadScenario, type Team } from "#/lib/battle/scenario";
+import {
+	type Battle,
+	createBattle,
+	STEP_SECONDS,
+	stepBattle,
+} from "#/lib/battle/simulation";
 import { loadUnitTypes } from "#/lib/battle/units";
+import { createRng, randomSeed } from "#/lib/games/engine";
 
 const SCENARIO = "test-battle";
+/** How many times faster than real time the battle can run. */
+const SPEEDS = [1, 5, 20] as const;
+type Speed = (typeof SPEEDS)[number];
 
-type Loaded = {
+type Status = {
 	name: string;
 	mapName: string;
+	/** Seconds of battle so far, rounded down. */
+	time: number;
 	teams: { team: Team; units: number }[];
+	result: Battle["result"];
 };
+
+const clock = (seconds: number) =>
+	`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 
 export function BattleMap() {
 	const hostRef = useRef<HTMLDivElement>(null);
-	const [loaded, setLoaded] = useState<Loaded | null>(null);
+	const [status, setStatus] = useState<Status | null>(null);
 	const [error, setError] = useState<string | null>(null);
+	const [playing, setPlaying] = useState(true);
+	const [speed, setSpeed] = useState<Speed>(5);
+
+	// The game loop runs outside React; it reads the controls from here.
+	const controls = useRef({ playing, speed, restart: () => {} });
+	controls.current.playing = playing;
+	controls.current.speed = speed;
 
 	useEffect(() => {
 		const host = hostRef.current;
@@ -44,35 +68,83 @@ export function BattleMap() {
 			if (cancelled) return;
 			host.appendChild(app.canvas);
 
-			const units = createUnits(scenario, unitTypes);
-			const unitsView = new UnitsView(units, scenario.teams, unitTypes);
 			// Everything lives in `world`, in tile units; moving or scaling it
 			// is the camera. For now it just fits the whole map.
 			const world = new Container();
-			world.addChild(new MapView(map, rules).container, unitsView.container);
+			world.addChild(new MapView(map, rules).container);
 			app.stage.addChild(world);
 
-			const mapWidth = map.width;
-			const mapHeight = map.height;
+			let scale = 1;
+			let unitsView: UnitsView | null = null;
+			let battle = createBattle([]);
+			let rng = createRng(1);
+			let lastStatus = "";
+
+			const publish = () => {
+				const teams = scenario.teams.map((team) => ({
+					team,
+					units: battle.units.filter((u) => u.team === team.id).length,
+				}));
+				const time = Math.floor(battle.time);
+				// Only re-render React when something it shows has changed.
+				const key = JSON.stringify([
+					time,
+					teams.map((t) => t.units),
+					battle.result,
+				]);
+				if (key === lastStatus) return;
+				lastStatus = key;
+				setStatus({
+					name: scenario.name,
+					mapName: map.name,
+					time,
+					teams,
+					result: battle.result,
+				});
+			};
+
+			const startBattle = () => {
+				unitsView?.destroy();
+				const units = createUnits(scenario, unitTypes);
+				unitsView = new UnitsView(units, scenario.teams, unitTypes);
+				unitsView.setZoom(scale);
+				world.addChild(unitsView.container);
+				battle = createBattle(units);
+				rng = createRng(randomSeed());
+				publish();
+			};
+			controls.current.restart = () => {
+				startBattle();
+				setPlaying(true);
+			};
+
 			const fitToScreen = () => {
 				const { width, height } = app.screen;
-				const scale = Math.min(width / mapWidth, height / mapHeight);
+				scale = Math.min(width / map.width, height / map.height);
 				world.scale.set(scale);
 				world.position.set(
-					(width - mapWidth * scale) / 2,
-					(height - mapHeight * scale) / 2,
+					(width - map.width * scale) / 2,
+					(height - map.height * scale) / 2,
 				);
-				unitsView.setZoom(scale);
+				unitsView?.setZoom(scale);
 			};
 			fitToScreen();
 			app.renderer.on("resize", fitToScreen);
-			setLoaded({
-				name: scenario.name,
-				mapName: map.name,
-				teams: scenario.teams.map((team) => ({
-					team,
-					units: units.filter((u) => u.team === team.id).length,
-				})),
+			startBattle();
+
+			// Run as many fixed steps as the elapsed time and speed call for.
+			let pending = 0;
+			app.ticker.add((ticker) => {
+				const { playing, speed } = controls.current;
+				if (!playing || battle.result) return;
+				// Cap catch-up after a stall (like a background tab) at 1 s.
+				pending = Math.min(pending + (ticker.deltaMS / 1000) * speed, speed);
+				while (pending >= STEP_SECONDS && !battle.result) {
+					stepBattle(battle, unitTypes, rng);
+					pending -= STEP_SECONDS;
+				}
+				unitsView?.update(battle.units);
+				publish();
 			});
 		})().catch((e: unknown) => {
 			if (!cancelled) setError(e instanceof Error ? e.message : String(e));
@@ -88,6 +160,10 @@ export function BattleMap() {
 		};
 	}, []);
 
+	const winner = status?.result
+		? status.teams.find((t) => t.team.id === status.result?.winner)?.team
+		: undefined;
+
 	return (
 		<main className="page-wrap px-4 pt-6 pb-10">
 			<Link
@@ -100,11 +176,11 @@ export function BattleMap() {
 			<header className="mt-3 mb-4 flex flex-wrap items-end justify-between gap-3">
 				<div>
 					<h1 className="m-0 text-4xl font-extrabold tracking-tight text-(--sea-ink)">
-						{loaded?.name ?? "Battle"}
+						{status?.name ?? "Battle"}
 					</h1>
-					{loaded && (
+					{status && (
 						<p className="mt-1 mb-0 text-sm text-(--sea-ink-soft)">
-							On {loaded.mapName}
+							On {status.mapName}
 						</p>
 					)}
 				</div>
@@ -121,15 +197,81 @@ export function BattleMap() {
 				</p>
 			)}
 
-			<div
-				ref={hostRef}
-				className="h-[70vh] min-h-80 w-full overflow-hidden rounded-2xl border border-(--game-line)"
-			/>
+			<div className="mb-3 flex flex-wrap items-center gap-3">
+				<Button
+					size="sm"
+					onClick={() => setPlaying((p) => !p)}
+					disabled={!status || !!status.result}
+				>
+					{playing ? <Pause /> : <Play />}
+					{playing ? "Pause" : "Play"}
+				</Button>
+				<Button
+					size="sm"
+					variant="outline"
+					onClick={() => controls.current.restart()}
+					disabled={!status}
+				>
+					<RotateCcw /> Restart
+				</Button>
+				<ToggleGroup
+					type="single"
+					variant="outline"
+					size="sm"
+					value={String(speed)}
+					onValueChange={(v) => v && setSpeed(Number(v) as Speed)}
+					aria-label="Battle speed"
+				>
+					{SPEEDS.map((s) => (
+						<ToggleGroupItem
+							key={s}
+							value={String(s)}
+							className="w-auto min-w-11 px-3 whitespace-nowrap"
+						>
+							{s}×
+						</ToggleGroupItem>
+					))}
+				</ToggleGroup>
+				{status && (
+					<span className="text-sm font-semibold text-(--sea-ink-soft) tabular-nums">
+						{clock(status.time)}
+					</span>
+				)}
+			</div>
 
-			{loaded && (
+			<div className="relative">
+				<div
+					ref={hostRef}
+					className="h-[70vh] min-h-80 w-full overflow-hidden rounded-2xl border border-(--game-line)"
+				/>
+				{status?.result && (
+					<div className="absolute inset-x-0 top-6 flex justify-center">
+						<div className="flex items-center gap-3 rounded-xl border border-(--line) bg-(--surface-strong) px-4 py-2.5 shadow-lg">
+							{winner && (
+								<span
+									className="inline-block h-3.5 w-5 rounded-[2px] border border-black/40"
+									style={{ backgroundColor: winner.color }}
+								/>
+							)}
+							<span className="font-bold text-(--sea-ink)">
+								{winner ? `${winner.name} wins` : "No one is left"} after{" "}
+								{clock(status.time)}
+							</span>
+							<Button size="sm" onClick={() => controls.current.restart()}>
+								<RotateCcw /> Fight again
+							</Button>
+						</div>
+					</div>
+				)}
+			</div>
+
+			{status && (
 				<ul className="mt-3 mb-0 flex list-none flex-wrap gap-x-5 gap-y-1 p-0 text-sm text-(--sea-ink-soft)">
-					{loaded.teams.map(({ team, units }) => (
-						<li key={team.id} className="inline-flex items-center gap-1.5">
+					{status.teams.map(({ team, units }) => (
+						<li
+							key={team.id}
+							className={`inline-flex items-center gap-1.5 ${units === 0 ? "line-through opacity-60" : ""}`}
+						>
 							<span
 								className="inline-block h-2.5 w-3.5 rounded-[2px] border border-black/40"
 								style={{ backgroundColor: team.color }}
@@ -137,7 +279,7 @@ export function BattleMap() {
 							<span className="font-semibold text-(--sea-ink)">
 								{team.name}
 							</span>
-							{units} {units === 1 ? "unit" : "units"}
+							{units} {units === 1 ? "unit" : "units"} left
 						</li>
 					))}
 				</ul>
