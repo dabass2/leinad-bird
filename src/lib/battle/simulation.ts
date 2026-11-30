@@ -1,12 +1,14 @@
 import type { Rng } from "#/lib/games/engine";
 import type { Unit } from "./scenario";
 import {
+	accuracyAt,
 	damageAt,
 	defenseAt,
 	findPath,
 	isClearLine,
 	isPassable,
 	speedAt,
+	type Terrain,
 	type TerrainField,
 } from "./terrain";
 import type { UnitType, UnitTypes } from "./units";
@@ -19,8 +21,9 @@ import type { UnitType, UnitTypes } from "./units";
  * one team has units left.
  *
  * The ground matters: units move at their speed times the ground's, take
- * less damage under cover, lose health standing in hazards, and route around
- * anything impassable.
+ * less damage under cover, lose health standing in hazards, can lose
+ * accuracy, and route around anything impassable. Each unit type reads the
+ * ground through its own field, since rules can treat types differently.
  *
  * Everything here is plain data and functions, with randomness from a seeded
  * generator, so a battle plays out the same way every time for a given seed.
@@ -51,12 +54,12 @@ export interface Battle {
 	/** The team the player commands, or null to let the AI run every team. */
 	playerTeam: string | null;
 	/** What the ground does to units, or null for open ground everywhere. */
-	terrain: TerrainField | null;
+	terrain: Terrain | null;
 }
 
 export function createBattle(
 	units: Unit[],
-	options: { playerTeam?: string | null; terrain?: TerrainField | null } = {},
+	options: { playerTeam?: string | null; terrain?: Terrain | null } = {},
 ): Battle {
 	const battle: Battle = {
 		time: 0,
@@ -104,7 +107,7 @@ export function stepBattle(battle: Battle, unitTypes: UnitTypes, rng: Rng) {
 
 	if (battle.terrain) {
 		for (const unit of battle.units) {
-			unit.health -= damageAt(battle.terrain, unit) * dt;
+			unit.health -= damageAt(battle.terrain.fieldFor(unit.type), unit) * dt;
 		}
 	}
 
@@ -154,8 +157,14 @@ function engage(
 		// Allow for rounding: ten steps of 0.1 s don't sum to exactly 1.
 		if (unit.cooldown < 1e-9) {
 			unit.cooldown = ATTACK_INTERVAL;
-			if (rng() * 100 < type.accuracy) {
-				const cover = battle.terrain ? defenseAt(battle.terrain, target) : 0;
+			const accuracy =
+				(battle.terrain &&
+					accuracyAt(battle.terrain.fieldFor(unit.type), unit)) ??
+				type.accuracy;
+			if (rng() * 100 < accuracy) {
+				const cover = battle.terrain
+					? defenseAt(battle.terrain.fieldFor(target.type), target)
+					: 0;
 				target.health -= type.damage * (1 - cover);
 			}
 		}
@@ -177,7 +186,7 @@ function moveToward(
 	goal: Point,
 	stopAt: number,
 ): boolean {
-	const field = battle.terrain;
+	const field = battle.terrain?.fieldFor(unit.type) ?? null;
 	let next = goal;
 	let stop = stopAt;
 	if (field && !isClearLine(field, unit, goal)) {
@@ -260,7 +269,7 @@ function nearestEnemy(units: Unit[], unit: Unit): Unit | null {
 function keepTeamsSpread({ units, terrain }: Battle) {
 	const nudge = (u: Unit, dx: number, dy: number) => {
 		const to = { x: u.x + dx, y: u.y + dy };
-		if (terrain && !isPassable(terrain, to)) return;
+		if (terrain && !isPassable(terrain.fieldFor(u.type), to)) return;
 		u.x = to.x;
 		u.y = to.y;
 	};

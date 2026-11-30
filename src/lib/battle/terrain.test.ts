@@ -13,12 +13,15 @@ import {
 import { createUnits, type Scenario, type Unit } from "./scenario";
 import { createBattle, stepBattle } from "./simulation";
 import {
+	buildTerrain,
 	buildTerrainField,
+	checkRuleUnitTypes,
 	defenseAt,
 	findPath,
 	isClearLine,
 	speedAt,
 	type TerrainField,
+	uniformTerrain,
 } from "./terrain";
 import type { UnitTypes } from "./units";
 
@@ -181,7 +184,10 @@ describe("battles on terrain", () => {
 		const field = buildTerrainField(map, rules);
 		const a = unit("a", "red", tile(0, 1));
 		const b = unit("b", "blue", tile(7, 1));
-		const battle = createBattle([a, b], { terrain: field, playerTeam: "blue" });
+		const battle = createBattle([a, b], {
+			terrain: uniformTerrain(field),
+			playerTeam: "blue",
+		});
 		let crossedAt: number | null = null;
 		for (let i = 0; i < 400 && a.x < tile(3, 0).x; i++) {
 			stepBattle(battle, types, rng);
@@ -199,7 +205,9 @@ describe("battles on terrain", () => {
 		const battle = createBattle(
 			[open, wooded, unit("c", "blue", tile(99, 0))],
 			{
-				terrain: fieldOf(`g${"g".repeat(99)}`, `f${"f".repeat(99)}`),
+				terrain: uniformTerrain(
+					fieldOf(`g${"g".repeat(99)}`, `f${"f".repeat(99)}`),
+				),
 				playerTeam: "red",
 			},
 		);
@@ -215,7 +223,7 @@ describe("battles on terrain", () => {
 		const inForest = unit("b", "blue", tile(0, 0));
 		inForest.x += 3;
 		const battle = createBattle([attacker, inForest], {
-			terrain: fieldOf("f"),
+			terrain: uniformTerrain(fieldOf("f")),
 			playerTeam: "blue",
 		});
 		stepBattle(battle, types, rng);
@@ -226,7 +234,7 @@ describe("battles on terrain", () => {
 	it("hazards hurt units standing in them", () => {
 		const burning = unit("a", "red", tile(1, 0));
 		const battle = createBattle([burning, unit("b", "blue", tile(30, 0))], {
-			terrain: fieldOf(`gX${"g".repeat(29)}`),
+			terrain: uniformTerrain(fieldOf(`gX${"g".repeat(29)}`)),
 			playerTeam: "red",
 		});
 		for (let i = 0; i < 10; i++) stepBattle(battle, types, rng);
@@ -244,11 +252,106 @@ describe("battles on terrain", () => {
 			siteRules,
 		);
 		const battle = createBattle(createUnits(scenario, siteTypes), {
-			terrain: buildTerrainField(map, siteRules),
+			terrain: buildTerrain(map, siteRules, Object.keys(siteTypes)),
 		});
 		const r = createRng(3);
 		while (!battle.result && battle.time < 1800)
 			stepBattle(battle, siteTypes, r);
 		expect(battle.result).not.toBeNull();
+	});
+});
+
+describe("effects that depend on the unit type", () => {
+	const siteRules: Rules = readJson("../../../public/battle/rules.json");
+	const siteTypes: UnitTypes = readJson("../../../public/battle/units.json");
+	const typeIds = Object.keys(siteTypes);
+	const stakes = Object.keys(siteRules.hazards).indexOf("stakes") + 1;
+
+	/** A strip of grass tiles with stakes on tile `from` onward. */
+	const stakesMap = (width: number, from: number) => {
+		const map = createMap("t", width, 1);
+		for (let x = from; x < width; x++) map.layers.hazards[x] = stakes;
+		return map;
+	};
+	const siteUnit = (type: string, team: string, x: number): Unit => ({
+		id: `${team}-${type}`,
+		type,
+		team,
+		x,
+		y: 5,
+		health: siteTypes[type].health,
+		cooldown: 0,
+		order: null,
+	});
+
+	it("stakes slow and hurt cavalry, and leave spearmen alone", () => {
+		const terrain = buildTerrain(stakesMap(10, 0), siteRules, typeIds);
+		const cavalry = terrain.fieldFor("cavalry");
+		const spearman = terrain.fieldFor("spearman");
+		expect(cavalry.speed[0]).toBeCloseTo(0.2);
+		expect(cavalry.damage[0]).toBe(20);
+		expect(cavalry.accuracy[0]).toBe(10);
+		expect(spearman.speed[0]).toBe(1);
+		expect(spearman.damage[0]).toBe(0);
+		expect(spearman.accuracy[0]).toBeNaN();
+	});
+
+	it("unit types no rule singles out get the usual effects", () => {
+		const terrain = buildTerrain(stakesMap(10, 0), siteRules, [
+			...typeIds,
+			"archer",
+		]);
+		expect(terrain.fieldFor("archer").speed[0]).toBeCloseTo(0.6);
+		expect(terrain.fieldFor("archer").damage[0]).toBe(5);
+	});
+
+	it("cavalry in stakes crawl and bleed; spearmen walk through", () => {
+		const terrain = buildTerrain(stakesMap(200, 0), siteRules, typeIds);
+		const horse = siteUnit("cavalry", "red", 5);
+		const foot = { ...siteUnit("spearman", "red", 5), id: "foot", y: 500 };
+		const battle = createBattle(
+			[horse, foot, siteUnit("spearman", "blue", 1995)],
+			{
+				terrain,
+				playerTeam: "red",
+			},
+		);
+		const bounds = { width: 2000, height: 10 };
+		orderMove([horse], { x: 1500, y: 5 }, bounds);
+		orderMove([foot], { x: 1500, y: 5 }, bounds);
+		const r = createRng(1);
+		for (let i = 0; i < 10; i++) stepBattle(battle, siteTypes, r);
+		// One second: cavalry at 20 m/s x 0.2, spearmen at a full 10 m/s.
+		expect(horse.x - 5).toBeCloseTo(4, 0);
+		expect(horse.health).toBeCloseTo(siteTypes.cavalry.health - 20);
+		expect(foot.health).toBe(siteTypes.spearman.health);
+	});
+
+	it("cavalry fighting from stakes hit with accuracy 10", () => {
+		const terrain = buildTerrain(stakesMap(10, 0), siteRules, typeIds);
+		// Both sides can't fall, so the stakes' bleeding doesn't end the test.
+		const horse = { ...siteUnit("cavalry", "red", 50), health: 1e9 };
+		const target = { ...siteUnit("spearman", "blue", 60), health: 1e9 };
+		const battle = createBattle([horse, target], { terrain });
+		const r = createRng(5);
+		// 400 attacks: about 10% should land, against 60% off the stakes.
+		for (let i = 0; i < 4000; i++) stepBattle(battle, siteTypes, r);
+		const hits = (1e9 - target.health) / siteTypes.cavalry.damage;
+		expect(hits / 400).toBeGreaterThan(0.05);
+		expect(hits / 400).toBeLessThan(0.15);
+	});
+
+	it("names rules that mention a unit type that doesn't exist", () => {
+		const typo: Rules = {
+			...siteRules,
+			hazards: {
+				...siteRules.hazards,
+				stakes: { ...siteRules.hazards.stakes, units: { cavlary: {} } },
+			},
+		};
+		expect(() => checkRuleUnitTypes(typo, typeIds)).toThrow(
+			/hazards "stakes" has effects for "cavlary"/,
+		);
+		checkRuleUnitTypes(siteRules, typeIds);
 	});
 });

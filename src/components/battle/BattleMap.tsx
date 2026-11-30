@@ -27,7 +27,7 @@ import {
 	STEP_SECONDS,
 	stepBattle,
 } from "#/lib/battle/simulation";
-import { buildTerrainField } from "#/lib/battle/terrain";
+import { buildTerrain } from "#/lib/battle/terrain";
 import { loadUnitTypes } from "#/lib/battle/units";
 import { createRng, randomSeed } from "#/lib/games/engine";
 import { BattleCamera } from "./BattleCamera";
@@ -97,7 +97,7 @@ export function BattleMap({ height }: { height: number }) {
 				loadUnitTypes(),
 			]);
 			const { scenario, map } = await loadScenario(SCENARIO, rules, unitTypes);
-			const terrain = buildTerrainField(map, rules);
+			const terrain = buildTerrain(map, rules, Object.keys(unitTypes));
 			await ready;
 			if (cancelled) return;
 			host.appendChild(app.canvas);

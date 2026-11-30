@@ -6,6 +6,7 @@ import {
 	type Rules,
 	TILE_METERS,
 } from "./map";
+import { checkRuleUnitTypes } from "./terrain";
 import type { UnitTypes } from "./units";
 
 /**
@@ -138,5 +139,6 @@ export async function loadScenario(
 		rules,
 	);
 	validateScenario(scenario, unitTypes, map);
+	checkRuleUnitTypes(rules, Object.keys(unitTypes));
 	return { scenario, map };
 }

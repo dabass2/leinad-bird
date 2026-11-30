@@ -1,6 +1,8 @@
 import {
 	type BattleMap,
 	LAYERS,
+	type Rule,
+	type RuleEffects,
 	type Rules,
 	ruleIds,
 	TILE_METERS,
@@ -12,7 +14,11 @@ import {
  *
  * Per tile, the terrain sets speed and defense, a feature replaces either
  * one it defines (a bridge makes water passable), and a hazard multiplies
- * speed. Damage per second adds up across all three.
+ * speed. Damage per second adds up across all three, and the last layer to
+ * set accuracy wins.
+ *
+ * Rules can affect unit types differently (stakes stop cavalry but not
+ * spearmen), so each unit type that a rule singles out gets its own field.
  */
 export interface TerrainField {
 	/** Size in tiles. */
@@ -24,13 +30,73 @@ export interface TerrainField {
 	defense: Float32Array;
 	/** Health lost per second per tile. */
 	damage: Float32Array;
+	/** Accuracy units have on each tile, or NaN to keep their own. */
+	accuracy: Float32Array;
 	/** Fastest multiplier anywhere, so path estimates never overshoot. */
 	maxSpeed: number;
 }
 
 type Point = { x: number; y: number };
 
-export function buildTerrainField(map: BattleMap, rules: Rules): TerrainField {
+/** The ground's effects for every unit type in a battle. */
+export interface Terrain {
+	fieldFor(unitType: string): TerrainField;
+}
+
+/**
+ * Builds the terrain for a battle: one field shared by unit types that every
+ * rule treats alike, and one each for types a rule singles out.
+ */
+export function buildTerrain(
+	map: BattleMap,
+	rules: Rules,
+	unitTypes: string[],
+): Terrain {
+	const base = buildTerrainField(map, rules);
+	const own = new Map<string, TerrainField>();
+	const singledOut = new Set(
+		allRules(rules).flatMap((rule) => Object.keys(rule.units ?? {})),
+	);
+	for (const type of unitTypes) {
+		if (singledOut.has(type))
+			own.set(type, buildTerrainField(map, rules, type));
+	}
+	return { fieldFor: (type) => own.get(type) ?? base };
+}
+
+/** Terrain that's the same for every unit type. */
+export const uniformTerrain = (field: TerrainField): Terrain => ({
+	fieldFor: () => field,
+});
+
+/** Throws if rules.json gives effects for a unit type that doesn't exist. */
+export function checkRuleUnitTypes(rules: Rules, unitTypes: string[]) {
+	const known = new Set(unitTypes);
+	for (const layer of LAYERS) {
+		for (const id of ruleIds(rules, layer)) {
+			for (const type of Object.keys(rules[layer][id].units ?? {})) {
+				if (!known.has(type)) {
+					throw new Error(
+						`${layer} "${id}" has effects for "${type}", which isn't in units.json.`,
+					);
+				}
+			}
+		}
+	}
+}
+
+const allRules = (rules: Rules): Rule[] =>
+	LAYERS.flatMap((layer) => Object.values(rules[layer]));
+
+/**
+ * The ground's effects tile by tile, for one unit type if given (applying
+ * rules' effects for that type), or for any type no rule singles out.
+ */
+export function buildTerrainField(
+	map: BattleMap,
+	rules: Rules,
+	unitType?: string,
+): TerrainField {
 	const size = map.width * map.height;
 	const field: TerrainField = {
 		width: map.width,
@@ -38,19 +104,24 @@ export function buildTerrainField(map: BattleMap, rules: Rules): TerrainField {
 		speed: new Float32Array(size),
 		defense: new Float32Array(size),
 		damage: new Float32Array(size),
+		accuracy: new Float32Array(size),
 		maxSpeed: 0,
 	};
-	const rulesOf = Object.fromEntries(
+	// Each layer's effects in rule order, with any for this unit type applied.
+	const effectsOf = Object.fromEntries(
 		LAYERS.map((layer) => [
 			layer,
-			ruleIds(rules, layer).map((id) => rules[layer][id]),
+			ruleIds(rules, layer).map((id) => {
+				const rule = rules[layer][id];
+				return (unitType && rule.units?.[unitType]) || rule;
+			}),
 		]),
-	) as Record<(typeof LAYERS)[number], Rules["terrain"][string][]>;
+	) as Record<(typeof LAYERS)[number], RuleEffects[]>;
 
 	for (let i = 0; i < size; i++) {
-		const terrain = rulesOf.terrain[map.layers.terrain[i] - 1];
-		const feature = rulesOf.features[map.layers.features[i] - 1];
-		const hazard = rulesOf.hazards[map.layers.hazards[i] - 1];
+		const terrain = effectsOf.terrain[map.layers.terrain[i] - 1];
+		const feature = effectsOf.features[map.layers.features[i] - 1];
+		const hazard = effectsOf.hazards[map.layers.hazards[i] - 1];
 
 		let speed = feature?.speed ?? terrain?.speed ?? 1;
 		if (hazard?.speed !== undefined) speed *= hazard.speed;
@@ -59,10 +130,13 @@ export function buildTerrainField(map: BattleMap, rules: Rules): TerrainField {
 			(terrain?.damagePerSecond ?? 0) +
 			(feature?.damagePerSecond ?? 0) +
 			(hazard?.damagePerSecond ?? 0);
+		const accuracy =
+			hazard?.accuracy ?? feature?.accuracy ?? terrain?.accuracy ?? Number.NaN;
 
 		field.speed[i] = speed;
 		field.defense[i] = defense / 100;
 		field.damage[i] = damage;
+		field.accuracy[i] = accuracy;
 		if (speed > field.maxSpeed) field.maxSpeed = speed;
 	}
 	return field;
@@ -89,6 +163,13 @@ export function defenseAt(field: TerrainField, p: Point) {
 export function damageAt(field: TerrainField, p: Point) {
 	const i = tileIndex(field, p);
 	return i < 0 ? 0 : field.damage[i];
+}
+
+/** The accuracy a unit has here, or null to keep its own. */
+export function accuracyAt(field: TerrainField, p: Point): number | null {
+	const i = tileIndex(field, p);
+	const a = i < 0 ? Number.NaN : field.accuracy[i];
+	return Number.isNaN(a) ? null : a;
 }
 
 export const isPassable = (field: TerrainField, p: Point) =>

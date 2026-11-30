@@ -83,7 +83,15 @@
 			"color": "#4f3b26",
 			"description": "Sharpened stakes. Deadly to charging cavalry.",
 			"speed": 0.6,
-			"damagePerSecond": 5
+			"damagePerSecond": 5,
+			"units": {
+				"cavalry": {
+					"speed": 0.2,
+					"damagePerSecond": 20,
+					"accuracy": 10
+				},
+				"spearman": {}
+			}
 		},
 		"mud": {
 			"key": "m",
