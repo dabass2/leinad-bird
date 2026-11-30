@@ -9,6 +9,7 @@ import {
 } from "./map";
 import type { Team, Unit } from "./scenario";
 import { layerShapes } from "./shapes";
+import type { UnitSymbol, UnitTypes } from "./units";
 
 /**
  * Draws a map with Pixi in tile units (one unit per tile), clipped to the
@@ -71,8 +72,8 @@ export class MapView {
 	}
 }
 
-/** Radius of a unit marker in screen pixels, whatever the zoom. */
-const UNIT_RADIUS_PX = 5;
+/** Size of a unit's box in screen pixels, whatever the zoom (3:2, as on maps). */
+const UNIT_BOX = { width: 30, height: 20 } as const;
 
 /** Darkens a #rrggbb color by mixing it toward black. */
 function shade(hex: string, amount: number) {
@@ -84,30 +85,58 @@ function shade(hex: string, amount: number) {
 	return (r << 16) | (g << 8) | b;
 }
 
+type Box = { left: number; top: number; right: number; bottom: number };
+
 /**
- * Draws units as markers in their team's color, in the same tile units as
- * MapView so it can sit on top of the map in the same container. Markers
- * keep the same size on screen at any zoom: call `setZoom` with the world's
- * scale whenever it changes.
+ * The mark inside the box for each symbol, drawn as a path that's stroked
+ * in the frame's color. Adding a symbol to UNIT_SYMBOLS without a drawing
+ * here is a type error.
+ */
+const SYMBOL_MARKS: Record<UnitSymbol, (g: GraphicsContext, box: Box) => void> =
+	{
+		// Infantry: a cross from corner to corner.
+		infantry: (g, { left, top, right, bottom }) => {
+			g.moveTo(left, top).lineTo(right, bottom);
+			g.moveTo(right, top).lineTo(left, bottom);
+		},
+	};
+
+/** A unit's box in its team's color, centered on the unit's position. */
+function unitShape(teamColor: string, symbol: UnitSymbol): GraphicsContext {
+	const w = UNIT_BOX.width;
+	const h = UNIT_BOX.height;
+	const box = { left: -w / 2, top: -h / 2, right: w / 2, bottom: h / 2 };
+	const ink = shade(teamColor, 0.6);
+	const g = new GraphicsContext().rect(box.left, box.top, w, h).fill(teamColor);
+	SYMBOL_MARKS[symbol](g, box);
+	g.stroke({ color: ink, width: 1.5 });
+	return g.rect(box.left, box.top, w, h).stroke({ color: ink, width: 2 });
+}
+
+/**
+ * Draws each unit as a map symbol: a box in its team's color with a mark for
+ * its kind of troops, in the style of NATO unit symbols. Uses the same tile
+ * units as MapView so it can sit on top of the map in the same container.
+ * Boxes keep the same size on screen at any zoom: call `setZoom` with the
+ * world's scale whenever it changes.
  */
 export class UnitsView {
 	readonly container = new Container();
 	private readonly markers: Graphics[] = [];
-	// One shape per team, shared by all its markers.
-	private readonly shapes: GraphicsContext[] = [];
+	// One shape per team and symbol, shared by all units that look alike.
+	private readonly shapes = new Map<string, GraphicsContext>();
 
-	constructor(units: Unit[], teams: Team[]) {
-		const shapeOf = new Map<string, GraphicsContext>();
-		for (const team of teams) {
-			const shape = new GraphicsContext()
-				.circle(0, 0, UNIT_RADIUS_PX)
-				.fill(team.color)
-				.stroke({ color: shade(team.color, 0.5), width: 1.5 });
-			shapeOf.set(team.id, shape);
-			this.shapes.push(shape);
-		}
+	constructor(units: Unit[], teams: Team[], unitTypes: UnitTypes) {
+		const colorOf = new Map(teams.map((t) => [t.id, t.color]));
 		for (const unit of units) {
-			const marker = new Graphics(shapeOf.get(unit.team));
+			const symbol = unitTypes[unit.type].symbol;
+			const key = `${unit.team}/${symbol}`;
+			let shape = this.shapes.get(key);
+			if (!shape) {
+				shape = unitShape(colorOf.get(unit.team) ?? "#808080", symbol);
+				this.shapes.set(key, shape);
+			}
+			const marker = new Graphics(shape);
 			marker.label = unit.id;
 			marker.position.set(unit.x / TILE_METERS, unit.y / TILE_METERS);
 			this.markers.push(marker);
@@ -121,6 +150,6 @@ export class UnitsView {
 
 	destroy() {
 		this.container.destroy({ children: true });
-		for (const shape of this.shapes) shape.destroy();
+		for (const shape of this.shapes.values()) shape.destroy();
 	}
 }

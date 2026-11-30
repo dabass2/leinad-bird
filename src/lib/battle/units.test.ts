@@ -15,6 +15,7 @@ const spearman: UnitType = {
 	health: 100,
 	speed: 10,
 	accuracy: 70,
+	symbol: "infantry",
 };
 
 const withSpearman = (patch: Partial<UnitType>): UnitTypes => ({
@@ -29,6 +30,7 @@ describe("unit types", () => {
 			health: 100,
 			speed: 10,
 			accuracy: 70,
+			symbol: "infantry",
 		});
 	});
 
@@ -43,6 +45,9 @@ describe("unit types", () => {
 			/accuracy from 0 to 100/,
 		);
 		expect(() => validateUnitTypes(withSpearman({ name: "" }))).toThrow(/name/);
+		expect(() =>
+			validateUnitTypes(withSpearman({ symbol: "dragon" as "infantry" })),
+		).toThrow(/symbol, one of: infantry/);
 		expect(() => validateUnitTypes({})).toThrow(/at least one/);
 	});
 });

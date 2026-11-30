@@ -1,6 +1,14 @@
 import { fetchJson } from "./map";
 
 /**
+ * Map symbols a unit can be drawn with, in the style of NATO unit symbols: a
+ * box in the team's color with a mark inside for the kind of troops.
+ * "infantry" is the crossed box. Each symbol needs a drawing in render.ts.
+ */
+export const UNIT_SYMBOLS = ["infantry"] as const;
+export type UnitSymbol = (typeof UNIT_SYMBOLS)[number];
+
+/**
  * Unit types, as defined in units.json. Like rules.json for terrain, the
  * file says what each kind of unit is; the game only reads it. A unit on
  * the battlefield will point at one of these by its id ("spearman").
@@ -14,6 +22,8 @@ export interface UnitType {
 	speed: number;
 	/** Chance to hit, as a percentage from 0 to 100. */
 	accuracy: number;
+	/** How the unit is drawn on the map. */
+	symbol: UnitSymbol;
 }
 
 /** The contents of units.json: every unit type, keyed by id. */
@@ -41,6 +51,9 @@ export function validateUnitTypes(units: UnitTypes) {
 		const { accuracy } = unit;
 		if (typeof accuracy !== "number" || accuracy < 0 || accuracy > 100) {
 			fail("needs an accuracy from 0 to 100");
+		}
+		if (!UNIT_SYMBOLS.includes(unit.symbol)) {
+			fail(`needs a symbol, one of: ${UNIT_SYMBOLS.join(", ")}`);
 		}
 	}
 }

@@ -45,7 +45,7 @@ export function BattleMap() {
 			host.appendChild(app.canvas);
 
 			const units = createUnits(scenario, unitTypes);
-			const unitsView = new UnitsView(units, scenario.teams);
+			const unitsView = new UnitsView(units, scenario.teams, unitTypes);
 			// Everything lives in `world`, in tile units; moving or scaling it
 			// is the camera. For now it just fits the whole map.
 			const world = new Container();
@@ -131,7 +131,7 @@ export function BattleMap() {
 					{loaded.teams.map(({ team, units }) => (
 						<li key={team.id} className="inline-flex items-center gap-1.5">
 							<span
-								className="inline-block size-3 rounded-full"
+								className="inline-block h-2.5 w-3.5 rounded-[2px] border border-black/40"
 								style={{ backgroundColor: team.color }}
 							/>
 							<span className="font-semibold text-(--sea-ink)">
