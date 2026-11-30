@@ -3,14 +3,22 @@ import { ArrowLeft, Pencil } from "lucide-react";
 import { Application, Container } from "pixi.js";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "#/components/ui/button";
-import { fetchJson, loadRules, type MapFile, parseMap } from "#/lib/battle/map";
-import { MapView } from "#/lib/battle/render";
+import { loadRules } from "#/lib/battle/map";
+import { MapView, UnitsView } from "#/lib/battle/render";
+import { createUnits, loadScenario, type Team } from "#/lib/battle/scenario";
+import { loadUnitTypes } from "#/lib/battle/units";
 
-const MAP_URL = "/battle/maps/test-map.json";
+const SCENARIO = "test-battle";
+
+type Loaded = {
+	name: string;
+	mapName: string;
+	teams: { team: Team; units: number }[];
+};
 
 export function BattleMap() {
 	const hostRef = useRef<HTMLDivElement>(null);
-	const [mapName, setMapName] = useState<string | null>(null);
+	const [loaded, setLoaded] = useState<Loaded | null>(null);
 	const [error, setError] = useState<string | null>(null);
 
 	useEffect(() => {
@@ -27,19 +35,21 @@ export function BattleMap() {
 		let cancelled = false;
 
 		(async () => {
-			const [mapFile, rules] = await Promise.all([
-				fetchJson<MapFile>(MAP_URL),
+			const [rules, unitTypes] = await Promise.all([
 				loadRules(),
-				ready,
+				loadUnitTypes(),
 			]);
+			const { scenario, map } = await loadScenario(SCENARIO, rules, unitTypes);
+			await ready;
 			if (cancelled) return;
 			host.appendChild(app.canvas);
 
-			const map = parseMap(mapFile, rules);
-			// Everything in the map lives in `world`, in tile units; moving or
-			// scaling it is the camera. For now it just fits the whole map.
+			const units = createUnits(scenario, unitTypes);
+			const unitsView = new UnitsView(units, scenario.teams);
+			// Everything lives in `world`, in tile units; moving or scaling it
+			// is the camera. For now it just fits the whole map.
 			const world = new Container();
-			world.addChild(new MapView(map, rules).container);
+			world.addChild(new MapView(map, rules).container, unitsView.container);
 			app.stage.addChild(world);
 
 			const mapWidth = map.width;
@@ -52,10 +62,18 @@ export function BattleMap() {
 					(width - mapWidth * scale) / 2,
 					(height - mapHeight * scale) / 2,
 				);
+				unitsView.setZoom(scale);
 			};
 			fitToScreen();
 			app.renderer.on("resize", fitToScreen);
-			setMapName(map.name);
+			setLoaded({
+				name: scenario.name,
+				mapName: map.name,
+				teams: scenario.teams.map((team) => ({
+					team,
+					units: units.filter((u) => u.team === team.id).length,
+				})),
+			});
 		})().catch((e: unknown) => {
 			if (!cancelled) setError(e instanceof Error ? e.message : String(e));
 		});
@@ -80,9 +98,16 @@ export function BattleMap() {
 			</Link>
 
 			<header className="mt-3 mb-4 flex flex-wrap items-end justify-between gap-3">
-				<h1 className="m-0 text-4xl font-extrabold tracking-tight text-(--sea-ink)">
-					{mapName ?? "Battle"}
-				</h1>
+				<div>
+					<h1 className="m-0 text-4xl font-extrabold tracking-tight text-(--sea-ink)">
+						{loaded?.name ?? "Battle"}
+					</h1>
+					{loaded && (
+						<p className="mt-1 mb-0 text-sm text-(--sea-ink-soft)">
+							On {loaded.mapName}
+						</p>
+					)}
+				</div>
 				<Button asChild variant="outline">
 					<Link to="/games/battle-editor">
 						<Pencil /> Map editor
@@ -100,6 +125,23 @@ export function BattleMap() {
 				ref={hostRef}
 				className="h-[70vh] min-h-80 w-full overflow-hidden rounded-2xl border border-(--game-line)"
 			/>
+
+			{loaded && (
+				<ul className="mt-3 mb-0 flex list-none flex-wrap gap-x-5 gap-y-1 p-0 text-sm text-(--sea-ink-soft)">
+					{loaded.teams.map(({ team, units }) => (
+						<li key={team.id} className="inline-flex items-center gap-1.5">
+							<span
+								className="inline-block size-3 rounded-full"
+								style={{ backgroundColor: team.color }}
+							/>
+							<span className="font-semibold text-(--sea-ink)">
+								{team.name}
+							</span>
+							{units} {units === 1 ? "unit" : "units"}
+						</li>
+					))}
+				</ul>
+			)}
 		</main>
 	);
 }

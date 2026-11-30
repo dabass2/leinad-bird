@@ -10,7 +10,7 @@ export interface UnitType {
 	description: string;
 	/** Damage it can take before it's destroyed. */
 	health: number;
-	/** How far it moves. What one point of speed covers is set by movement. */
+	/** Movement speed in meters per second. */
 	speed: number;
 	/** Chance to hit, as a percentage from 0 to 100. */
 	accuracy: number;

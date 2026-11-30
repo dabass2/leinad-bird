@@ -1,0 +1,47 @@
+{
+	"name": "Test Battle",
+	"map": "test-map",
+	"teams": [
+		{
+			"id": "red",
+			"name": "Red",
+			"color": "#c0392b"
+		},
+		{
+			"id": "blue",
+			"name": "Blue",
+			"color": "#2e6fb7"
+		},
+		{
+			"id": "gold",
+			"name": "Gold",
+			"color": "#d4a017"
+		}
+	],
+	"units": [
+		{ "type": "spearman", "team": "red", "x": 1360, "y": 800 },
+		{ "type": "spearman", "team": "red", "x": 1400, "y": 800 },
+		{ "type": "spearman", "team": "red", "x": 1440, "y": 800 },
+		{ "type": "spearman", "team": "red", "x": 1480, "y": 800 },
+		{ "type": "spearman", "team": "red", "x": 1520, "y": 800 },
+		{ "type": "spearman", "team": "red", "x": 1560, "y": 800 },
+		{ "type": "spearman", "team": "red", "x": 1600, "y": 800 },
+		{ "type": "spearman", "team": "red", "x": 1640, "y": 800 },
+		{ "type": "spearman", "team": "blue", "x": 2460, "y": 1750 },
+		{ "type": "spearman", "team": "blue", "x": 2500, "y": 1750 },
+		{ "type": "spearman", "team": "blue", "x": 2540, "y": 1750 },
+		{ "type": "spearman", "team": "blue", "x": 2580, "y": 1750 },
+		{ "type": "spearman", "team": "blue", "x": 2620, "y": 1750 },
+		{ "type": "spearman", "team": "blue", "x": 2660, "y": 1750 },
+		{ "type": "spearman", "team": "blue", "x": 2700, "y": 1750 },
+		{ "type": "spearman", "team": "blue", "x": 2740, "y": 1750 },
+		{ "type": "spearman", "team": "gold", "x": 3160, "y": 1000 },
+		{ "type": "spearman", "team": "gold", "x": 3200, "y": 1000 },
+		{ "type": "spearman", "team": "gold", "x": 3240, "y": 1000 },
+		{ "type": "spearman", "team": "gold", "x": 3280, "y": 1000 },
+		{ "type": "spearman", "team": "gold", "x": 3320, "y": 1000 },
+		{ "type": "spearman", "team": "gold", "x": 3360, "y": 1000 },
+		{ "type": "spearman", "team": "gold", "x": 3400, "y": 1000 },
+		{ "type": "spearman", "team": "gold", "x": 3440, "y": 1000 }
+	]
+}

@@ -1,11 +1,13 @@
-import { Container, Graphics } from "pixi.js";
+import { Container, Graphics, GraphicsContext } from "pixi.js";
 import {
 	type BattleMap,
 	LAYERS,
 	type LayerName,
 	type Rules,
 	ruleIds,
+	TILE_METERS,
 } from "./map";
+import type { Team, Unit } from "./scenario";
 import { layerShapes } from "./shapes";
 
 /**
@@ -66,5 +68,59 @@ export class MapView {
 
 	destroy() {
 		this.container.destroy({ children: true });
+	}
+}
+
+/** Radius of a unit marker in screen pixels, whatever the zoom. */
+const UNIT_RADIUS_PX = 5;
+
+/** Darkens a #rrggbb color by mixing it toward black. */
+function shade(hex: string, amount: number) {
+	const n = Number.parseInt(hex.slice(1), 16);
+	const f = 1 - amount;
+	const r = Math.round(((n >> 16) & 255) * f);
+	const g = Math.round(((n >> 8) & 255) * f);
+	const b = Math.round((n & 255) * f);
+	return (r << 16) | (g << 8) | b;
+}
+
+/**
+ * Draws units as markers in their team's color, in the same tile units as
+ * MapView so it can sit on top of the map in the same container. Markers
+ * keep the same size on screen at any zoom: call `setZoom` with the world's
+ * scale whenever it changes.
+ */
+export class UnitsView {
+	readonly container = new Container();
+	private readonly markers: Graphics[] = [];
+	// One shape per team, shared by all its markers.
+	private readonly shapes: GraphicsContext[] = [];
+
+	constructor(units: Unit[], teams: Team[]) {
+		const shapeOf = new Map<string, GraphicsContext>();
+		for (const team of teams) {
+			const shape = new GraphicsContext()
+				.circle(0, 0, UNIT_RADIUS_PX)
+				.fill(team.color)
+				.stroke({ color: shade(team.color, 0.5), width: 1.5 });
+			shapeOf.set(team.id, shape);
+			this.shapes.push(shape);
+		}
+		for (const unit of units) {
+			const marker = new Graphics(shapeOf.get(unit.team));
+			marker.label = unit.id;
+			marker.position.set(unit.x / TILE_METERS, unit.y / TILE_METERS);
+			this.markers.push(marker);
+			this.container.addChild(marker);
+		}
+	}
+
+	setZoom(worldScale: number) {
+		for (const marker of this.markers) marker.scale.set(1 / worldScale);
+	}
+
+	destroy() {
+		this.container.destroy({ children: true });
+		for (const shape of this.shapes) shape.destroy();
 	}
 }
