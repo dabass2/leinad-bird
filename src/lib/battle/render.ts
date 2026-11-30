@@ -125,6 +125,7 @@ const HEALTH_BAR = { height: 4, gap: 3 } as const;
 type Marker = {
 	container: Container;
 	bar: Graphics;
+	highlight: Graphics;
 	maxHealth: number;
 	shownHealth: number;
 };
@@ -143,6 +144,8 @@ export class UnitsView {
 	// One shape per team and symbol, shared by all units that look alike.
 	private readonly shapes = new Map<string, GraphicsContext>();
 	private zoom = 1;
+	// A glow around selected boxes, shared by all of them.
+	private readonly highlightShape = selectionShape();
 
 	constructor(units: Unit[], teams: Team[], unitTypes: UnitTypes) {
 		const colorOf = new Map(teams.map((t) => [t.id, t.color]));
@@ -156,11 +159,14 @@ export class UnitsView {
 			}
 			const container = new Container({ label: unit.id });
 			const bar = new Graphics();
-			container.addChild(new Graphics(shape), bar);
+			const highlight = new Graphics(this.highlightShape);
+			highlight.visible = false;
+			container.addChild(highlight, new Graphics(shape), bar);
 			this.container.addChild(container);
 			this.markers.set(unit.id, {
 				container,
 				bar,
+				highlight,
 				maxHealth: health,
 				shownHealth: Number.NaN,
 			});
@@ -196,10 +202,30 @@ export class UnitsView {
 		this.setZoom(this.zoom);
 	}
 
+	/** Highlights the units with these ids and clears the rest. */
+	setSelected(ids: ReadonlySet<string>) {
+		for (const [id, marker] of this.markers) {
+			marker.highlight.visible = ids.has(id);
+		}
+	}
+
 	destroy() {
 		this.container.destroy({ children: true });
 		for (const shape of this.shapes.values()) shape.destroy();
+		this.highlightShape.destroy();
 	}
+}
+
+/** A bright frame just outside a unit's box and health bar. */
+function selectionShape(): GraphicsContext {
+	const pad = 4;
+	const w = UNIT_BOX.width + pad * 2;
+	const top = -UNIT_BOX.height / 2 - pad;
+	const bottom = UNIT_BOX.height / 2 + HEALTH_BAR.gap + HEALTH_BAR.height + pad;
+	return new GraphicsContext()
+		.roundRect(-w / 2, top, w, bottom - top, 3)
+		.fill({ color: 0xffffff, alpha: 0.35 })
+		.stroke({ color: 0xffffff, width: 2.5 });
 }
 
 function drawHealthBar(bar: Graphics, fraction: number) {

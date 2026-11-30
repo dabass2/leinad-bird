@@ -50,7 +50,17 @@ export interface Unit {
 	health: number;
 	/** Seconds until it can attack again. */
 	cooldown: number;
+	/** What the player told it to do, if its team is player-controlled. */
+	order: Order | null;
 }
+
+/**
+ * A player's order. "move" walks to a point in meters, ignoring enemies on
+ * the way; "attack" chases one enemy unit, by id, until it falls.
+ */
+export type Order =
+	| { kind: "move"; x: number; y: number }
+	| { kind: "attack"; target: string };
 
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
 
@@ -111,6 +121,7 @@ export function createUnits(scenario: Scenario, unitTypes: UnitTypes): Unit[] {
 			y: placement.y,
 			health: unitTypes[placement.type].health,
 			cooldown: 0,
+			order: null,
 		};
 	});
 }

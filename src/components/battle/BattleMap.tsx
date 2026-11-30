@@ -4,9 +4,15 @@ import { Application, Container } from "pixi.js";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "#/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group";
-import { loadRules } from "#/lib/battle/map";
+import { orderStop } from "#/lib/battle/commands";
+import { loadRules, TILE_METERS } from "#/lib/battle/map";
 import { MapView, UnitsView } from "#/lib/battle/render";
-import { createUnits, loadScenario, type Team } from "#/lib/battle/scenario";
+import {
+	createUnits,
+	loadScenario,
+	type Team,
+	type Unit,
+} from "#/lib/battle/scenario";
 import {
 	type Battle,
 	createBattle,
@@ -15,6 +21,7 @@ import {
 } from "#/lib/battle/simulation";
 import { loadUnitTypes } from "#/lib/battle/units";
 import { createRng, randomSeed } from "#/lib/games/engine";
+import { BattleControls } from "./BattleControls";
 
 const SCENARIO = "test-battle";
 /** How many times faster than real time the battle can run. */
@@ -30,6 +37,9 @@ type Status = {
 	result: Battle["result"];
 };
 
+/** The team picker's value for letting the AI run every team. */
+const WATCH = "watch";
+
 const clock = (seconds: number) =>
 	`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 
@@ -39,9 +49,18 @@ export function BattleMap() {
 	const [error, setError] = useState<string | null>(null);
 	const [playing, setPlaying] = useState(true);
 	const [speed, setSpeed] = useState<Speed>(5);
+	const [playerTeam, setPlayerTeam] = useState<string | null>(null);
+	/** What's selected, as counts per unit type name ("2 Spearman"). */
+	const [selection, setSelection] = useState<string[]>([]);
 
-	// The game loop runs outside React; it reads the controls from here.
-	const controls = useRef({ playing, speed, restart: () => {} });
+	// The game loop runs outside React; it reads the controls from here, and
+	// puts the functions React calls into it here.
+	const controls = useRef({
+		playing,
+		speed,
+		restart: () => {},
+		changeTeam: (_team: string | null) => {},
+	});
 	controls.current.playing = playing;
 	controls.current.speed = speed;
 
@@ -57,6 +76,7 @@ export function BattleMap() {
 			resolution: window.devicePixelRatio || 1,
 		});
 		let cancelled = false;
+		let cleanupInput = () => {};
 
 		(async () => {
 			const [rules, unitTypes] = await Promise.all([
@@ -76,7 +96,8 @@ export function BattleMap() {
 
 			let scale = 1;
 			let unitsView: UnitsView | null = null;
-			let battle = createBattle([]);
+			// You command the first team to start with; the AI runs the rest.
+			let battle = createBattle([], scenario.teams[0].id);
 			let rng = createRng(1);
 			let lastStatus = "";
 
@@ -103,20 +124,50 @@ export function BattleMap() {
 				});
 			};
 
+			const describe = (units: Unit[]) => {
+				const counts = new Map<string, number>();
+				for (const u of units) {
+					const name = unitTypes[u.type].name;
+					counts.set(name, (counts.get(name) ?? 0) + 1);
+				}
+				setSelection([...counts].map(([name, n]) => `${n} ${name}`));
+			};
+			const input = new BattleControls({
+				canvas: app.canvas,
+				world,
+				getBattle: () => battle,
+				mapSize: {
+					width: map.width * TILE_METERS,
+					height: map.height * TILE_METERS,
+				},
+				onSelectionChange: describe,
+			});
+			app.stage.addChild(input.overlay);
+
 			const startBattle = () => {
 				unitsView?.destroy();
 				const units = createUnits(scenario, unitTypes);
 				unitsView = new UnitsView(units, scenario.teams, unitTypes);
 				unitsView.setZoom(scale);
 				world.addChild(unitsView.container);
-				battle = createBattle(units);
+				battle = createBattle(units, battle.playerTeam);
 				rng = createRng(randomSeed());
+				input.clearSelection();
 				publish();
 			};
 			controls.current.restart = () => {
 				startBattle();
 				setPlaying(true);
 			};
+			controls.current.changeTeam = (team) => {
+				// Every team starts the switch with a clean slate: the old
+				// team goes back to the AI and the new one waits for orders.
+				orderStop(battle.units);
+				battle.playerTeam = team;
+				input.clearSelection();
+				setPlayerTeam(team);
+			};
+			setPlayerTeam(battle.playerTeam);
 
 			const fitToScreen = () => {
 				const { width, height } = app.screen;
@@ -136,22 +187,28 @@ export function BattleMap() {
 			let pending = 0;
 			app.ticker.add((ticker) => {
 				const { playing, speed } = controls.current;
-				if (!playing || battle.result) return;
-				// Cap catch-up after a stall (like a background tab) at 1 s.
-				pending = Math.min(pending + (ticker.deltaMS / 1000) * speed, speed);
-				while (pending >= STEP_SECONDS && !battle.result) {
-					stepBattle(battle, unitTypes, rng);
-					pending -= STEP_SECONDS;
+				if (playing && !battle.result) {
+					// Cap catch-up after a stall (like a background tab) at 1 s.
+					pending = Math.min(pending + (ticker.deltaMS / 1000) * speed, speed);
+					while (pending >= STEP_SECONDS && !battle.result) {
+						stepBattle(battle, unitTypes, rng);
+						pending -= STEP_SECONDS;
+					}
 				}
+				// Orders can be given while paused, so draw every frame.
 				unitsView?.update(battle.units);
+				input.update();
+				unitsView?.setSelected(input.selectedIds());
 				publish();
 			});
+			cleanupInput = () => input.destroy();
 		})().catch((e: unknown) => {
 			if (!cancelled) setError(e instanceof Error ? e.message : String(e));
 		});
 
 		return () => {
 			cancelled = true;
+			cleanupInput();
 			// Pixi can't be destroyed mid-init, so wait for init to settle first.
 			ready.then(
 				() => app.destroy(true, { children: true }),
@@ -238,6 +295,49 @@ export function BattleMap() {
 					</span>
 				)}
 			</div>
+
+			{status && (
+				<div className="mb-3 flex flex-wrap items-center gap-3 text-sm">
+					<span className="font-semibold text-(--sea-ink)">Play as</span>
+					<ToggleGroup
+						type="single"
+						variant="outline"
+						size="sm"
+						value={playerTeam ?? WATCH}
+						onValueChange={(v) =>
+							v && controls.current.changeTeam(v === WATCH ? null : v)
+						}
+						aria-label="Team you command"
+					>
+						{status.teams.map(({ team }) => (
+							<ToggleGroupItem
+								key={team.id}
+								value={team.id}
+								className="w-auto gap-1.5 px-3 whitespace-nowrap"
+							>
+								<span
+									className="inline-block h-2.5 w-3.5 rounded-[2px] border border-black/40"
+									style={{ backgroundColor: team.color }}
+								/>
+								{team.name}
+							</ToggleGroupItem>
+						))}
+						<ToggleGroupItem
+							value={WATCH}
+							className="w-auto px-3 whitespace-nowrap"
+						>
+							Watch only
+						</ToggleGroupItem>
+					</ToggleGroup>
+					<span className="text-(--sea-ink-soft)">
+						{!playerTeam
+							? "The AI runs every team."
+							: selection.length > 0
+								? `Selected: ${selection.join(", ")}. Right-click to move or attack, S to stop, Esc to deselect.`
+								: "Click or drag to select your units, then right-click to move or attack."}
+					</span>
+				</div>
+			)}
 
 			<div className="relative">
 				<div

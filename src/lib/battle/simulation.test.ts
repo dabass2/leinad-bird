@@ -1,8 +1,10 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { createRng } from "#/lib/games/engine";
+import { orderAttack, orderMove, orderStop } from "./commands";
 import { createUnits, type Scenario, type Unit } from "./scenario";
 import {
+	ARRIVAL_DISTANCE,
 	type Battle,
 	createBattle,
 	STEP_SECONDS,
@@ -33,6 +35,7 @@ const unit = (id: string, team: string, x: number, y = 0): Unit => ({
 	y,
 	health: 30,
 	cooldown: 0,
+	order: null,
 });
 
 /** Runs a battle to the end, failing if it takes longer than `limit` seconds. */
@@ -112,5 +115,97 @@ describe("battle simulation", () => {
 		expect(first.result?.winner).toBeTruthy();
 		expect(second.result).toEqual(first.result);
 		expect(second.time).toBe(first.time);
+	});
+});
+
+describe("player orders", () => {
+	const types: UnitTypes = { fighter };
+	const bounds = { width: 10_000, height: 10_000 };
+	const rng = createRng(1);
+	const steps = (battle: Battle, n: number) => {
+		for (let i = 0; i < n; i++) stepBattle(battle, types, rng);
+	};
+
+	it("player units with no orders hold their ground instead of charging", () => {
+		const battle = createBattle(
+			[unit("a", "red", 0), unit("b", "blue", 500)],
+			"red",
+		);
+		steps(battle, 20);
+		expect(battle.units[0].x).toBe(0);
+		// The AI side still comes for them.
+		expect(battle.units[1].x).toBeLessThan(500);
+	});
+
+	it("idle player units fight back against enemies in range", () => {
+		const battle = createBattle(
+			[unit("a", "red", 0), unit("b", "blue", 15)],
+			"red",
+		);
+		steps(battle, 1);
+		expect(battle.units[1].health).toBe(20);
+	});
+
+	it("a move order walks there, ignoring enemies on the way", () => {
+		const a = unit("a", "red", 0);
+		const enemy = unit("b", "blue", 10, 0);
+		const battle = createBattle([a, enemy], "red");
+		orderMove([a], { x: 0, y: 300 }, bounds);
+		steps(battle, 5);
+		// Walked off instead of fighting the enemy right next to it.
+		expect(a.y).toBeCloseTo(5);
+		expect(enemy.health).toBe(30);
+	});
+
+	it("a move order ends on arrival", () => {
+		const a = unit("a", "red", 0);
+		const battle = createBattle([a, unit("b", "blue", 5000)], "red");
+		orderMove([a], { x: 0, y: 300 }, bounds);
+		steps(battle, 300);
+		expect(a.order).toBeNull();
+		expect(Math.hypot(a.x, a.y - 300)).toBeLessThanOrEqual(ARRIVAL_DISTANCE);
+	});
+
+	it("a group move keeps the formation", () => {
+		const line = [unit("a", "red", 0, 0), unit("b", "red", 100, 0)];
+		orderMove(line, { x: 1050, y: 500 }, bounds);
+		expect(line.map((u) => u.order)).toEqual([
+			{ kind: "move", x: 1000, y: 500 },
+			{ kind: "move", x: 1100, y: 500 },
+		]);
+	});
+
+	it("move points stay on the map", () => {
+		const line = [unit("a", "red", 0, 0), unit("b", "red", 100, 0)];
+		orderMove(line, { x: 9990, y: -50 }, bounds);
+		expect(line[1].order).toEqual({ kind: "move", x: 10_000, y: 0 });
+	});
+
+	it("an attack order chases the target until it falls, then ends", () => {
+		// Tough enough to survive the nearer enemy picking at it on the way.
+		const a = { ...unit("a", "red", 0), health: 1000 };
+		const near = unit("near", "blue", 100);
+		const far = unit("far", "blue", 400);
+		const battle = createBattle([a, near, far], "red");
+		orderAttack([a], far);
+		steps(battle, 10);
+		// Went past the nearer enemy toward the one it was told to attack.
+		expect(a.x).toBeGreaterThan(5);
+		expect(a.order).toEqual({ kind: "attack", target: "far" });
+		steps(battle, 600);
+		expect(battle.units.find((u) => u.id === "far")).toBeUndefined();
+	});
+
+	it("won't order units to attack their own team", () => {
+		const [a, b] = [unit("a", "red", 0), unit("b", "red", 50)];
+		orderAttack([a], b);
+		expect(a.order).toBeNull();
+	});
+
+	it("stop clears orders", () => {
+		const a = unit("a", "red", 0);
+		orderMove([a], { x: 100, y: 0 }, bounds);
+		orderStop([a]);
+		expect(a.order).toBeNull();
 	});
 });
