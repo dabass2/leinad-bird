@@ -27,9 +27,14 @@ export interface BattleControlsOptions {
 	mapSize: { width: number; height: number };
 	/** Called with the selected units whenever the selection changes. */
 	onSelectionChange: (units: Unit[]) => void;
+	/** The UI scale (ADR 0013); every pixel size here is multiplied by it. */
+	getUiScale: () => number;
 }
 
-/** Half the size of a unit's box on screen, plus a little slack for clicks. */
+/**
+ * Half the size of a unit's box on screen at UI scale 1, plus a little slack
+ * for clicks (more below, where the health and morale bars are).
+ */
 const HIT = { x: 15 + 3, y: 10 + 8 } as const;
 /** How far, in pixels, the pointer moves before a press becomes a drag. */
 const DRAG_THRESHOLD = 5;
@@ -234,7 +239,11 @@ export class BattleControls {
 	private unitAt(p: Point, candidates: Unit[]): Unit | null {
 		for (let i = candidates.length - 1; i >= 0; i--) {
 			const s = this.toScreen(candidates[i]);
-			if (Math.abs(p.x - s.x) <= HIT.x && Math.abs(p.y - s.y) <= HIT.y) {
+			const k = this.options.getUiScale();
+			if (
+				Math.abs(p.x - s.x) <= HIT.x * k &&
+				Math.abs(p.y - s.y) <= HIT.y * k
+			) {
 				return candidates[i];
 			}
 		}
@@ -245,6 +254,7 @@ export class BattleControls {
 
 	private draw(units: Unit[]) {
 		const g = this.overlay.clear();
+		const k = this.options.getUiScale();
 		const byId = new Map(units.map((u) => [u.id, u]));
 
 		// What each selected unit has been told to do.
@@ -258,18 +268,18 @@ export class BattleControls {
 				let a = from;
 				for (const waypoint of plannedRoute(unit) ?? []) {
 					const b = this.toScreen(waypoint);
-					dashedLine(g, a, b, 6, 4);
+					dashedLine(g, a, b, 6 * k, 4 * k);
 					a = b;
 				}
-				dashedLine(g, a, to, 6, 4);
-				g.stroke({ color: MOVE_COLOR, width: 1.5, alpha: 0.9 });
-				g.circle(to.x, to.y, 3).fill({ color: MOVE_COLOR, alpha: 0.9 });
+				dashedLine(g, a, to, 6 * k, 4 * k);
+				g.stroke({ color: MOVE_COLOR, width: 1.5 * k, alpha: 0.9 });
+				g.circle(to.x, to.y, 3 * k).fill({ color: MOVE_COLOR, alpha: 0.9 });
 			} else {
 				const target = byId.get(unit.order.target);
 				if (!target) continue;
 				const to = this.toScreen(target);
 				g.moveTo(from.x, from.y).lineTo(to.x, to.y);
-				g.stroke({ color: ATTACK_COLOR, width: 1.5, alpha: 0.9 });
+				g.stroke({ color: ATTACK_COLOR, width: 1.5 * k, alpha: 0.9 });
 			}
 		}
 
@@ -277,7 +287,7 @@ export class BattleControls {
 			const { x, y } = this.dragStart;
 			g.rect(x, y, this.dragNow.x - x, this.dragNow.y - y)
 				.fill({ color: 0xffffff, alpha: 0.12 })
-				.stroke({ color: 0xffffff, width: 1, alpha: 0.9 });
+				.stroke({ color: 0xffffff, width: k, alpha: 0.9 });
 		}
 
 		if (this.ping) {
@@ -285,9 +295,9 @@ export class BattleControls {
 			if (t >= 1) {
 				this.ping = null;
 			} else {
-				g.circle(this.ping.x, this.ping.y, 6 + 14 * t).stroke({
+				g.circle(this.ping.x, this.ping.y, (6 + 14 * t) * k).stroke({
 					color: this.ping.color,
-					width: 2,
+					width: 2 * k,
 					alpha: 1 - t,
 				});
 			}

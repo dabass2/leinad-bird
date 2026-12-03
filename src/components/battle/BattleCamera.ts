@@ -22,7 +22,11 @@ export interface BattleCameraOptions {
 	mapSize: { width: number; height: number };
 	/** The visible area's size in pixels. */
 	screen: () => { width: number; height: number };
+	/** The UI scale (ADR 0013); the pixel sizes below are multiplied by it. */
+	getUiScale: () => number;
 }
+
+// Pixel sizes below are at UI scale 1.
 
 /** Most screen pixels one tile can take up when zoomed in. */
 const MAX_TILE_PX = 40;
@@ -124,7 +128,7 @@ export class BattleCamera {
 			dx += ARROWS[key][0];
 			dy += ARROWS[key][1];
 		}
-		const step = (KEY_PAN_PX * deltaMS) / 1000;
+		const step = (KEY_PAN_PX * this.options.getUiScale() * deltaMS) / 1000;
 		this.panBy(dx * step, dy * step);
 	}
 
@@ -165,7 +169,7 @@ export class BattleCamera {
 		const sx = e.clientX - rect.left;
 		const sy = e.clientY - rect.top;
 		const scale = Math.min(
-			MAX_TILE_PX,
+			MAX_TILE_PX * this.options.getUiScale(),
 			Math.max(
 				this.fitScale() * MIN_ZOOM_OF_FIT,
 				world.scale.x * Math.exp(-e.deltaY * 0.0015),
@@ -225,8 +229,9 @@ export class BattleCamera {
 		const { width, height } = this.options.screen();
 		const w = mapSize.width * world.scale.x;
 		const h = mapSize.height * world.scale.y;
-		const keepX = Math.min(KEEP_VISIBLE_PX, w);
-		const keepY = Math.min(KEEP_VISIBLE_PX, h);
+		const keep = KEEP_VISIBLE_PX * this.options.getUiScale();
+		const keepX = Math.min(keep, w);
+		const keepY = Math.min(keep, h);
 		world.position.set(
 			Math.min(width - keepX, Math.max(keepX - w, world.x)),
 			Math.min(height - keepY, Math.max(keepY - h, world.y)),

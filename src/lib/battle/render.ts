@@ -142,7 +142,8 @@ type Marker = {
  * its kind of troops, in the style of NATO unit symbols, and a health bar
  * underneath. Uses the same tile units as MapView so it can sit on top of
  * the map in the same container. Boxes keep the same size on screen at any
- * zoom: call `setZoom` with the world's scale whenever it changes, and
+ * zoom, times the UI scale (ADR 0013): call `setZoom` with the world's scale
+ * and the UI scale whenever either changes, and
  * `update` whenever units move, take damage or fall.
  */
 export class UnitsView {
@@ -151,6 +152,7 @@ export class UnitsView {
 	// One shape per team and symbol, shared by all units that look alike.
 	private readonly shapes = new Map<string, GraphicsContext>();
 	private zoom = 1;
+	private uiScale = 1;
 	// A glow around selected boxes, shared by all of them.
 	private readonly highlightShape = selectionShape();
 
@@ -182,10 +184,11 @@ export class UnitsView {
 		this.update(units);
 	}
 
-	setZoom(worldScale: number) {
+	setZoom(worldScale: number, uiScale = this.uiScale) {
 		this.zoom = worldScale;
+		this.uiScale = uiScale;
 		for (const { container } of this.markers.values()) {
-			container.scale.set(1 / worldScale);
+			container.scale.set(uiScale / worldScale);
 		}
 	}
 

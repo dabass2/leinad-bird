@@ -18,6 +18,7 @@ supersedes it instead.
 | [0010](0010-damage-every-tick.md) | Global attack rate: damage every tick | Accepted |
 | [0011](0011-ai-gives-orders.md) | AI gives orders like a player | Deferred |
 | [0012](0012-zod-schemas-for-game-data.md) | Game data is checked with Zod schemas | Accepted |
+| [0013](0013-ui-scale.md) | One UI scale factor for everything sized in screen pixels | Accepted |
 
 New records take the next number. Copy the shape of an existing one:
 Status, Context, Decision, Consequences.

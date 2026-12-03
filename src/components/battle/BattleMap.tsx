@@ -10,7 +10,7 @@ import {
 	RotateCcw,
 } from "lucide-react";
 import { Application, Container } from "pixi.js";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "#/components/ui/button";
 import { Separator } from "#/components/ui/separator";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group";
@@ -26,6 +26,13 @@ import {
 import { loadSettings, tickSeconds } from "#/lib/battle/settings";
 import { type Battle, createBattle, stepBattle } from "#/lib/battle/simulation";
 import { buildTerrain } from "#/lib/battle/terrain";
+import {
+	loadUiScaleSetting,
+	resolveUiScale,
+	saveUiScaleSetting,
+	UI_SCALE_STEPS,
+	type UiScaleSetting,
+} from "#/lib/battle/ui-scale";
 import { loadUnitTypes } from "#/lib/battle/units";
 import { createRng, randomSeed } from "#/lib/games/engine";
 import { BattleCamera } from "./BattleCamera";
@@ -65,6 +72,39 @@ export function BattleMap() {
 	const [selection, setSelection] = useState<string[]>([]);
 	const [fullscreen, setFullscreen] = useState(false);
 
+	// UI scale (ADR 0013): the player's setting, resolved for this window.
+	const [uiScaleSetting, setUiScaleSetting] =
+		useState<UiScaleSetting>(loadUiScaleSetting);
+	const [windowSize, setWindowSize] = useState(() => ({
+		width: window.innerWidth,
+		height: window.innerHeight,
+	}));
+	useEffect(() => {
+		const onResize = () =>
+			setWindowSize({ width: window.innerWidth, height: window.innerHeight });
+		window.addEventListener("resize", onResize);
+		return () => window.removeEventListener("resize", onResize);
+	}, []);
+	const uiScale = resolveUiScale(
+		uiScaleSetting,
+		windowSize.width,
+		windowSize.height,
+	);
+	const changeUiScale = (setting: UiScaleSetting) => {
+		setUiScaleSetting(setting);
+		saveUiScaleSetting(setting);
+	};
+	// The HUD is sized in rem, so scaling the root font size scales all of
+	// it. Put back when leaving the battle, before the next page paints.
+	useLayoutEffect(() => {
+		const root = document.documentElement;
+		const before = root.style.fontSize;
+		root.style.fontSize = `${uiScale * 100}%`;
+		return () => {
+			root.style.fontSize = before;
+		};
+	}, [uiScale]);
+
 	// Track the browser's full-screen mode, which Esc can also leave.
 	useEffect(() => {
 		const sync = () => setFullscreen(document.fullscreenElement !== null);
@@ -81,12 +121,14 @@ export function BattleMap() {
 	const controls = useRef({
 		playing,
 		speed,
+		uiScale,
 		restart: () => {},
 		changeTeam: (_team: string | null) => {},
 		fitMap: () => {},
 	});
 	controls.current.playing = playing;
 	controls.current.speed = speed;
+	controls.current.uiScale = uiScale;
 
 	useEffect(() => {
 		const host = hostRef.current;
@@ -125,6 +167,7 @@ export function BattleMap() {
 				world,
 				mapSize: { width: map.width, height: map.height },
 				screen: () => app.screen,
+				getUiScale: () => controls.current.uiScale,
 			});
 			app.renderer.on("resize", () => camera.resized());
 			controls.current.fitMap = () => camera.fitMap();
@@ -180,6 +223,7 @@ export function BattleMap() {
 					height: map.height * TILE_METERS,
 				},
 				onSelectionChange: describe,
+				getUiScale: () => controls.current.uiScale,
 			});
 			app.stage.addChild(input.overlay);
 
@@ -227,7 +271,7 @@ export function BattleMap() {
 				}
 				// The camera and orders can change while paused, so draw every frame.
 				camera.tick(ticker.deltaMS);
-				unitsView?.setZoom(camera.scale);
+				unitsView?.setZoom(camera.scale, controls.current.uiScale);
 				unitsView?.update(battle.units);
 				input.update();
 				unitsView?.setSelected(input.selectedIds());
@@ -360,6 +404,29 @@ export function BattleMap() {
 				)}
 
 				<div className="ml-auto flex items-center gap-2">
+					<label className="flex items-center gap-1.5 whitespace-nowrap text-(--sea-ink)">
+						<span className="font-semibold">UI scale</span>
+						<select
+							value={String(uiScaleSetting)}
+							onChange={(e) =>
+								changeUiScale(
+									e.target.value === "auto" ? "auto" : Number(e.target.value),
+								)
+							}
+							className="h-8 rounded-md border border-(--line) bg-(--surface-strong) px-1.5 text-(--sea-ink)"
+						>
+							<option value="auto">
+								Auto (
+								{resolveUiScale("auto", windowSize.width, windowSize.height)}
+								×)
+							</option>
+							{UI_SCALE_STEPS.map((step) => (
+								<option key={step} value={String(step)}>
+									{step}×
+								</option>
+							))}
+						</select>
+					</label>
 					<Button
 						asChild
 						size="sm"
