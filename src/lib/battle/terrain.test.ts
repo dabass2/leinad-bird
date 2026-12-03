@@ -8,6 +8,8 @@ import {
 	type MapFile,
 	parseMap,
 	type Rules,
+	rulesSchema,
+	SPAWN_RULES,
 	TILE_METERS,
 } from "./map";
 import { type Modifier, resolveStat } from "./modifiers";
@@ -56,6 +58,7 @@ const rules: Rules = {
 		mud: rule("m", mod("speed", "multiply", 0.5)),
 		fire: rule("x", mod("damagePerSecond", "add", 10)),
 	},
+	spawns: SPAWN_RULES,
 };
 
 /**
@@ -155,7 +158,9 @@ describe("terrain effects", () => {
 	});
 
 	it("the site's rules make water impassable and bridges crossable", () => {
-		const siteRules: Rules = readJson("../../../public/battle/rules.json");
+		const siteRules: Rules = rulesSchema.parse(
+			readJson("../../../public/battle/rules.json"),
+		);
 		const map = parseMap(
 			readJson("../../../public/battle/maps/test-map.json") as MapFile,
 			siteRules,
@@ -274,7 +279,9 @@ describe("battles on terrain", () => {
 	});
 
 	it("the Test Battle still plays to the end with terrain", () => {
-		const siteRules: Rules = readJson("../../../public/battle/rules.json");
+		const siteRules: Rules = rulesSchema.parse(
+			readJson("../../../public/battle/rules.json"),
+		);
 		const siteTypes: UnitTypes = readJson("../../../public/battle/units.json");
 		const scenario: Scenario = readJson(
 			"../../../public/battle/scenarios/test-battle.json",
@@ -283,7 +290,7 @@ describe("battles on terrain", () => {
 			readJson(`../../../public/battle/maps/${scenario.map}.json`) as MapFile,
 			siteRules,
 		);
-		const battle = createBattle(createUnits(scenario, siteTypes), {
+		const battle = createBattle(createUnits(scenario, siteTypes, map), {
 			terrain: buildTerrain(map, siteRules, siteTypes),
 		});
 		const r = createRng(3);
@@ -294,7 +301,9 @@ describe("battles on terrain", () => {
 });
 
 describe("effects aimed at tags", () => {
-	const siteRules: Rules = readJson("../../../public/battle/rules.json");
+	const siteRules: Rules = rulesSchema.parse(
+		readJson("../../../public/battle/rules.json"),
+	);
 	const siteTypes: UnitTypes = readJson("../../../public/battle/units.json");
 	const stakes = Object.keys(siteRules.hazards).indexOf("stakes") + 1;
 

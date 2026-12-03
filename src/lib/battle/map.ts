@@ -11,7 +11,11 @@ import { modifierSchema } from "./modifiers";
  * mud, fire...). What each of those means lives in rules.json, not the map.
  */
 
-export const LAYERS = ["terrain", "features", "hazards"] as const;
+/**
+ * Map layers. Terrain, features and hazards are defined in rules.json;
+ * spawns are numbered zones that belong to the map (ADR 0015).
+ */
+export const LAYERS = ["terrain", "features", "hazards", "spawns"] as const;
 export type LayerName = (typeof LAYERS)[number];
 
 /** One tile is this many meters across. */
@@ -63,15 +67,45 @@ const layerRulesSchema = z
  * The contents of rules.json. Entry order matters: terrain is drawn in that
  * order (the first one is the ground everywhere), and in the editor's palette.
  */
-export const rulesSchema = z.object({
-	terrain: layerRulesSchema.refine(
-		(rules) => Object.keys(rules).length > 0,
-		"needs at least one terrain",
-	),
-	features: layerRulesSchema,
-	hazards: layerRulesSchema,
-});
-export type Rules = z.infer<typeof rulesSchema>;
+export const rulesSchema = z
+	.object({
+		terrain: layerRulesSchema.refine(
+			(rules) => Object.keys(rules).length > 0,
+			"needs at least one terrain",
+		),
+		features: layerRulesSchema,
+		hazards: layerRulesSchema,
+	})
+	// Spawn zones aren't in rules.json, but every layer needs its entries.
+	.transform((rules) => ({ ...rules, spawns: SPAWN_RULES }));
+export type Rules = z.output<typeof rulesSchema>;
+
+/** How many spawn zones a map can have; their keys are "1" to "9". */
+export const MAX_SPAWNS = 9;
+const SPAWN_COLORS = [
+	"#e6194b",
+	"#4363d8",
+	"#f58231",
+	"#3cb44b",
+	"#911eb4",
+	"#42d4f4",
+	"#f032e6",
+	"#9a6324",
+	"#469990",
+];
+
+/** The spawns layer's entries: Spawn 1 to 9, each with its own color. */
+export const SPAWN_RULES: Record<string, Rule> = Object.fromEntries(
+	SPAWN_COLORS.map((color, i) => [
+		`spawn-${i + 1}`,
+		{
+			key: String(i + 1),
+			name: `Spawn ${i + 1}`,
+			color,
+			description: `Teams assigned spawn ${i + 1} start here, and their units retreat here when they break.`,
+		},
+	]),
+);
 
 /** A map's width or height, in tiles. */
 export const mapSizeSchema = z.number().int().min(1).max(MAX_MAP_SIZE);
@@ -87,6 +121,8 @@ const mapFileShape = z.object({
 	terrain: z.array(z.string()),
 	features: z.array(z.string()),
 	hazards: z.array(z.string()),
+	/** Optional, so maps from before spawn zones still load. */
+	spawns: z.array(z.string()).optional(),
 });
 export type MapFile = z.infer<typeof mapFileShape>;
 
@@ -100,6 +136,7 @@ export function mapFileSchema(rules: Rules) {
 	return mapFileShape.superRefine((file, ctx) => {
 		for (const layer of LAYERS) {
 			const rows = file[layer];
+			if (!rows) continue;
 			if (rows.length !== file.height) {
 				ctx.addIssue({
 					code: "custom",
@@ -171,6 +208,7 @@ export function createMap(
 			terrain: new Uint8Array(size).fill(1),
 			features: new Uint8Array(size),
 			hazards: new Uint8Array(size),
+			spawns: new Uint8Array(size),
 		},
 	};
 }
@@ -185,7 +223,7 @@ export function parseMap(data: unknown, rules: Rules): BattleMap {
 		);
 		values.set(EMPTY_KEY, 0);
 		const out = map.layers[layer];
-		file[layer].forEach((row, y) => {
+		file[layer]?.forEach((row, y) => {
 			for (let x = 0; x < file.width; x++) {
 				out[y * file.width + x] = values.get(row[x]) ?? 0;
 			}
@@ -215,6 +253,7 @@ export function serializeMap(map: BattleMap, rules: Rules): MapFile {
 		terrain: rowsOf("terrain"),
 		features: rowsOf("features"),
 		hazards: rowsOf("hazards"),
+		spawns: rowsOf("spawns"),
 	};
 }
 

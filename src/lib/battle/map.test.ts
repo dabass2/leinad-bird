@@ -9,6 +9,7 @@ import {
 	type Rules,
 	ruleAt,
 	rulesSchema,
+	SPAWN_RULES,
 	serializeMap,
 } from "./map";
 
@@ -32,6 +33,7 @@ const rules: Rules = {
 	terrain: { grass: rule("g"), water: rule("w") },
 	features: { road: rule("r") },
 	hazards: { mud: rule("m") },
+	spawns: SPAWN_RULES,
 };
 
 const file = (patch: Partial<MapFile> = {}): MapFile => ({
@@ -41,6 +43,7 @@ const file = (patch: Partial<MapFile> = {}): MapFile => ({
 	terrain: ["ggw", "gww"],
 	features: ["rr.", "..."],
 	hazards: ["...", "m.."],
+	spawns: ["1..", "..2"],
 	...patch,
 });
 
@@ -57,6 +60,17 @@ describe("map files", () => {
 		expect([...map.layers.features]).toEqual([1, 1, 0, 0, 0, 0]);
 		expect(ruleAt(rules, "hazards", map.layers.hazards[3])?.id).toBe("mud");
 		expect(ruleAt(rules, "features", 0)).toBeNull();
+	});
+
+	it("reads spawn zones, and loads older maps without any", () => {
+		expect([...parseMap(file(), rules).layers.spawns]).toEqual([
+			1, 0, 0, 0, 0, 2,
+		]);
+		const { spawns: _, ...old } = file();
+		expect([...parseMap(old, rules).layers.spawns]).toEqual([0, 0, 0, 0, 0, 0]);
+		expect(() => parseMap(file({ spawns: ["x..", "..."] }), rules)).toThrow(
+			/unknown spawns "x"/,
+		);
 	});
 
 	it("writes back exactly what it read", () => {

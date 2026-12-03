@@ -18,6 +18,7 @@ const LAYER_LABELS: Record<LayerName, string> = {
 	terrain: "Terrain",
 	features: "Features",
 	hazards: "Hazards",
+	spawns: "Spawns",
 };
 
 export type TEditorSidebar = {
@@ -78,7 +79,11 @@ export function EditorSidebar(props: TEditorSidebar) {
 					className="w-full"
 				>
 					{props.layers.map((l) => (
-						<ToggleGroupItem key={l} value={l} className="flex-1">
+						<ToggleGroupItem
+							key={l}
+							value={l}
+							className="flex-1 px-1.5 text-xs whitespace-nowrap"
+						>
 							{LAYER_LABELS[l]}
 						</ToggleGroupItem>
 					))}

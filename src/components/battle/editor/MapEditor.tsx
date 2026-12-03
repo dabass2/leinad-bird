@@ -62,11 +62,13 @@ export function MapEditor({ height }: { height: number }) {
 		terrain: 0,
 		features: 0,
 		hazards: 0,
+		spawns: 0,
 	});
 	const [visible, setVisible] = useState<Record<LayerName, boolean>>({
 		terrain: true,
 		features: true,
 		hazards: true,
+		spawns: true,
 	});
 	const [tool, setTool] = useState<EditorTool>("brush");
 	const [layer, setLayer] = useState<LayerName>("terrain");
@@ -74,6 +76,7 @@ export function MapEditor({ height }: { height: number }) {
 		terrain: 2,
 		features: 1,
 		hazards: 1,
+		spawns: 1,
 	});
 	const [brushSize, setBrushSize] = useState(3);
 	const [hover, setHover] = useState<Tile | null>(null);
@@ -144,11 +147,9 @@ export function MapEditor({ height }: { height: number }) {
 		const i = hover.y * map.width + hover.x;
 		setTileInfo({
 			...hover,
-			values: {
-				terrain: map.layers.terrain[i],
-				features: map.layers.features[i],
-				hazards: map.layers.hazards[i],
-			},
+			values: Object.fromEntries(
+				LAYERS.map((layer) => [layer, map.layers[layer][i]]),
+			) as TileInfo["values"],
 		});
 	}, [map, hover, revision]);
 

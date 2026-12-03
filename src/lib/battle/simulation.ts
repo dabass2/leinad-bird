@@ -3,6 +3,7 @@ import { TILE_METERS } from "./map";
 import { resolveStat } from "./modifiers";
 import type { Unit } from "./scenario";
 import { DEFAULT_SETTINGS, type Settings, tickSeconds } from "./settings";
+import { nearest } from "./spawns";
 import {
 	accuracyAt,
 	damageAt,
@@ -64,6 +65,11 @@ export interface Battle {
 	/** What the ground does to units, or null for open ground everywhere. */
 	terrain: Terrain | null;
 	settings: Settings;
+	/**
+	 * Where each team's broken units retreat to: its spawn zone's tile
+	 * centers (ADR 0015). Teams without one run from the nearest enemy.
+	 */
+	retreatZones: Record<string, readonly Point[]>;
 }
 
 export function createBattle(
@@ -72,6 +78,7 @@ export function createBattle(
 		playerTeam?: string | null;
 		terrain?: Terrain | null;
 		settings?: Settings;
+		retreatZones?: Record<string, readonly Point[]>;
 	} = {},
 ): Battle {
 	const battle: Battle = {
@@ -81,6 +88,7 @@ export function createBattle(
 		playerTeam: options.playerTeam ?? null,
 		terrain: options.terrain ?? null,
 		settings: options.settings ?? DEFAULT_SETTINGS,
+		retreatZones: options.retreatZones ?? {},
 	};
 	checkForWinner(battle);
 	return battle;
@@ -170,14 +178,33 @@ function loseMorale(battle: Battle, unitTypes: UnitTypes, dt: number) {
 	}
 }
 
-/** A broken unit runs away from the nearest enemy that's still fighting. */
+/**
+ * A broken unit retreats to the nearest tile of its team's spawn zone it can
+ * stand on, and stays there once inside. A team without a zone runs away
+ * from the nearest enemy that's still fighting instead.
+ */
 function flee(battle: Battle, unit: Unit, type: UnitType) {
+	const field = battle.terrain?.fieldFor(unit.type);
+	const zone = battle.retreatZones[unit.team] ?? [];
+	const open = field ? zone.filter((p) => isPassable(field, p)) : zone;
+	const home = nearest(open, unit);
+	if (home) {
+		// Inside the zone once on one of its tiles.
+		if (
+			Math.abs(home.x - unit.x) <= TILE_METERS / 2 &&
+			Math.abs(home.y - unit.y) <= TILE_METERS / 2
+		) {
+			return;
+		}
+		moveToward(battle, unit, type, home, 0);
+		return;
+	}
+
 	const enemy = nearestEnemy(battle.units, unit);
 	if (!enemy) return;
 	const d = distance(unit, enemy) || 1;
 	let x = unit.x + ((unit.x - enemy.x) / d) * FLEE_DISTANCE;
 	let y = unit.y + ((unit.y - enemy.y) / d) * FLEE_DISTANCE;
-	const field = battle.terrain?.fieldFor(unit.type);
 	if (field) {
 		// Run for the edge of the map, not off it.
 		x = Math.min(field.width * TILE_METERS, Math.max(0, x));

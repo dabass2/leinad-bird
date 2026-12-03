@@ -20,12 +20,13 @@ import { MapView, UnitsView } from "#/lib/battle/render";
 import {
 	createUnits,
 	loadScenario,
+	retreatZones,
 	type Team,
 	type Unit,
 } from "#/lib/battle/scenario";
 import { loadSettings, tickSeconds } from "#/lib/battle/settings";
 import { type Battle, createBattle, stepBattle } from "#/lib/battle/simulation";
-import { buildTerrain } from "#/lib/battle/terrain";
+import { buildTerrain, isPassable } from "#/lib/battle/terrain";
 import {
 	loadUiScaleSetting,
 	resolveUiScale,
@@ -159,7 +160,15 @@ export function BattleMap() {
 			// Everything lives in `world`, in tile units; the camera moves and
 			// scales it.
 			const world = new Container();
-			world.addChild(new MapView(map, rules).container);
+			// Each team's spawn zone is shown in its color; unused zones aren't.
+			const spawnColors = new Map(
+				scenario.teams.map((t) => [t.spawn, t.color] as const),
+			);
+			world.addChild(new MapView(map, rules, spawnColors).container);
+			const zones = retreatZones(scenario, map);
+			// Ground any unit can stand on, for placing units in their zones.
+			const open = terrain.fieldFor("");
+			const canStand = (p: { x: number; y: number }) => isPassable(open, p);
 			app.stage.addChild(world);
 
 			const camera = new BattleCamera({
@@ -229,13 +238,14 @@ export function BattleMap() {
 
 			const startBattle = () => {
 				unitsView?.destroy();
-				const units = createUnits(scenario, unitTypes);
+				const units = createUnits(scenario, unitTypes, map, canStand);
 				unitsView = new UnitsView(units, scenario.teams, unitTypes);
 				world.addChild(unitsView.container);
 				battle = createBattle(units, {
 					playerTeam: battle.playerTeam,
 					terrain,
 					settings,
+					retreatZones: zones,
 				});
 				rng = createRng(randomSeed());
 				input.clearSelection();

@@ -20,14 +20,21 @@ export class MapView {
 	readonly container = new Container();
 	readonly layers: Record<LayerName, Graphics>;
 
+	/**
+	 * `spawnColors`, if given, draws each spawn zone in that color (a team's,
+	 * on the battle page) and leaves out zones without one. Otherwise every
+	 * zone is drawn in its own color, as in the editor.
+	 */
 	constructor(
 		readonly map: BattleMap,
 		private readonly rules: Rules,
+		private readonly spawnColors?: ReadonlyMap<number, string>,
 	) {
 		this.layers = {
 			terrain: new Graphics(),
 			features: new Graphics(),
 			hazards: new Graphics(),
+			spawns: new Graphics(),
 		};
 		const clip = new Graphics()
 			.rect(0, 0, map.width, map.height)
@@ -50,9 +57,22 @@ export class MapView {
 			g.rect(0, 0, this.map.width, this.map.height).fill(colorOf(1));
 		}
 		for (const { value, shapes } of layerShapes(this.map, layer)) {
-			const color = colorOf(value);
+			let color = colorOf(value);
+			if (layer === "spawns" && this.spawnColors) {
+				const teamColor = this.spawnColors.get(value);
+				if (!teamColor) continue;
+				color = teamColor;
+			}
 			for (const { outline, holes } of shapes) {
-				if (layer === "hazards") {
+				if (layer === "spawns") {
+					// A faint wash with a clear edge: where a team belongs.
+					g.poly(outline).fill({ color, alpha: 0.18 });
+					for (const hole of holes) g.poly(hole).cut();
+					g.poly(outline).stroke({ color, width: 0.4, alpha: 0.8 });
+					for (const hole of holes) {
+						g.poly(hole).stroke({ color, width: 0.4, alpha: 0.8 });
+					}
+				} else if (layer === "hazards") {
 					// Hazards are see-through with a firm edge, so the
 					// terrain under them still reads.
 					g.poly(outline).fill({ color, alpha: 0.55 });

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { createRng } from "#/lib/games/engine";
 import { orderAttack, orderMove, orderStop } from "./commands";
+import { parseMap, rulesSchema } from "./map";
 import { createUnits, type Scenario, type Unit } from "./scenario";
 import { DEFAULT_SETTINGS, tickSeconds } from "./settings";
 import {
@@ -127,8 +128,16 @@ describe("battle simulation", () => {
 			"../../../public/battle/scenarios/test-battle.json",
 		);
 		const siteTypes: UnitTypes = readJson("../../../public/battle/units.json");
+		const map = parseMap(
+			readJson(`../../../public/battle/maps/${scenario.map}.json`),
+			rulesSchema.parse(readJson("../../../public/battle/rules.json")),
+		);
 		const play = () =>
-			runToEnd(createBattle(createUnits(scenario, siteTypes)), siteTypes, 42);
+			runToEnd(
+				createBattle(createUnits(scenario, siteTypes, map)),
+				siteTypes,
+				42,
+			);
 		const first = play();
 		const second = play();
 		expect(first.result?.winner).toBeTruthy();
