@@ -2,7 +2,7 @@ import type { Unit } from "./scenario";
 
 /**
  * Orders the player gives to selected units. These only set each unit's
- * `order`; the simulation carries them out.
+ * `order`; the simulation carries them out. Broken units take no orders.
  */
 
 type Point = { x: number; y: number };
@@ -13,7 +13,8 @@ type Bounds = { width: number; height: number };
  * offset from the group's center, so a line arrives as the same line.
  * Destinations are kept on the map (`bounds` in meters).
  */
-export function orderMove(units: Unit[], point: Point, bounds: Bounds) {
+export function orderMove(all: Unit[], point: Point, bounds: Bounds) {
+	const units = all.filter((u) => !u.broken);
 	if (units.length === 0) return;
 	const cx = units.reduce((sum, u) => sum + u.x, 0) / units.length;
 	const cy = units.reduce((sum, u) => sum + u.y, 0) / units.length;
@@ -29,7 +30,7 @@ export function orderMove(units: Unit[], point: Point, bounds: Bounds) {
 /** Sends units after one enemy unit until it falls. */
 export function orderAttack(units: Unit[], target: Unit) {
 	for (const unit of units) {
-		if (unit.team !== target.team) {
+		if (!unit.broken && unit.team !== target.team) {
 			unit.order = { kind: "attack", target: target.id };
 		}
 	}

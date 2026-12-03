@@ -21,12 +21,8 @@ import {
 	type Team,
 	type Unit,
 } from "#/lib/battle/scenario";
-import {
-	type Battle,
-	createBattle,
-	STEP_SECONDS,
-	stepBattle,
-} from "#/lib/battle/simulation";
+import { loadSettings, tickSeconds } from "#/lib/battle/settings";
+import { type Battle, createBattle, stepBattle } from "#/lib/battle/simulation";
 import { buildTerrain } from "#/lib/battle/terrain";
 import { loadUnitTypes } from "#/lib/battle/units";
 import { createRng, randomSeed } from "#/lib/games/engine";
@@ -45,7 +41,8 @@ type Status = {
 	mapName: string;
 	/** Seconds of battle so far, rounded down. */
 	time: number;
-	teams: { team: Team; units: number }[];
+	/** Per team: units still fighting, and units that have broken. */
+	teams: { team: Team; units: number; broken: number }[];
 	result: Battle["result"];
 };
 
@@ -92,12 +89,13 @@ export function BattleMap({ height }: { height: number }) {
 		let cleanup = () => {};
 
 		(async () => {
-			const [rules, unitTypes] = await Promise.all([
+			const [rules, unitTypes, settings] = await Promise.all([
 				loadRules(),
 				loadUnitTypes(),
+				loadSettings(),
 			]);
 			const { scenario, map } = await loadScenario(SCENARIO, rules, unitTypes);
-			const terrain = buildTerrain(map, rules, Object.keys(unitTypes));
+			const terrain = buildTerrain(map, rules, unitTypes);
 			await ready;
 			if (cancelled) return;
 			host.appendChild(app.canvas);
@@ -122,20 +120,22 @@ export function BattleMap({ height }: { height: number }) {
 			let battle = createBattle([], {
 				playerTeam: scenario.teams[0].id,
 				terrain,
+				settings,
 			});
 			let rng = createRng(1);
 			let lastStatus = "";
 
 			const publish = () => {
-				const teams = scenario.teams.map((team) => ({
-					team,
-					units: battle.units.filter((u) => u.team === team.id).length,
-				}));
+				const teams = scenario.teams.map((team) => {
+					const mine = battle.units.filter((u) => u.team === team.id);
+					const broken = mine.filter((u) => u.broken).length;
+					return { team, units: mine.length - broken, broken };
+				});
 				const time = Math.floor(battle.time);
 				// Only re-render React when something it shows has changed.
 				const key = JSON.stringify([
 					time,
-					teams.map((t) => t.units),
+					teams.map((t) => [t.units, t.broken]),
 					battle.result,
 				]);
 				if (key === lastStatus) return;
@@ -177,6 +177,7 @@ export function BattleMap({ height }: { height: number }) {
 				battle = createBattle(units, {
 					playerTeam: battle.playerTeam,
 					terrain,
+					settings,
 				});
 				rng = createRng(randomSeed());
 				input.clearSelection();
@@ -197,16 +198,17 @@ export function BattleMap({ height }: { height: number }) {
 			setPlayerTeam(battle.playerTeam);
 			startBattle();
 
-			// Run as many fixed steps as the elapsed time and speed call for.
+			// Run as many fixed ticks as the elapsed time and speed call for.
+			const tick = tickSeconds(settings);
 			let pending = 0;
 			app.ticker.add((ticker) => {
 				const { playing, speed } = controls.current;
 				if (playing && !battle.result) {
 					// Cap catch-up after a stall (like a background tab) at 1 s.
 					pending = Math.min(pending + (ticker.deltaMS / 1000) * speed, speed);
-					while (pending >= STEP_SECONDS && !battle.result) {
+					while (pending >= tick && !battle.result) {
 						stepBattle(battle, unitTypes, rng);
-						pending -= STEP_SECONDS;
+						pending -= tick;
 					}
 				}
 				// The camera and orders can change while paused, so draw every frame.
@@ -378,7 +380,7 @@ export function BattleMap({ height }: { height: number }) {
 				{status && (
 					<div className="pointer-events-none absolute bottom-3 left-3 flex max-w-[calc(100%-8rem)] flex-col gap-1.5">
 						<ul className="m-0 flex w-fit list-none flex-wrap gap-x-4 gap-y-1 rounded-lg bg-(--surface-strong) px-3 py-1.5 text-xs text-(--sea-ink-soft) shadow-sm">
-							{status.teams.map(({ team, units }) => (
+							{status.teams.map(({ team, units, broken }) => (
 								<li
 									key={team.id}
 									className={`inline-flex items-center gap-1.5 ${units === 0 ? "line-through opacity-60" : ""}`}
@@ -390,7 +392,7 @@ export function BattleMap({ height }: { height: number }) {
 									<span className="font-semibold text-(--sea-ink)">
 										{team.name}
 									</span>
-									{units} left
+									{units} fighting{broken > 0 ? `, ${broken} broken` : ""}
 								</li>
 							))}
 						</ul>

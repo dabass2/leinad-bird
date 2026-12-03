@@ -1,5 +1,7 @@
 import type { Rng } from "#/lib/games/engine";
+import { TILE_METERS } from "./map";
 import type { Unit } from "./scenario";
+import { DEFAULT_SETTINGS, type Settings, tickSeconds } from "./settings";
 import {
 	accuracyAt,
 	damageAt,
@@ -14,11 +16,15 @@ import {
 import type { UnitType, UnitTypes } from "./units";
 
 /**
- * The battle simulation. Units on AI teams head for the nearest living enemy
- * and attack it once in range. Units on the player's team follow their
- * orders instead, and with none they hold their ground and fight any enemy
- * in range. It works for any number of teams, and the battle ends when only
- * one team has units left.
+ * The battle simulation. Units on AI teams head for the nearest enemy that
+ * hasn't broken and fight it once in range. Units on the player's team follow
+ * their orders instead, and with none they hold their ground and fight any
+ * enemy in range. It works for any number of teams.
+ *
+ * Every tick, each unit in range of an enemy rolls its accuracy and on a hit
+ * deals a tick's share of its damage per second (ADR 0010). Units in combat
+ * lose morale; at zero they break and flee (ADR 0009). The battle ends when
+ * only one team has units that haven't broken.
  *
  * The ground matters: units move at their speed times the ground's, take
  * less damage under cover, lose health standing in hazards, can lose
@@ -29,10 +35,6 @@ import type { UnitType, UnitTypes } from "./units";
  * generator, so a battle plays out the same way every time for a given seed.
  */
 
-/** Seconds of battle per simulation step. Rendering runs the steps it needs. */
-export const STEP_SECONDS = 0.1;
-/** Seconds between a unit's attacks. */
-export const ATTACK_INTERVAL = 1;
 /** Units on the same team push apart when closer than this many meters. */
 export const UNIT_SPACING = 40;
 /** A move order is done once the unit is this many meters from its point. */
@@ -43,23 +45,33 @@ const REPLAN_DISTANCE = 40;
 const REPLAN_SECONDS = 5;
 /** Slowest a unit moves, as a multiplier, so it can always step off bad ground. */
 const MIN_SPEED = 0.15;
+/** How far ahead, in meters, a broken unit aims when running from the enemy. */
+const FLEE_DISTANCE = 300;
 
 export interface Battle {
 	/** Seconds since the battle started. */
 	time: number;
 	/** Units still standing. */
 	units: Unit[];
-	/** Set once the battle is over: the winning team, or null if none is left. */
+	/**
+	 * Set once the battle is over: the last team with units that haven't
+	 * broken, or null if no team has any.
+	 */
 	result: { winner: string | null } | null;
 	/** The team the player commands, or null to let the AI run every team. */
 	playerTeam: string | null;
 	/** What the ground does to units, or null for open ground everywhere. */
 	terrain: Terrain | null;
+	settings: Settings;
 }
 
 export function createBattle(
 	units: Unit[],
-	options: { playerTeam?: string | null; terrain?: Terrain | null } = {},
+	options: {
+		playerTeam?: string | null;
+		terrain?: Terrain | null;
+		settings?: Settings;
+	} = {},
 ): Battle {
 	const battle: Battle = {
 		time: 0,
@@ -67,6 +79,7 @@ export function createBattle(
 		result: null,
 		playerTeam: options.playerTeam ?? null,
 		terrain: options.terrain ?? null,
+		settings: options.settings ?? DEFAULT_SETTINGS,
 	};
 	checkForWinner(battle);
 	return battle;
@@ -86,17 +99,24 @@ export function plannedRoute(unit: Unit): readonly Point[] | null {
 	return routes.get(unit)?.waypoints ?? null;
 }
 
-/** Advances the battle by one step of STEP_SECONDS. */
+/**
+ * Damage dealt this tick, applied once every unit has acted, so all units
+ * strike at the same moment and list order doesn't decide who hits first.
+ */
+const damageThisTick = new Map<Unit, number>();
+
+/** Advances the battle by one tick. */
 export function stepBattle(battle: Battle, unitTypes: UnitTypes, rng: Rng) {
 	if (battle.result) return;
-	const dt = STEP_SECONDS;
+	const dt = tickSeconds(battle.settings);
 	battle.time += dt;
 
 	for (const unit of battle.units) {
 		if (unit.health <= 0) continue;
 		const type = unitTypes[unit.type];
-		unit.cooldown = Math.max(0, unit.cooldown - dt);
-		if (unit.team === battle.playerTeam) {
+		if (unit.broken) {
+			flee(battle, unit, type);
+		} else if (unit.team === battle.playerTeam) {
 			followOrders(battle, unit, type, rng);
 		} else {
 			// AI: go for the nearest enemy.
@@ -105,15 +125,64 @@ export function stepBattle(battle: Battle, unitTypes: UnitTypes, rng: Rng) {
 		}
 	}
 
+	for (const [unit, damage] of damageThisTick) unit.health -= damage;
+	damageThisTick.clear();
+
 	if (battle.terrain) {
 		for (const unit of battle.units) {
 			unit.health -= damageAt(battle.terrain.fieldFor(unit.type), unit) * dt;
 		}
 	}
 
+	loseMorale(battle, unitTypes, dt);
 	keepTeamsSpread(battle);
 	battle.units = battle.units.filter((u) => u.health > 0);
 	checkForWinner(battle);
+}
+
+/**
+ * Units in combat lose morale, and break at zero. A unit is in combat when
+ * an enemy that hasn't broken is within its range, or it's within theirs.
+ */
+function loseMorale(battle: Battle, unitTypes: UnitTypes, dt: number) {
+	const fighting = battle.units.filter((u) => !u.broken && u.health > 0);
+	const inCombat = new Set<Unit>();
+	for (let i = 0; i < fighting.length; i++) {
+		for (let j = i + 1; j < fighting.length; j++) {
+			const a = fighting[i];
+			const b = fighting[j];
+			if (a.team === b.team) continue;
+			const d = distance(a, b);
+			if (d <= unitTypes[a.type].range || d <= unitTypes[b.type].range) {
+				inCombat.add(a);
+				inCombat.add(b);
+			}
+		}
+	}
+	for (const unit of inCombat) {
+		unit.morale -= battle.settings.moraleLossPerSecond * dt;
+		if (unit.morale <= 0) {
+			unit.morale = 0;
+			unit.broken = true;
+			unit.order = null;
+		}
+	}
+}
+
+/** A broken unit runs away from the nearest enemy that's still fighting. */
+function flee(battle: Battle, unit: Unit, type: UnitType) {
+	const enemy = nearestEnemy(battle.units, unit);
+	if (!enemy) return;
+	const d = distance(unit, enemy) || 1;
+	let x = unit.x + ((unit.x - enemy.x) / d) * FLEE_DISTANCE;
+	let y = unit.y + ((unit.y - enemy.y) / d) * FLEE_DISTANCE;
+	const field = battle.terrain?.fieldFor(unit.type);
+	if (field) {
+		// Run for the edge of the map, not off it.
+		x = Math.min(field.width * TILE_METERS, Math.max(0, x));
+		y = Math.min(field.height * TILE_METERS, Math.max(0, y));
+	}
+	moveToward(battle, unit, type, { x, y }, 0);
 }
 
 /** What a player-controlled unit does this step. */
@@ -154,19 +223,17 @@ function engage(
 	rng: Rng,
 ) {
 	if (distance(unit, target) <= type.range) {
-		// Allow for rounding: ten steps of 0.1 s don't sum to exactly 1.
-		if (unit.cooldown < 1e-9) {
-			unit.cooldown = ATTACK_INTERVAL;
-			const accuracy =
-				(battle.terrain &&
-					accuracyAt(battle.terrain.fieldFor(unit.type), unit)) ??
-				type.accuracy;
-			if (rng() * 100 < accuracy) {
-				const cover = battle.terrain
-					? defenseAt(battle.terrain.fieldFor(target.type), target)
-					: 0;
-				target.health -= type.damage * (1 - cover);
-			}
+		// Every tick: roll to hit, and on a hit deal a tick's share of damage.
+		const accuracy =
+			(battle.terrain &&
+				accuracyAt(battle.terrain.fieldFor(unit.type), unit)) ??
+			type.accuracy;
+		if (rng() * 100 < accuracy) {
+			const cover = battle.terrain
+				? defenseAt(battle.terrain.fieldFor(target.type), target)
+				: 0;
+			const damage = type.damage * tickSeconds(battle.settings) * (1 - cover);
+			damageThisTick.set(target, (damageThisTick.get(target) ?? 0) + damage);
 		}
 	} else {
 		// Close in to just inside range.
@@ -200,7 +267,10 @@ function moveToward(
 
 	const d = distance(unit, next);
 	const ground = field ? Math.max(MIN_SPEED, speedAt(field, unit)) : 1;
-	const step = Math.min(type.speed * ground * STEP_SECONDS, d - stop);
+	const step = Math.min(
+		type.speed * ground * tickSeconds(battle.settings),
+		d - stop,
+	);
 	if (step <= 0) return true;
 	const x = unit.x + ((next.x - unit.x) / d) * step;
 	const y = unit.y + ((next.y - unit.y) / d) * step;
@@ -246,11 +316,14 @@ function routeTo(
 
 const distance = (a: Point, b: Point) => Math.hypot(b.x - a.x, b.y - a.y);
 
+/** The closest enemy that's still fighting: broken units aren't targets. */
 function nearestEnemy(units: Unit[], unit: Unit): Unit | null {
 	let best: Unit | null = null;
 	let bestDistance = Number.POSITIVE_INFINITY;
 	for (const other of units) {
-		if (other.team === unit.team || other.health <= 0) continue;
+		if (other.team === unit.team || other.health <= 0 || other.broken) {
+			continue;
+		}
 		const d = distance(unit, other);
 		if (d < bestDistance) {
 			best = other;
@@ -291,7 +364,9 @@ function keepTeamsSpread({ units, terrain }: Battle) {
 }
 
 function checkForWinner(battle: Battle) {
-	const teams = new Set(battle.units.map((u) => u.team));
+	const teams = new Set(
+		battle.units.filter((u) => !u.broken).map((u) => u.team),
+	);
 	if (teams.size <= 1) {
 		battle.result = { winner: teams.size === 1 ? [...teams][0] : null };
 	}

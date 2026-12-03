@@ -1,3 +1,5 @@
+import { MODIFIER_OPS, type Modifier, TILE_STATS } from "./modifiers";
+
 /**
  * Battle maps: the JSON file format and the in-memory form the game and the
  * editor work with.
@@ -7,35 +9,18 @@
  * mud, fire...). What each of those means lives in rules.json, not the map.
  */
 
-/**
- * What standing on a tile does to a unit. A feature's value replaces its
- * terrain's; a hazard multiplies speed and adds damage. Left out means no
- * effect.
- */
-export interface RuleEffects {
-	/** Movement speed multiplier; 0 means units can't enter. */
-	speed?: number;
-	/** Percent less damage taken by units standing here, 0 to 100. */
-	defense?: number;
-	/** Health lost each second by units standing here. */
-	damagePerSecond?: number;
-	/** Replaces the unit's accuracy while it stands here, 0 to 100. */
-	accuracy?: number;
-}
-
 /** One terrain, feature or hazard, as defined in rules.json. */
-export interface Rule extends RuleEffects {
+export interface Rule {
 	/** Single character that stands for this rule in map files. */
 	key: string;
 	name: string;
 	color: string;
 	description: string;
 	/**
-	 * Effects for particular unit types, keyed by their id in units.json.
-	 * For a listed type these replace the effects above entirely, so `{}`
-	 * means the rule doesn't affect that type at all.
+	 * What standing here does to units (ADR 0008). Applied in layer order:
+	 * terrain, then feature, then hazard.
 	 */
-	units?: Record<string, RuleEffects>;
+	modifiers?: Modifier[];
 }
 
 export const LAYERS = ["terrain", "features", "hazards"] as const;
@@ -201,32 +186,19 @@ export function validateRules(rules: Rules) {
 			}
 			seen.add(key);
 
-			const rule = rules[layer][id];
-			validateEffects(rule, `${layer} "${id}"`);
-			for (const [unitType, effects] of Object.entries(rule.units ?? {})) {
-				validateEffects(effects, `${layer} "${id}" for "${unitType}"`);
+			for (const m of rules[layer][id].modifiers ?? []) {
+				if (
+					!TILE_STATS.includes(m.stat) ||
+					!MODIFIER_OPS.includes(m.op) ||
+					!Number.isFinite(m.value)
+				) {
+					throw new Error(
+						`${layer} "${id}" has a modifier it can't read: ${JSON.stringify(m)}.`,
+					);
+				}
 			}
 		}
 	}
-}
-
-function validateEffects(effects: RuleEffects, where: string) {
-	const isNumber = (n: unknown): n is number =>
-		typeof n === "number" && Number.isFinite(n);
-	const check = (
-		field: keyof RuleEffects,
-		ok: (n: number) => boolean,
-		range: string,
-	) => {
-		const value = effects[field];
-		if (value !== undefined && !(isNumber(value) && ok(value))) {
-			throw new Error(`${where} needs a ${field} ${range}.`);
-		}
-	};
-	check("speed", (n) => n >= 0, "of 0 or more");
-	check("defense", (n) => n <= 100 && n >= 0, "from 0 to 100");
-	check("damagePerSecond", (n) => n >= 0, "of 0 or more");
-	check("accuracy", (n) => n <= 100 && n >= 0, "from 0 to 100");
 }
 
 export async function loadRules(url = "/battle/rules.json"): Promise<Rules> {

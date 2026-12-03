@@ -17,13 +17,23 @@ export type UnitSymbol = (typeof UNIT_SYMBOLS)[number];
 export interface UnitType {
 	name: string;
 	description: string;
+	/**
+	 * What kind of unit this is, like "infantry" or "mounted". Rules aim their
+	 * modifiers at tags, never at unit type ids (ADR 0008).
+	 */
+	tags: string[];
 	/** Damage it can take before it's destroyed. */
 	health: number;
+	/** Starting and highest morale; at zero the unit breaks (ADR 0009). */
+	morale: number;
 	/** Movement speed in meters per second. */
 	speed: number;
 	/** Chance to hit, as a percentage from 0 to 100. */
 	accuracy: number;
-	/** Health taken from the target by each hit. */
+	/**
+	 * Damage per second against a target in range, dealt a tick's share at a
+	 * time, each tick rolling accuracy (ADR 0010).
+	 */
 	damage: number;
 	/** How close, in meters, it has to be to attack. */
 	range: number;
@@ -47,7 +57,14 @@ export function validateUnitTypes(units: UnitTypes) {
 			fail("needs a name");
 		}
 		if (typeof unit.description !== "string") fail("needs a description");
-		for (const field of ["health", "speed", "damage", "range"] as const) {
+		if (!Array.isArray(unit.tags)) fail("needs a list of tags");
+		for (const field of [
+			"health",
+			"morale",
+			"speed",
+			"damage",
+			"range",
+		] as const) {
 			const value = unit[field];
 			if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
 				fail(`needs a ${field} above 0`);

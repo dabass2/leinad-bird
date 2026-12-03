@@ -6,7 +6,6 @@ import {
 	type Rules,
 	TILE_METERS,
 } from "./map";
-import { checkRuleUnitTypes } from "./terrain";
 import type { UnitTypes } from "./units";
 
 /**
@@ -49,8 +48,10 @@ export interface Unit {
 	x: number;
 	y: number;
 	health: number;
-	/** Seconds until it can attack again. */
-	cooldown: number;
+	/** Drops while in combat; at zero the unit breaks (ADR 0009). */
+	morale: number;
+	/** Broken units flee, ignore orders and no longer fight. */
+	broken: boolean;
 	/** What the player told it to do, if its team is player-controlled. */
 	order: Order | null;
 }
@@ -121,7 +122,8 @@ export function createUnits(scenario: Scenario, unitTypes: UnitTypes): Unit[] {
 			x: placement.x,
 			y: placement.y,
 			health: unitTypes[placement.type].health,
-			cooldown: 0,
+			morale: unitTypes[placement.type].morale,
+			broken: false,
 			order: null,
 		};
 	});
@@ -139,6 +141,5 @@ export async function loadScenario(
 		rules,
 	);
 	validateScenario(scenario, unitTypes, map);
-	checkRuleUnitTypes(rules, Object.keys(unitTypes));
 	return { scenario, map };
 }

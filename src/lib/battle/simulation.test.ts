@@ -3,11 +3,11 @@ import { describe, expect, it } from "vitest";
 import { createRng } from "#/lib/games/engine";
 import { orderAttack, orderMove, orderStop } from "./commands";
 import { createUnits, type Scenario, type Unit } from "./scenario";
+import { DEFAULT_SETTINGS, tickSeconds } from "./settings";
 import {
 	ARRIVAL_DISTANCE,
 	type Battle,
 	createBattle,
-	STEP_SECONDS,
 	stepBattle,
 	UNIT_SPACING,
 } from "./simulation";
@@ -16,10 +16,15 @@ import type { UnitType, UnitTypes } from "./units";
 const readJson = (path: string) =>
 	JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
 
+const TICK = tickSeconds(DEFAULT_SETTINGS);
+
+// Morale high enough that it never breaks in tests that aren't about morale.
 const fighter: UnitType = {
 	name: "Fighter",
 	description: "",
+	tags: ["infantry"],
 	health: 30,
+	morale: 1000,
 	speed: 10,
 	accuracy: 100,
 	damage: 10,
@@ -34,7 +39,8 @@ const unit = (id: string, team: string, x: number, y = 0): Unit => ({
 	x,
 	y,
 	health: 30,
-	cooldown: 0,
+	morale: 1000,
+	broken: false,
 	order: null,
 });
 
@@ -56,10 +62,11 @@ describe("battle simulation", () => {
 		const rng = createRng(1);
 		stepBattle(battle, types, rng);
 		// Both walk toward each other at 10 m/s.
-		expect(battle.units[0].x).toBeCloseTo(10 * STEP_SECONDS);
-		expect(battle.units[1].x).toBeCloseTo(100 - 10 * STEP_SECONDS);
+		expect(battle.units[0].x).toBeCloseTo(10 * TICK);
+		expect(battle.units[1].x).toBeCloseTo(100 - 10 * TICK);
 		runToEnd(battle, types);
-		expect(battle.units).toHaveLength(1);
+		// Evenly matched, they can fall on the same tick.
+		expect(battle.units.length).toBeLessThanOrEqual(1);
 	});
 
 	it("never lets a team attack itself", () => {
@@ -69,13 +76,25 @@ describe("battle simulation", () => {
 		expect(battle.units.map((u) => u.health)).toEqual([30, 30]);
 	});
 
-	it("a sure hit lands once per second, so 3 hits fell a 30-health unit", () => {
-		// Already in range; the stronger side strikes first each round.
-		const battle = createBattle([unit("a", "red", 0), unit("b", "blue", 15)]);
-		battle.units[1].cooldown = 0.05;
+	it("deals damage every tick: 10 a second fells a 20-health unit in 2 s", () => {
+		const a = unit("a", "red", 0);
+		const b = { ...unit("b", "blue", 15), health: 20 };
+		const battle = createBattle([a, b]);
+		stepBattle(battle, types, createRng(1));
+		expect(b.health).toBeCloseTo(20 - 10 * TICK);
 		runToEnd(battle, types);
 		expect(battle.result).toEqual({ winner: "red" });
-		expect(battle.time).toBeCloseTo(2 + STEP_SECONDS, 5);
+		expect(battle.time).toBeCloseTo(2, 5);
+		expect(a.health).toBeCloseTo(10, 5);
+	});
+
+	it("a faster tick rate doesn't change damage per second", () => {
+		const fast = { ...DEFAULT_SETTINGS, ticksPerSecond: 40 };
+		const b = { ...unit("b", "blue", 15), health: 1000 };
+		const battle = createBattle([unit("a", "red", 0), b], { settings: fast });
+		for (let i = 0; i < 40; i++) stepBattle(battle, types, createRng(1));
+		expect(battle.time).toBeCloseTo(1);
+		expect(b.health).toBeCloseTo(990);
 	});
 
 	it("keeps going until only one of several teams is left", () => {
@@ -88,8 +107,8 @@ describe("battle simulation", () => {
 		);
 		runToEnd(battle, types, 7);
 		const left = new Set(battle.units.map((u) => u.team));
-		expect(left.size).toBe(1);
-		expect(battle.result?.winner).toBe([...left][0]);
+		expect(left.size).toBeLessThanOrEqual(1);
+		expect(battle.result?.winner ?? null).toBe([...left][0] ?? null);
 	});
 
 	it("keeps units of the same team from piling onto one spot", () => {
@@ -141,7 +160,7 @@ describe("player orders", () => {
 			playerTeam: "red",
 		});
 		steps(battle, 1);
-		expect(battle.units[1].health).toBe(20);
+		expect(battle.units[1].health).toBeCloseTo(30 - 10 * TICK);
 	});
 
 	it("a move order walks there, ignoring enemies on the way", () => {
@@ -206,6 +225,73 @@ describe("player orders", () => {
 		const a = unit("a", "red", 0);
 		orderMove([a], { x: 100, y: 0 }, bounds);
 		orderStop([a]);
+		expect(a.order).toBeNull();
+	});
+});
+
+describe("morale", () => {
+	const types: UnitTypes = { fighter };
+	const loss = DEFAULT_SETTINGS.moraleLossPerSecond;
+	const second = (battle: Battle) => {
+		const rng = createRng(1);
+		for (let i = 0; i < 1 / TICK; i++) stepBattle(battle, types, rng);
+	};
+	const tough = (id: string, team: string, x: number) => ({
+		...unit(id, team, x),
+		health: 1e6,
+	});
+
+	it("drops at the global rate while in combat, and not otherwise", () => {
+		const a = tough("a", "red", 0);
+		const b = tough("b", "blue", 15);
+		const far = tough("far", "red", 0);
+		far.y = 5000;
+		const battle = createBattle([a, b, far], { playerTeam: "red" });
+		second(battle);
+		expect(a.morale).toBeCloseTo(1000 - loss);
+		expect(b.morale).toBeCloseTo(1000 - loss);
+		// Holding still far away from any enemy.
+		expect(far.morale).toBe(1000);
+	});
+
+	it("at zero a unit breaks, stops fighting and flees", () => {
+		const a = { ...tough("a", "red", 0), morale: loss / 2 };
+		const b = tough("b", "blue", 15);
+		const battle = createBattle([a, b, tough("c", "red", -2000)]);
+		second(battle);
+		expect(a.broken).toBe(true);
+		expect(a.morale).toBe(0);
+		// Running west, away from the enemy, and no longer hitting it.
+		const x = a.x;
+		const health = b.health;
+		second(battle);
+		expect(a.x).toBeLessThan(x);
+		expect(b.health).toBe(health);
+	});
+
+	it("broken units are no longer targets", () => {
+		const broken = { ...tough("a", "red", 0), broken: true, morale: 0 };
+		const fresh = tough("c", "red", 500);
+		const enemy = tough("b", "blue", 250);
+		enemy.y = 100;
+		const battle = createBattle([broken, fresh, enemy]);
+		stepBattle(battle, types, createRng(1));
+		// Equally far from both, it goes for the one still fighting.
+		expect(enemy.x).toBeGreaterThan(250);
+	});
+
+	it("a team whose units have all broken has lost", () => {
+		const battle = createBattle([
+			{ ...tough("a", "red", 0), broken: true, morale: 0 },
+			tough("b", "blue", 500),
+		]);
+		expect(battle.result).toEqual({ winner: "blue" });
+	});
+
+	it("broken units take no orders", () => {
+		const a = { ...tough("a", "red", 0), broken: true };
+		orderMove([a], { x: 100, y: 0 }, { width: 1000, height: 1000 });
+		orderAttack([a], tough("b", "blue", 50));
 		expect(a.order).toBeNull();
 	});
 });

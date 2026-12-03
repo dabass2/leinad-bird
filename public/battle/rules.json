@@ -4,38 +4,45 @@
 			"key": "g",
 			"name": "Grass",
 			"color": "#b9c98a",
-			"description": "Open ground. Good for marching and fighting in formation.",
-			"speed": 1
+			"description": "Open ground. Good for marching and fighting in formation."
 		},
 		"forest": {
 			"key": "f",
 			"name": "Forest",
 			"color": "#5f8a4e",
 			"description": "Woods that slow movement, break up formations and give cover.",
-			"speed": 0.5,
-			"defense": 25
+			"modifiers": [
+				{ "stat": "speed", "op": "multiply", "value": 0.5 },
+				{ "stat": "defense", "op": "add", "value": 25 }
+			]
 		},
 		"hill": {
 			"key": "h",
 			"name": "Hill",
 			"color": "#c9b27c",
 			"description": "Higher ground. Slower to climb, an advantage to hold.",
-			"speed": 0.7,
-			"defense": 20
+			"modifiers": [
+				{ "stat": "speed", "op": "multiply", "value": 0.7 },
+				{ "stat": "defense", "op": "add", "value": 20 }
+			]
 		},
 		"marsh": {
 			"key": "m",
 			"name": "Marsh",
 			"color": "#8fae9a",
 			"description": "Soft, wet ground. Very slow going, hard to hold a line in.",
-			"speed": 0.3
+			"modifiers": [
+				{ "stat": "speed", "op": "multiply", "value": 0.3 }
+			]
 		},
 		"water": {
 			"key": "w",
 			"name": "Water",
 			"color": "#6f9fc4",
 			"description": "Rivers and lakes. Impassable except at bridges and fords.",
-			"speed": 0
+			"modifiers": [
+				{ "stat": "speed", "op": "set", "value": 0 }
+			]
 		}
 	},
 	"features": {
@@ -44,36 +51,46 @@
 			"name": "Road",
 			"color": "#a58a5f",
 			"description": "A dirt road. Faster marching in column.",
-			"speed": 1.3
+			"modifiers": [
+				{ "stat": "speed", "op": "set", "value": 1.3 }
+			]
 		},
 		"bridge": {
 			"key": "b",
 			"name": "Bridge",
 			"color": "#7a5a3a",
 			"description": "Crosses water, but only a narrow column at a time.",
-			"speed": 0.8
+			"modifiers": [
+				{ "stat": "speed", "op": "set", "value": 0.8 }
+			]
 		},
 		"ford": {
 			"key": "f",
 			"name": "Ford",
 			"color": "#9cc4dc",
 			"description": "Shallow water that can be waded, slowly.",
-			"speed": 0.4
+			"modifiers": [
+				{ "stat": "speed", "op": "set", "value": 0.4 }
+			]
 		},
 		"wall": {
 			"key": "w",
 			"name": "Wall",
 			"color": "#77736b",
 			"description": "A stone wall or earthwork. Blocks movement, gives cover.",
-			"speed": 0
+			"modifiers": [
+				{ "stat": "speed", "op": "set", "value": 0 }
+			]
 		},
 		"building": {
 			"key": "u",
 			"name": "Building",
 			"color": "#9c6b4e",
 			"description": "A farmstead or village house that can be held.",
-			"speed": 0.5,
-			"defense": 40
+			"modifiers": [
+				{ "stat": "speed", "op": "set", "value": 0.5 },
+				{ "stat": "defense", "op": "set", "value": 40 }
+			]
 		}
 	},
 	"hazards": {
@@ -82,30 +99,29 @@
 			"name": "Stakes",
 			"color": "#4f3b26",
 			"description": "Sharpened stakes. Deadly to charging cavalry.",
-			"speed": 0.6,
-			"damagePerSecond": 5,
-			"units": {
-				"cavalry": {
-					"speed": 0.2,
-					"damagePerSecond": 20,
-					"accuracy": 10
-				},
-				"spearman": {}
-			}
+			"modifiers": [
+				{ "stat": "speed", "op": "multiply", "value": 0.2, "tags": ["mounted"] },
+				{ "stat": "accuracy", "op": "set", "value": 10, "tags": ["mounted"] },
+				{ "stat": "damagePerSecond", "op": "add", "value": 20, "tags": ["mounted"] }
+			]
 		},
 		"mud": {
 			"key": "m",
 			"name": "Mud",
 			"color": "#6b5638",
 			"description": "Churned ground that bogs down horses and men.",
-			"speed": 0.4
+			"modifiers": [
+				{ "stat": "speed", "op": "multiply", "value": 0.4 }
+			]
 		},
 		"fire": {
 			"key": "x",
 			"name": "Fire",
 			"color": "#e0662f",
 			"description": "Burning ground. Nothing can pass while it burns.",
-			"damagePerSecond": 15
+			"modifiers": [
+				{ "stat": "damagePerSecond", "op": "add", "value": 15 }
+			]
 		}
 	}
 }

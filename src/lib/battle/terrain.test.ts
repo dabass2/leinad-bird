@@ -10,12 +10,12 @@ import {
 	type Rules,
 	TILE_METERS,
 } from "./map";
+import { type Modifier, resolveStat } from "./modifiers";
 import { createUnits, type Scenario, type Unit } from "./scenario";
 import { createBattle, stepBattle } from "./simulation";
 import {
 	buildTerrain,
 	buildTerrainField,
-	checkRuleUnitTypes,
 	defenseAt,
 	findPath,
 	isClearLine,
@@ -23,32 +23,38 @@ import {
 	type TerrainField,
 	uniformTerrain,
 } from "./terrain";
-import type { UnitTypes } from "./units";
+import type { UnitType, UnitTypes } from "./units";
 
 const readJson = (path: string) =>
 	JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
 
-const rule = (
-	key: string,
-	effects: Partial<Rules["terrain"][string]> = {},
-) => ({
+const rule = (key: string, ...modifiers: Modifier[]) => ({
 	key,
 	name: key,
 	color: "#000000",
 	description: "",
-	...effects,
+	modifiers,
 });
+const mod = (
+	stat: Modifier["stat"],
+	op: Modifier["op"],
+	value: number,
+	tags?: string[],
+): Modifier => ({ stat, op, value, ...(tags ? { tags } : {}) });
 
 const rules: Rules = {
 	terrain: {
 		grass: rule("g"),
-		forest: rule("f", { speed: 0.5, defense: 50 }),
-		water: rule("w", { speed: 0 }),
+		forest: rule("f", mod("speed", "multiply", 0.5), mod("defense", "add", 50)),
+		water: rule("w", mod("speed", "set", 0)),
 	},
-	features: { bridge: rule("b", { speed: 1 }), road: rule("r", { speed: 2 }) },
+	features: {
+		bridge: rule("b", mod("speed", "set", 1)),
+		road: rule("r", mod("speed", "set", 2)),
+	},
 	hazards: {
-		mud: rule("m", { speed: 0.5 }),
-		fire: rule("x", { damagePerSecond: 10 }),
+		mud: rule("m", mod("speed", "multiply", 0.5)),
+		fire: rule("x", mod("damagePerSecond", "add", 10)),
 	},
 };
 
@@ -88,16 +94,18 @@ const RIVER = Array.from({ length: 8 }, (_, y) =>
 	y === 5 ? "gggBgggg" : "gggwgggg",
 );
 
-const soldier = {
+const soldier: UnitType = {
 	name: "Soldier",
 	description: "",
+	tags: ["infantry"],
 	health: 1000,
+	morale: 1e6,
 	speed: 10,
 	accuracy: 100,
 	damage: 10,
 	range: 5,
 	symbol: "infantry",
-} as const;
+};
 const types: UnitTypes = { soldier };
 const unit = (id: string, team: string, p: { x: number; y: number }): Unit => ({
 	id,
@@ -105,12 +113,36 @@ const unit = (id: string, team: string, p: { x: number; y: number }): Unit => ({
 	team,
 	...p,
 	health: 1000,
-	cooldown: 0,
+	morale: 1e6,
+	broken: false,
 	order: null,
 });
 
+describe("modifiers", () => {
+	it("add, multiply and set, in order", () => {
+		const mods = [
+			mod("speed", "add", 1),
+			mod("speed", "multiply", 3),
+			mod("defense", "set", 99),
+		];
+		expect(resolveStat("speed", 1, mods, [])).toBe(6);
+		expect(
+			resolveStat("speed", 1, [...mods, mod("speed", "set", 0.5)], []),
+		).toBe(0.5);
+	});
+
+	it("tagged modifiers only apply to units with one of the tags", () => {
+		const mods = [mod("speed", "multiply", 0.2, ["mounted", "wheeled"])];
+		expect(resolveStat("speed", 1, mods, ["mounted"])).toBeCloseTo(0.2);
+		expect(resolveStat("speed", 1, mods, ["wheeled", "heavy"])).toBeCloseTo(
+			0.2,
+		);
+		expect(resolveStat("speed", 1, mods, ["infantry"])).toBe(1);
+	});
+});
+
 describe("terrain effects", () => {
-	it("combines layers: features replace, hazards multiply", () => {
+	it("combines layers in order: a feature's set overrides the terrain", () => {
 		const field = fieldOf("gfwB", "gMXg");
 		expect(speedAt(field, tile(0, 0))).toBe(1);
 		expect(speedAt(field, tile(1, 0))).toBe(0.5);
@@ -227,8 +259,8 @@ describe("battles on terrain", () => {
 			playerTeam: "blue",
 		});
 		stepBattle(battle, types, rng);
-		// 10 damage, half blocked by the forest.
-		expect(inForest.health).toBe(995);
+		// A tick of 10 damage a second, half blocked by the forest.
+		expect(inForest.health).toBeCloseTo(1000 - 10 * 0.1 * 0.5);
 	});
 
 	it("hazards hurt units standing in them", () => {
@@ -252,7 +284,7 @@ describe("battles on terrain", () => {
 			siteRules,
 		);
 		const battle = createBattle(createUnits(scenario, siteTypes), {
-			terrain: buildTerrain(map, siteRules, Object.keys(siteTypes)),
+			terrain: buildTerrain(map, siteRules, siteTypes),
 		});
 		const r = createRng(3);
 		while (!battle.result && battle.time < 1800)
@@ -261,10 +293,9 @@ describe("battles on terrain", () => {
 	});
 });
 
-describe("effects that depend on the unit type", () => {
+describe("effects aimed at tags", () => {
 	const siteRules: Rules = readJson("../../../public/battle/rules.json");
 	const siteTypes: UnitTypes = readJson("../../../public/battle/units.json");
-	const typeIds = Object.keys(siteTypes);
 	const stakes = Object.keys(siteRules.hazards).indexOf("stakes") + 1;
 
 	/** A strip of grass tiles with stakes on tile `from` onward. */
@@ -280,12 +311,13 @@ describe("effects that depend on the unit type", () => {
 		x,
 		y: 5,
 		health: siteTypes[type].health,
-		cooldown: 0,
+		morale: siteTypes[type].morale,
+		broken: false,
 		order: null,
 	});
 
-	it("stakes slow and hurt cavalry, and leave spearmen alone", () => {
-		const terrain = buildTerrain(stakesMap(10, 0), siteRules, typeIds);
+	it("stakes slow, hurt and unsettle mounted units, and leave infantry alone", () => {
+		const terrain = buildTerrain(stakesMap(10, 0), siteRules, siteTypes);
 		const cavalry = terrain.fieldFor("cavalry");
 		const spearman = terrain.fieldFor("spearman");
 		expect(cavalry.speed[0]).toBeCloseTo(0.2);
@@ -293,20 +325,22 @@ describe("effects that depend on the unit type", () => {
 		expect(cavalry.accuracy[0]).toBe(10);
 		expect(spearman.speed[0]).toBe(1);
 		expect(spearman.damage[0]).toBe(0);
-		expect(spearman.accuracy[0]).toBeNaN();
+		expect(spearman.accuracy[0]).toBe(siteTypes.spearman.accuracy);
 	});
 
-	it("unit types no rule singles out get the usual effects", () => {
-		const terrain = buildTerrain(stakesMap(10, 0), siteRules, [
-			...typeIds,
-			"archer",
-		]);
-		expect(terrain.fieldFor("archer").speed[0]).toBeCloseTo(0.6);
-		expect(terrain.fieldFor("archer").damage[0]).toBe(5);
+	it("a new mounted type is affected with no change to the rules", () => {
+		const withKnights: UnitTypes = {
+			...siteTypes,
+			knight: { ...siteTypes.cavalry, tags: ["mounted", "heavy"] },
+			archer: { ...siteTypes.spearman, tags: ["ranged"] },
+		};
+		const terrain = buildTerrain(stakesMap(10, 0), siteRules, withKnights);
+		expect(terrain.fieldFor("knight").speed[0]).toBeCloseTo(0.2);
+		expect(terrain.fieldFor("archer").speed[0]).toBe(1);
 	});
 
 	it("cavalry in stakes crawl and bleed; spearmen walk through", () => {
-		const terrain = buildTerrain(stakesMap(200, 0), siteRules, typeIds);
+		const terrain = buildTerrain(stakesMap(200, 0), siteRules, siteTypes);
 		const horse = siteUnit("cavalry", "red", 5);
 		const foot = { ...siteUnit("spearman", "red", 5), id: "foot", y: 500 };
 		const battle = createBattle(
@@ -328,30 +362,18 @@ describe("effects that depend on the unit type", () => {
 	});
 
 	it("cavalry fighting from stakes hit with accuracy 10", () => {
-		const terrain = buildTerrain(stakesMap(10, 0), siteRules, typeIds);
-		// Both sides can't fall, so the stakes' bleeding doesn't end the test.
-		const horse = { ...siteUnit("cavalry", "red", 50), health: 1e9 };
-		const target = { ...siteUnit("spearman", "blue", 60), health: 1e9 };
+		const terrain = buildTerrain(stakesMap(10, 0), siteRules, siteTypes);
+		// Neither side can fall or break, so only the hit rate is measured.
+		const forever = { health: 1e9, morale: 1e9 };
+		const horse = { ...siteUnit("cavalry", "red", 50), ...forever };
+		const target = { ...siteUnit("spearman", "blue", 60), ...forever };
 		const battle = createBattle([horse, target], { terrain });
 		const r = createRng(5);
-		// 400 attacks: about 10% should land, against 60% off the stakes.
+		// 4000 ticks, each a roll: about 10% should land, against 60% off stakes.
 		for (let i = 0; i < 4000; i++) stepBattle(battle, siteTypes, r);
-		const hits = (1e9 - target.health) / siteTypes.cavalry.damage;
-		expect(hits / 400).toBeGreaterThan(0.05);
-		expect(hits / 400).toBeLessThan(0.15);
-	});
-
-	it("names rules that mention a unit type that doesn't exist", () => {
-		const typo: Rules = {
-			...siteRules,
-			hazards: {
-				...siteRules.hazards,
-				stakes: { ...siteRules.hazards.stakes, units: { cavlary: {} } },
-			},
-		};
-		expect(() => checkRuleUnitTypes(typo, typeIds)).toThrow(
-			/hazards "stakes" has effects for "cavlary"/,
-		);
-		checkRuleUnitTypes(siteRules, typeIds);
+		const perHit = siteTypes.cavalry.damage * 0.1;
+		const hits = (1e9 - target.health) / perHit;
+		expect(hits / 4000).toBeGreaterThan(0.08);
+		expect(hits / 4000).toBeLessThan(0.12);
 	});
 });

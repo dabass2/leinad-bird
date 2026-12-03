@@ -12,7 +12,9 @@ const siteUnits: UnitTypes = JSON.parse(
 const spearman: UnitType = {
 	name: "Spearman",
 	description: "",
+	tags: ["infantry"],
 	health: 100,
+	morale: 100,
 	speed: 10,
 	accuracy: 70,
 	damage: 10,
@@ -29,12 +31,15 @@ describe("unit types", () => {
 		validateUnitTypes(siteUnits);
 		expect(siteUnits.spearman).toMatchObject({
 			name: "Spearman",
+			tags: ["infantry"],
 			health: 100,
+			morale: 100,
 			speed: 10,
 			accuracy: 70,
 			symbol: "infantry",
 		});
 		expect(siteUnits.cavalry?.symbol).toBe("cavalry");
+		expect(siteUnits.cavalry?.tags).toContain("mounted");
 	});
 
 	it("names the unit and field that's wrong", () => {

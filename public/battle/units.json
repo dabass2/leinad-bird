@@ -2,7 +2,9 @@
 	"spearman": {
 		"name": "Spearman",
 		"description": "Infantry armed with a long spear. Holds a line well against cavalry.",
+		"tags": ["infantry"],
 		"health": 100,
+		"morale": 100,
 		"speed": 10,
 		"accuracy": 70,
 		"damage": 10,
@@ -12,7 +14,9 @@
 	"cavalry": {
 		"name": "Cavalry",
 		"description": "Mounted troops. Fast, and strongest in a charge.",
+		"tags": ["mounted"],
 		"health": 120,
+		"morale": 100,
 		"speed": 20,
 		"accuracy": 60,
 		"damage": 15,

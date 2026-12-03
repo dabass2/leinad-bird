@@ -121,13 +121,20 @@ function unitShape(teamColor: string, symbol: UnitSymbol): GraphicsContext {
 
 /** Health bar under each box, in screen pixels. */
 const HEALTH_BAR = { height: 4, gap: 3 } as const;
+/** Morale bar, just under the health bar, in screen pixels. */
+const MORALE_BAR = { height: 3, gap: 1 } as const;
+const MORALE_COLOR = 0x4f8fd6;
+/** Broken units are drawn faded. */
+const BROKEN_ALPHA = 0.45;
 
 type Marker = {
 	container: Container;
 	bar: Graphics;
 	highlight: Graphics;
 	maxHealth: number;
-	shownHealth: number;
+	maxMorale: number;
+	/** What the bars last showed, to skip redrawing when nothing changed. */
+	shown: string;
 };
 
 /**
@@ -150,7 +157,7 @@ export class UnitsView {
 	constructor(units: Unit[], teams: Team[], unitTypes: UnitTypes) {
 		const colorOf = new Map(teams.map((t) => [t.id, t.color]));
 		for (const unit of units) {
-			const { symbol, health } = unitTypes[unit.type];
+			const { symbol, health, morale } = unitTypes[unit.type];
 			const key = `${unit.team}/${symbol}`;
 			let shape = this.shapes.get(key);
 			if (!shape) {
@@ -168,7 +175,8 @@ export class UnitsView {
 				bar,
 				highlight,
 				maxHealth: health,
-				shownHealth: Number.NaN,
+				maxMorale: morale,
+				shown: "",
 			});
 		}
 		this.update(units);
@@ -181,7 +189,10 @@ export class UnitsView {
 		}
 	}
 
-	/** Moves markers to their units, redraws health, and drops fallen units. */
+	/**
+	 * Moves markers to their units, redraws health and morale, fades broken
+	 * units, and drops fallen ones.
+	 */
 	update(units: Unit[]) {
 		const standing = new Set<string>();
 		for (const unit of units) {
@@ -189,9 +200,14 @@ export class UnitsView {
 			if (!marker) continue;
 			standing.add(unit.id);
 			marker.container.position.set(unit.x / TILE_METERS, unit.y / TILE_METERS);
-			if (unit.health !== marker.shownHealth) {
-				drawHealthBar(marker.bar, unit.health / marker.maxHealth);
-				marker.shownHealth = unit.health;
+			const health = unit.health / marker.maxHealth;
+			const morale = unit.morale / marker.maxMorale;
+			// Bars are only a few pixels wide; redraw when that would show.
+			const shown = `${Math.round(health * 60)}/${Math.round(morale * 60)}/${unit.broken}`;
+			if (shown !== marker.shown) {
+				drawBars(marker.bar, health, morale);
+				marker.container.alpha = unit.broken ? BROKEN_ALPHA : 1;
+				marker.shown = shown;
 			}
 		}
 		for (const [id, marker] of this.markers) {
@@ -221,24 +237,37 @@ function selectionShape(): GraphicsContext {
 	const pad = 4;
 	const w = UNIT_BOX.width + pad * 2;
 	const top = -UNIT_BOX.height / 2 - pad;
-	const bottom = UNIT_BOX.height / 2 + HEALTH_BAR.gap + HEALTH_BAR.height + pad;
+	const bottom =
+		UNIT_BOX.height / 2 +
+		HEALTH_BAR.gap +
+		HEALTH_BAR.height +
+		MORALE_BAR.gap +
+		MORALE_BAR.height +
+		pad;
 	return new GraphicsContext()
 		.roundRect(-w / 2, top, w, bottom - top, 3)
 		.fill({ color: 0xffffff, alpha: 0.35 })
 		.stroke({ color: 0xffffff, width: 2.5 });
 }
 
-function drawHealthBar(bar: Graphics, fraction: number) {
+/** Health (green through red) with morale (blue) underneath. */
+function drawBars(bar: Graphics, health: number, morale: number) {
 	const w = UNIT_BOX.width;
 	const left = -w / 2;
 	const top = UNIT_BOX.height / 2 + HEALTH_BAR.gap;
-	const f = Math.max(0, Math.min(1, fraction));
+	const moraleTop = top + HEALTH_BAR.height + MORALE_BAR.gap;
+	const h = Math.max(0, Math.min(1, health));
+	const m = Math.max(0, Math.min(1, morale));
 	// Green when healthy, through amber, to red when nearly gone.
-	const color = f > 0.6 ? 0x3fa34d : f > 0.3 ? 0xe0a526 : 0xd2402f;
+	const color = h > 0.6 ? 0x3fa34d : h > 0.3 ? 0xe0a526 : 0xd2402f;
 	bar
 		.clear()
 		.rect(left, top, w, HEALTH_BAR.height)
 		.fill({ color: 0x000000, alpha: 0.45 })
-		.rect(left, top, w * f, HEALTH_BAR.height)
-		.fill(color);
+		.rect(left, top, w * h, HEALTH_BAR.height)
+		.fill(color)
+		.rect(left, moraleTop, w, MORALE_BAR.height)
+		.fill({ color: 0x000000, alpha: 0.45 })
+		.rect(left, moraleTop, w * m, MORALE_BAR.height)
+		.fill(MORALE_COLOR);
 }
