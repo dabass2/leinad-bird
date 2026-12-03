@@ -2,6 +2,8 @@ import { Link } from "@tanstack/react-router";
 import {
 	ArrowLeft,
 	Maximize,
+	Maximize2,
+	Minimize2,
 	Pause,
 	Pencil,
 	Play,
@@ -51,8 +53,8 @@ const clock = (seconds: number) =>
 
 const SWATCH = "inline-block h-2.5 w-3.5 rounded-[2px] border border-black/40";
 
-/** The battle, filling the page below the site header. */
-export function BattleMap({ height }: { height: number }) {
+/** The battle, filling the whole window, with its controls over the map. */
+export function BattleMap() {
 	const hostRef = useRef<HTMLDivElement>(null);
 	const [status, setStatus] = useState<Status | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -61,6 +63,18 @@ export function BattleMap({ height }: { height: number }) {
 	const [playerTeam, setPlayerTeam] = useState<string | null>(null);
 	/** What's selected, as counts per unit type name ("2 Spearman"). */
 	const [selection, setSelection] = useState<string[]>([]);
+	const [fullscreen, setFullscreen] = useState(false);
+
+	// Track the browser's full-screen mode, which Esc can also leave.
+	useEffect(() => {
+		const sync = () => setFullscreen(document.fullscreenElement !== null);
+		document.addEventListener("fullscreenchange", sync);
+		return () => document.removeEventListener("fullscreenchange", sync);
+	}, []);
+	const toggleFullscreen = () => {
+		if (document.fullscreenElement) void document.exitFullscreen();
+		else void document.documentElement.requestFullscreen().catch(() => {});
+	};
 
 	// The game loop runs outside React; it reads the controls from here, and
 	// puts the functions React calls into it here.
@@ -243,9 +257,11 @@ export function BattleMap({ height }: { height: number }) {
 		: undefined;
 
 	return (
-		<div className="flex flex-col" style={{ height }}>
-			<div className="flex w-full flex-wrap items-center gap-x-3 gap-y-2 border-b border-(--line) px-3 py-2 text-sm">
-				<Button asChild size="sm" variant="ghost">
+		<div className="fixed inset-0 overflow-hidden bg-(--bg-base)">
+			<div ref={hostRef} className="absolute inset-0" />
+
+			<div className="absolute inset-x-2 top-2 z-10 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-(--line) bg-(--surface-strong) px-3 py-2 text-sm shadow-sm backdrop-blur">
+				<Button asChild size="sm" variant="ghost" className="text-(--sea-ink)!">
 					<Link to="/games">
 						<ArrowLeft /> Games
 					</Link>
@@ -307,7 +323,9 @@ export function BattleMap({ height }: { height: number }) {
 
 				{status && (
 					<div className="flex items-center gap-2">
-						<span className="font-semibold text-(--sea-ink)">Play as</span>
+						<span className="font-semibold whitespace-nowrap text-(--sea-ink)">
+							Play as
+						</span>
 						<ToggleGroup
 							type="single"
 							variant="outline"
@@ -341,24 +359,38 @@ export function BattleMap({ height }: { height: number }) {
 					</div>
 				)}
 
-				<Button asChild size="sm" variant="outline" className="ml-auto">
-					<Link to="/games/battle-editor">
-						<Pencil /> Map editor
-					</Link>
-				</Button>
+				<div className="ml-auto flex items-center gap-2">
+					<Button
+						asChild
+						size="sm"
+						variant="outline"
+						className="text-(--sea-ink)!"
+					>
+						<Link to="/games/battle-editor">
+							<Pencil /> Map editor
+						</Link>
+					</Button>
+					<Button
+						size="sm"
+						variant="outline"
+						onClick={toggleFullscreen}
+						aria-label={fullscreen ? "Exit full screen" : "Full screen"}
+						title={fullscreen ? "Exit full screen" : "Full screen"}
+					>
+						{fullscreen ? <Minimize2 /> : <Maximize2 />}
+					</Button>
+				</div>
 			</div>
 
 			{error && (
-				<p className="m-0 border-b border-(--danger-line) bg-(--danger-soft) px-4 py-2 text-sm text-(--sea-ink)">
+				<p className="absolute inset-x-2 top-20 z-10 m-0 rounded-lg border border-(--danger-line) bg-(--danger-soft) px-4 py-2 text-sm whitespace-pre-wrap text-(--sea-ink)">
 					{error}
 				</p>
 			)}
 
-			<div className="relative min-h-0 flex-1">
-				<div ref={hostRef} className="absolute inset-0 overflow-hidden" />
-
+			<div className="pointer-events-none absolute inset-0">
 				{status?.result && (
-					<div className="pointer-events-none absolute inset-x-0 top-4 flex justify-center">
+					<div className="pointer-events-none absolute inset-x-0 top-20 flex justify-center">
 						<div className="pointer-events-auto flex items-center gap-3 rounded-xl border border-(--line) bg-(--surface-strong) px-4 py-2.5 shadow-lg">
 							{winner && (
 								<span
@@ -410,7 +442,7 @@ export function BattleMap({ height }: { height: number }) {
 				<Button
 					size="sm"
 					variant="outline"
-					className="absolute right-3 bottom-3 bg-(--surface-strong)"
+					className="pointer-events-auto absolute right-3 bottom-3 bg-(--surface-strong)"
 					onClick={() => controls.current.fitMap()}
 				>
 					<Maximize /> Fit map

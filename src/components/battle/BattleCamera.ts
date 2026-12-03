@@ -8,6 +8,9 @@ import type { Container } from "pixi.js";
  * - Drag with the middle button, or hold Space and drag, to pan.
  * - Arrow keys pan.
  *
+ * It starts zoomed so the map fills the screen, cropping whichever edges
+ * don't fit; `fitMap` shows the whole map instead.
+ *
  * Panning presses are handled before anything else on the canvas sees them,
  * so a Space-drag never starts a selection box.
  */
@@ -41,7 +44,7 @@ export class BattleCamera {
 	private panFrom: { x: number; y: number } | null = null;
 	private spaceHeld = false;
 	private readonly arrowsHeld = new Set<string>();
-	/** Until the player moves the camera, it keeps fitting the map on resize. */
+	/** Until the player moves the camera, it keeps the map filling the screen. */
 	private moved = false;
 	private readonly cleanup: (() => void)[] = [];
 
@@ -73,7 +76,7 @@ export class BattleCamera {
 			this.spaceHeld = false;
 			this.arrowsHeld.clear();
 		});
-		this.fitMap();
+		this.fillScreen();
 	}
 
 	/** Screen pixels per tile right now. */
@@ -83,9 +86,21 @@ export class BattleCamera {
 
 	/** Shows the whole map, centered. */
 	fitMap() {
+		this.centerAt(this.fitScale());
+		// A view the player chose: keep it on resize.
+		this.moved = true;
+	}
+
+	/** Zooms so the map covers the whole screen, centered. */
+	fillScreen() {
+		const { mapSize } = this.options;
+		const { width, height } = this.options.screen();
+		this.centerAt(Math.max(width / mapSize.width, height / mapSize.height));
+	}
+
+	private centerAt(scale: number) {
 		const { world, mapSize } = this.options;
 		const { width, height } = this.options.screen();
-		const scale = this.fitScale();
 		world.scale.set(scale);
 		world.position.set(
 			(width - mapSize.width * scale) / 2,
@@ -97,7 +112,7 @@ export class BattleCamera {
 	/** Call when the canvas changes size. */
 	resized() {
 		if (this.moved) this.clamp();
-		else this.fitMap();
+		else this.fillScreen();
 	}
 
 	/** Call every frame with the milliseconds since the last one. */

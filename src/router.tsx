@@ -18,4 +18,8 @@ declare module "@tanstack/react-router" {
 	interface Register {
 		router: ReturnType<typeof getRouter>;
 	}
+	interface StaticDataRouteOption {
+		/** The page fills the whole window: no site header or footer. */
+		fullscreen?: boolean;
+	}
 }

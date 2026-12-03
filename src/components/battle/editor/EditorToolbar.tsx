@@ -67,7 +67,7 @@ export function EditorToolbar(props: TEditorToolbar) {
 
 	return (
 		<div className="flex w-full flex-wrap items-center justify-center gap-3 border-b border-(--line) px-3 py-2 text-sm font-semibold">
-			<Button asChild size="sm" variant="ghost">
+			<Button asChild size="sm" variant="ghost" className="text-(--sea-ink)!">
 				<Link to="/games/battle">
 					<ArrowLeft />
 					Battle

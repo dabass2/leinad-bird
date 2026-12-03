@@ -3,6 +3,7 @@ import {
 	createRootRouteWithContext,
 	HeadContent,
 	Scripts,
+	useMatches,
 } from "@tanstack/react-router";
 import Footer from "../components/Footer";
 import Header from "../components/Header";
@@ -54,6 +55,10 @@ export const Route = createRootRouteWithContext<MyRouterContext>()({
 });
 
 function RootDocument({ children }: { children: React.ReactNode }) {
+	// Pages like the battle game take over the whole window.
+	const fullscreen = useMatches({
+		select: (matches) => matches.some((m) => m.staticData?.fullscreen),
+	});
 	return (
 		<html lang="en" suppressHydrationWarning>
 			<head>
@@ -63,9 +68,9 @@ function RootDocument({ children }: { children: React.ReactNode }) {
 			</head>
 			<body className="flex flex-col font-sans antialiased wrap-anywhere selection:bg-(--selection)">
 				<TanStackQueryProvider>
-					<Header />
+					{!fullscreen && <Header />}
 					<div className="flex-1">{children}</div>
-					<Footer />
+					{!fullscreen && <Footer />}
 				</TanStackQueryProvider>
 				<Scripts />
 			</body>
