@@ -1,5 +1,6 @@
 import type { Rng } from "#/lib/games/engine";
 import { TILE_METERS } from "./map";
+import { resolveStat } from "./modifiers";
 import type { Unit } from "./scenario";
 import { DEFAULT_SETTINGS, type Settings, tickSeconds } from "./settings";
 import {
@@ -117,11 +118,11 @@ export function stepBattle(battle: Battle, unitTypes: UnitTypes, rng: Rng) {
 		if (unit.broken) {
 			flee(battle, unit, type);
 		} else if (unit.team === battle.playerTeam) {
-			followOrders(battle, unit, type, rng);
+			followOrders(battle, unitTypes, unit, type, rng);
 		} else {
 			// AI: go for the nearest enemy.
 			const target = nearestEnemy(battle.units, unit);
-			if (target) engage(battle, unit, type, target, rng);
+			if (target) engage(battle, unitTypes, unit, type, target, rng);
 		}
 	}
 
@@ -186,7 +187,13 @@ function flee(battle: Battle, unit: Unit, type: UnitType) {
 }
 
 /** What a player-controlled unit does this step. */
-function followOrders(battle: Battle, unit: Unit, type: UnitType, rng: Rng) {
+function followOrders(
+	battle: Battle,
+	unitTypes: UnitTypes,
+	unit: Unit,
+	type: UnitType,
+	rng: Rng,
+) {
 	const { order } = unit;
 	if (order?.kind === "move") {
 		if (distance(unit, order) <= ARRIVAL_DISTANCE) {
@@ -202,7 +209,7 @@ function followOrders(battle: Battle, unit: Unit, type: UnitType, rng: Rng) {
 			(u) => u.id === order.target && u.health > 0,
 		);
 		if (target) {
-			engage(battle, unit, type, target, rng);
+			engage(battle, unitTypes, unit, type, target, rng);
 			return;
 		}
 		unit.order = null;
@@ -210,13 +217,14 @@ function followOrders(battle: Battle, unit: Unit, type: UnitType, rng: Rng) {
 	// No orders: hold this ground, but fight back against anything in range.
 	const target = nearestEnemy(battle.units, unit);
 	if (target && distance(unit, target) <= type.range) {
-		engage(battle, unit, type, target, rng);
+		engage(battle, unitTypes, unit, type, target, rng);
 	}
 }
 
 /** Attacks the target if it's in range, otherwise closes in on it. */
 function engage(
 	battle: Battle,
+	unitTypes: UnitTypes,
 	unit: Unit,
 	type: UnitType,
 	target: Unit,
@@ -224,15 +232,31 @@ function engage(
 ) {
 	if (distance(unit, target) <= type.range) {
 		// Every tick: roll to hit, and on a hit deal a tick's share of damage.
-		const accuracy =
+		// The ground goes first, then the attacker's matchups against the
+		// target's tags (ADR 0014).
+		const matchups = type.against ?? [];
+		const targetTags = unitTypes[target.type].tags;
+		const groundAccuracy =
 			(battle.terrain &&
 				accuracyAt(battle.terrain.fieldFor(unit.type), unit)) ??
 			type.accuracy;
+		const accuracy = resolveStat(
+			"accuracy",
+			groundAccuracy,
+			matchups,
+			targetTags,
+		);
 		if (rng() * 100 < accuracy) {
 			const cover = battle.terrain
 				? defenseAt(battle.terrain.fieldFor(target.type), target)
 				: 0;
-			const damage = type.damage * tickSeconds(battle.settings) * (1 - cover);
+			const perSecond = resolveStat(
+				"damage",
+				type.damage,
+				matchups,
+				targetTags,
+			);
+			const damage = perSecond * tickSeconds(battle.settings) * (1 - cover);
 			damageThisTick.set(target, (damageThisTick.get(target) ?? 0) + damage);
 		}
 	} else {

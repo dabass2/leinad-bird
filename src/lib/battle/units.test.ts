@@ -59,6 +59,13 @@ describe("unit types", () => {
 		expect(check(withSpearman({ symbol: "dragon" as "infantry" }))).toThrow(
 			/"infantry"\|"cavalry"[\s\S]*at spearman\.symbol/,
 		);
+		expect(
+			check(
+				withSpearman({
+					against: [{ stat: "speed" as "damage", op: "multiply", value: 2 }],
+				}),
+			),
+		).toThrow(/at spearman\.against\[0\]\.stat/);
 		expect(check({})).toThrow(/needs at least one unit/);
 	});
 });

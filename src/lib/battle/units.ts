@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { loadData } from "./data";
+import { matchupModifierSchema } from "./modifiers";
 
 /**
  * Map symbols a unit can be drawn with, in the style of NATO unit symbols: a
@@ -42,6 +43,12 @@ export const unitTypeSchema = z.object({
 	range: positive,
 	/** How the unit is drawn on the map. */
 	symbol: z.enum(UNIT_SYMBOLS),
+	/**
+	 * Matchups (ADR 0014): modifiers to its damage or accuracy when attacking
+	 * targets with given tags, like spearmen dealing more damage to mounted
+	 * units. Applied after the ground's effects.
+	 */
+	against: z.array(matchupModifierSchema).optional(),
 });
 export type UnitType = z.infer<typeof unitTypeSchema>;
 

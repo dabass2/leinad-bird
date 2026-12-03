@@ -22,6 +22,7 @@ export type TileStat = (typeof TILE_STATS)[number];
 export const MODIFIER_OPS = ["add", "multiply", "set"] as const;
 export type ModifierOp = (typeof MODIFIER_OPS)[number];
 
+/** A modifier on a tile: changes a stat of units standing there. */
 export const modifierSchema = z.object({
 	stat: z.enum(TILE_STATS),
 	op: z.enum(MODIFIER_OPS),
@@ -31,15 +32,34 @@ export const modifierSchema = z.object({
 });
 export type Modifier = z.infer<typeof modifierSchema>;
 
+/** Stats a unit's matchups can change when it attacks (ADR 0014). */
+export const MATCHUP_STATS = ["damage", "accuracy"] as const;
+
+/**
+ * A matchup modifier on a unit type: changes the attacker's stat when its
+ * target has at least one of `tags` (every target if left out).
+ */
+export const matchupModifierSchema = z.object({
+	stat: z.enum(MATCHUP_STATS),
+	op: z.enum(MODIFIER_OPS),
+	value: z.number(),
+	/** The target's tags this applies against; every target if left out. */
+	tags: z.array(z.string()).optional(),
+});
+export type MatchupModifier = z.infer<typeof matchupModifierSchema>;
+
+/** The parts every kind of modifier shares. */
+type AnyModifier = Pick<Modifier, "op" | "value" | "tags"> & { stat: string };
+
 /** Whether a modifier applies to a unit with these tags. */
 export function appliesTo(
-	modifier: Modifier,
+	modifier: AnyModifier,
 	tags: readonly string[],
 ): boolean {
 	return !modifier.tags || modifier.tags.some((t) => tags.includes(t));
 }
 
-export function applyModifier(value: number, modifier: Modifier): number {
+export function applyModifier(value: number, modifier: AnyModifier): number {
 	switch (modifier.op) {
 		case "add":
 			return value + modifier.value;
@@ -52,12 +72,13 @@ export function applyModifier(value: number, modifier: Modifier): number {
 
 /**
  * Works out a stat: starts from `base` and applies, in order, every modifier
- * for that stat that applies to a unit with these tags.
+ * for that stat whose tags match. For tile modifiers those are the unit's
+ * tags; for matchups, the target's.
  */
 export function resolveStat(
-	stat: TileStat,
+	stat: string,
 	base: number,
-	modifiers: readonly Modifier[],
+	modifiers: readonly AnyModifier[],
 	tags: readonly string[],
 ): number {
 	let value = base;

@@ -295,3 +295,61 @@ describe("morale", () => {
 		expect(a.order).toBeNull();
 	});
 });
+
+describe("matchups", () => {
+	const spear: UnitType = {
+		...fighter,
+		tags: ["infantry"],
+		health: 1e6,
+		against: [
+			{ tags: ["mounted"], stat: "damage", op: "multiply", value: 1.5 },
+		],
+	};
+	const horse: UnitType = { ...fighter, tags: ["mounted"], health: 1e6 };
+	const foot: UnitType = { ...fighter, tags: ["infantry"], health: 1e6 };
+	const types: UnitTypes = { spear, horse, foot };
+	const placed = (type: string, team: string, x: number): Unit => ({
+		...unit(`${team}-${type}`, team, x),
+		type,
+		health: 1e6,
+	});
+
+	it("spearmen deal 1.5x damage to mounted units, and normal damage otherwise", () => {
+		const spearman = placed("spear", "red", 0);
+		const rider = placed("horse", "blue", 10);
+		const soldier = placed("foot", "gold", -10);
+		// The spearman's own team commands it, so it holds and fights whatever
+		// is nearest in range; one target at a time.
+		const vsHorse = createBattle([spearman, rider], { playerTeam: "red" });
+		stepBattle(vsHorse, types, createRng(1));
+		expect(1e6 - rider.health).toBeCloseTo(10 * 1.5 * TICK);
+
+		const spearman2 = placed("spear", "red", 0);
+		const vsFoot = createBattle([spearman2, soldier], { playerTeam: "red" });
+		stepBattle(vsFoot, types, createRng(1));
+		expect(1e6 - soldier.health).toBeCloseTo(10 * TICK);
+	});
+
+	it("matchups can change accuracy too", () => {
+		const blind: UnitType = {
+			...foot,
+			against: [{ tags: ["mounted"], stat: "accuracy", op: "set", value: 0 }],
+		};
+		const rider = placed("horse", "blue", 10);
+		const battle = createBattle([placed("blind", "red", 0), rider], {
+			playerTeam: "red",
+		});
+		for (let i = 0; i < 20; i++) {
+			stepBattle(battle, { ...types, blind }, createRng(i));
+		}
+		expect(rider.health).toBe(1e6);
+	});
+
+	it("the site's spearmen counter mounted units at 1.5x", () => {
+		const siteTypes: UnitTypes = readJson("../../../public/battle/units.json");
+		expect(siteTypes.spearman.against).toEqual([
+			{ tags: ["mounted"], stat: "damage", op: "multiply", value: 1.5 },
+		]);
+		expect(siteTypes.cavalry.tags).toContain("mounted");
+	});
+});

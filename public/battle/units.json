@@ -9,7 +9,10 @@
 		"accuracy": 70,
 		"damage": 10,
 		"range": 20,
-		"symbol": "infantry"
+		"symbol": "infantry",
+		"against": [
+			{ "tags": ["mounted"], "stat": "damage", "op": "multiply", "value": 1.5 }
+		]
 	},
 	"cavalry": {
 		"name": "Cavalry",
