@@ -1,11 +1,12 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { parseData } from "./data";
 import { type MapFile, parseMap, type Rules } from "./map";
 import {
 	createUnits,
 	type Scenario,
+	scenarioSchema,
 	type Team,
-	validateScenario,
 } from "./scenario";
 import type { UnitTypes } from "./units";
 
@@ -20,6 +21,11 @@ const testBattle: Scenario = readJson(
 
 /** A 10x10 tile map is 100 x 100 m. */
 const smallMap = { width: 10, height: 10 };
+
+const validate = (
+	scenario: unknown,
+	map: { width: number; height: number } = smallMap,
+) => parseData(scenarioSchema(unitTypes, map), scenario, "test.json");
 
 const team = (id: string): Team => ({ id, name: id, color: "#336699" });
 const scenarioWith = (patch: Partial<Scenario>): Scenario => ({
@@ -36,7 +42,7 @@ describe("scenarios", () => {
 			readJson(`../../../public/battle/maps/${testBattle.map}.json`) as MapFile,
 			rules,
 		);
-		validateScenario(testBattle, unitTypes, map);
+		validate(testBattle, map);
 		expect(testBattle.teams.length).toBeGreaterThan(2);
 	});
 
@@ -49,24 +55,28 @@ describe("scenarios", () => {
 			y: 50,
 		}));
 		const scenario = scenarioWith({ teams, units });
-		validateScenario(scenario, unitTypes, smallMap);
+		validate(scenario);
 		expect(
 			new Set(createUnits(scenario, unitTypes).map((u) => u.team)).size,
 		).toBe(7);
 	});
 
-	it("names the first problem", () => {
+	it("names each problem with its path in the file", () => {
 		const check = (patch: Partial<Scenario>) => () =>
-			validateScenario(scenarioWith(patch), unitTypes, smallMap);
-		expect(check({ teams: [] })).toThrow(/at least one team/);
-		expect(check({ teams: [team("a"), team("a")] })).toThrow(/own id/);
-		expect(check({ teams: [{ ...team("a"), color: "red" }] })).toThrow(/color/);
+			validate(scenarioWith(patch));
+		expect(check({ teams: [] })).toThrow(/at least one team[\s\S]*at teams/);
+		expect(check({ teams: [team("a"), team("a")] })).toThrow(
+			/already another team's id[\s\S]*at teams\[1\]\.id/,
+		);
+		expect(check({ teams: [{ ...team("a"), color: "red" }] })).toThrow(
+			/like #c0392b[\s\S]*at teams\[0\]\.color/,
+		);
 		expect(
 			check({ units: [{ type: "archer", team: "a", x: 1, y: 1 }] }),
-		).toThrow(/Unit 0 \(archer\).*units\.json/);
+		).toThrow(/"archer" isn't in units\.json[\s\S]*at units\[0\]\.type/);
 		expect(
 			check({ units: [{ type: "spearman", team: "c", x: 1, y: 1 }] }),
-		).toThrow(/team "c"/);
+		).toThrow(/"c" isn't one of the teams[\s\S]*at units\[0\]\.team/);
 		expect(
 			check({ units: [{ type: "spearman", team: "a", x: 101, y: 1 }] }),
 		).toThrow(/off the 100 × 100 m map/);

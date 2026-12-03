@@ -1,4 +1,6 @@
-import { MODIFIER_OPS, type Modifier, TILE_STATS } from "./modifiers";
+import { z } from "zod";
+import { loadData, parseData } from "./data";
+import { modifierSchema } from "./modifiers";
 
 /**
  * Battle maps: the JSON file format and the in-memory form the game and the
@@ -9,28 +11,8 @@ import { MODIFIER_OPS, type Modifier, TILE_STATS } from "./modifiers";
  * mud, fire...). What each of those means lives in rules.json, not the map.
  */
 
-/** One terrain, feature or hazard, as defined in rules.json. */
-export interface Rule {
-	/** Single character that stands for this rule in map files. */
-	key: string;
-	name: string;
-	color: string;
-	description: string;
-	/**
-	 * What standing here does to units (ADR 0008). Applied in layer order:
-	 * terrain, then feature, then hazard.
-	 */
-	modifiers?: Modifier[];
-}
-
 export const LAYERS = ["terrain", "features", "hazards"] as const;
 export type LayerName = (typeof LAYERS)[number];
-
-/**
- * The contents of rules.json. Entry order matters: terrain is drawn in that
- * order (the first one is the ground everywhere), and in the editor's palette.
- */
-export type Rules = Record<LayerName, Record<string, Rule>>;
 
 /** One tile is this many meters across. */
 export const TILE_METERS = 10;
@@ -38,17 +20,112 @@ export const TILE_METERS = 10;
 /** In map files, a tile with no feature or hazard. */
 export const EMPTY_KEY = ".";
 
+export const MAX_MAP_SIZE = 1000;
+
+/** One terrain, feature or hazard, as defined in rules.json. */
+export const ruleSchema = z.object({
+	/** Single character that stands for this rule in map files. */
+	key: z
+		.string()
+		.length(1, "must be a single character")
+		.refine((k) => k !== EMPTY_KEY, `"${EMPTY_KEY}" means an empty tile`),
+	name: z.string(),
+	color: z.string(),
+	description: z.string(),
+	/**
+	 * What standing here does to units (ADR 0008). Applied in layer order:
+	 * terrain, then feature, then hazard.
+	 */
+	modifiers: z.array(modifierSchema).optional(),
+});
+export type Rule = z.infer<typeof ruleSchema>;
+
+/** One layer's rules, keyed by id. Keys must differ, and fit in a byte. */
+const layerRulesSchema = z
+	.record(z.string(), ruleSchema)
+	.refine((rules) => Object.keys(rules).length <= 255, "at most 255 rules")
+	.superRefine((rules, ctx) => {
+		const seen = new Map<string, string>();
+		for (const [id, rule] of Object.entries(rules)) {
+			const other = seen.get(rule.key);
+			if (other) {
+				ctx.addIssue({
+					code: "custom",
+					path: [id, "key"],
+					message: `"${rule.key}" is already the key for "${other}"`,
+				});
+			}
+			seen.set(rule.key, id);
+		}
+	});
+
+/**
+ * The contents of rules.json. Entry order matters: terrain is drawn in that
+ * order (the first one is the ground everywhere), and in the editor's palette.
+ */
+export const rulesSchema = z.object({
+	terrain: layerRulesSchema.refine(
+		(rules) => Object.keys(rules).length > 0,
+		"needs at least one terrain",
+	),
+	features: layerRulesSchema,
+	hazards: layerRulesSchema,
+});
+export type Rules = z.infer<typeof rulesSchema>;
+
+/** A map's width or height, in tiles. */
+export const mapSizeSchema = z.number().int().min(1).max(MAX_MAP_SIZE);
+
 /**
  * A map as saved to JSON. Each layer is a list of rows, top to bottom, and
  * each row has one character per tile: a rule's `key`, or "." for none.
  */
-export interface MapFile {
-	name: string;
-	width: number;
-	height: number;
-	terrain: string[];
-	features: string[];
-	hazards: string[];
+const mapFileShape = z.object({
+	name: z.string().default("Untitled map"),
+	width: mapSizeSchema,
+	height: mapSizeSchema,
+	terrain: z.array(z.string()),
+	features: z.array(z.string()),
+	hazards: z.array(z.string()),
+});
+export type MapFile = z.infer<typeof mapFileShape>;
+
+/**
+ * The map file schema for a set of rules: every layer has a row per tile
+ * row, every row a character per tile, and every character is a key from
+ * rules.json (or "." for no feature or hazard). Reports the first problem in
+ * each layer.
+ */
+export function mapFileSchema(rules: Rules) {
+	return mapFileShape.superRefine((file, ctx) => {
+		for (const layer of LAYERS) {
+			const rows = file[layer];
+			if (rows.length !== file.height) {
+				ctx.addIssue({
+					code: "custom",
+					path: [layer],
+					message: `needs ${file.height} rows, has ${rows.length}`,
+				});
+				continue;
+			}
+			const keys = new Set(Object.values(rules[layer]).map((r) => r.key));
+			if (layer !== "terrain") keys.add(EMPTY_KEY);
+			const bad = (y: number, message: string) =>
+				ctx.addIssue({ code: "custom", path: [layer, y], message });
+			for (let y = 0; y < rows.length; y++) {
+				const row = rows[y];
+				if (row.length !== file.width) {
+					bad(y, `needs ${file.width} tiles, has ${row.length}`);
+					break;
+				}
+				const x = [...row].findIndex((c) => !keys.has(c));
+				if (x >= 0) {
+					bad(y, `unknown ${layer} "${row[x]}" at tile (${x}, ${y})`);
+					break;
+				}
+			}
+		}
+	});
 }
 
 /**
@@ -79,8 +156,6 @@ export function ruleAt(
 	return id ? { id, ...rules[layer][id] } : null;
 }
 
-export const MAX_MAP_SIZE = 1000;
-
 /** A blank map: all the first terrain, no features or hazards. */
 export function createMap(
 	name: string,
@@ -100,44 +175,19 @@ export function createMap(
 	};
 }
 
-/** Reads a map file, explaining the first problem it finds. */
-export function parseMap(file: MapFile, rules: Rules): BattleMap {
-	const { width, height } = file;
-	if (
-		!Number.isInteger(width) ||
-		!Number.isInteger(height) ||
-		width < 1 ||
-		height < 1 ||
-		width > MAX_MAP_SIZE ||
-		height > MAX_MAP_SIZE
-	) {
-		throw new Error(
-			`Map size must be whole numbers from 1 to ${MAX_MAP_SIZE}.`,
-		);
-	}
-
-	const map = createMap(String(file.name ?? "Untitled map"), width, height);
+/** Reads a map file, checked against the rules it uses. */
+export function parseMap(data: unknown, rules: Rules): BattleMap {
+	const file = parseData(mapFileSchema(rules), data, "The map");
+	const map = createMap(file.name, file.width, file.height);
 	for (const layer of LAYERS) {
-		const rows = file[layer];
-		if (!Array.isArray(rows) || rows.length !== height) {
-			throw new Error(`"${layer}" needs ${height} rows.`);
-		}
 		const values = new Map(
 			ruleIds(rules, layer).map((id, i) => [rules[layer][id].key, i + 1]),
 		);
-		if (layer !== "terrain") values.set(EMPTY_KEY, 0);
-
+		values.set(EMPTY_KEY, 0);
 		const out = map.layers[layer];
-		rows.forEach((row, y) => {
-			if (typeof row !== "string" || row.length !== width) {
-				throw new Error(`"${layer}" row ${y} needs ${width} tiles.`);
-			}
-			for (let x = 0; x < width; x++) {
-				const value = values.get(row[x]);
-				if (value === undefined) {
-					throw new Error(`Unknown ${layer} "${row[x]}" at tile (${x}, ${y}).`);
-				}
-				out[y * width + x] = value;
+		file[layer].forEach((row, y) => {
+			for (let x = 0; x < file.width; x++) {
+				out[y * file.width + x] = values.get(row[x]) ?? 0;
 			}
 		});
 	}
@@ -168,47 +218,6 @@ export function serializeMap(map: BattleMap, rules: Rules): MapFile {
 	};
 }
 
-/** Checks rules.json for mistakes that would make maps unreadable. */
-export function validateRules(rules: Rules) {
-	for (const layer of LAYERS) {
-		const ids = ruleIds(rules, layer);
-		if (layer === "terrain" && ids.length === 0) {
-			throw new Error("rules.json needs at least one terrain.");
-		}
-		if (ids.length > 255) throw new Error(`Too many ${layer} (max 255).`);
-		const seen = new Set<string>();
-		for (const id of ids) {
-			const { key } = rules[layer][id];
-			if (key.length !== 1 || key === EMPTY_KEY || seen.has(key)) {
-				throw new Error(
-					`${layer} "${id}" needs its own single-character key (not ".").`,
-				);
-			}
-			seen.add(key);
-
-			for (const m of rules[layer][id].modifiers ?? []) {
-				if (
-					!TILE_STATS.includes(m.stat) ||
-					!MODIFIER_OPS.includes(m.op) ||
-					!Number.isFinite(m.value)
-				) {
-					throw new Error(
-						`${layer} "${id}" has a modifier it can't read: ${JSON.stringify(m)}.`,
-					);
-				}
-			}
-		}
-	}
-}
-
-export async function loadRules(url = "/battle/rules.json"): Promise<Rules> {
-	const rules = await fetchJson<Rules>(url);
-	validateRules(rules);
-	return rules;
-}
-
-export async function fetchJson<T>(url: string): Promise<T> {
-	const res = await fetch(url);
-	if (!res.ok) throw new Error(`Couldn't load ${url} (${res.status}).`);
-	return res.json();
+export function loadRules(url = "/battle/rules.json"): Promise<Rules> {
+	return loadData(rulesSchema, url);
 }

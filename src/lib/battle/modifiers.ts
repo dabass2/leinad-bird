@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 /**
  * Modifiers: the one shape every effect in the game data takes (ADR 0008).
  *
@@ -20,13 +22,14 @@ export type TileStat = (typeof TILE_STATS)[number];
 export const MODIFIER_OPS = ["add", "multiply", "set"] as const;
 export type ModifierOp = (typeof MODIFIER_OPS)[number];
 
-export interface Modifier {
-	stat: TileStat;
-	op: ModifierOp;
-	value: number;
+export const modifierSchema = z.object({
+	stat: z.enum(TILE_STATS),
+	op: z.enum(MODIFIER_OPS),
+	value: z.number(),
 	/** Only units with at least one of these tags; every unit if left out. */
-	tags?: string[];
-}
+	tags: z.array(z.string()).optional(),
+});
+export type Modifier = z.infer<typeof modifierSchema>;
 
 /** Whether a modifier applies to a unit with these tags. */
 export function appliesTo(

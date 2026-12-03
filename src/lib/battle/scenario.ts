@@ -1,43 +1,41 @@
-import {
-	type BattleMap,
-	fetchJson,
-	type MapFile,
-	parseMap,
-	type Rules,
-	TILE_METERS,
-} from "./map";
+import { z } from "zod";
+import { fetchJson, parseData } from "./data";
+import { type BattleMap, parseMap, type Rules, TILE_METERS } from "./map";
 import type { UnitTypes } from "./units";
 
 /**
  * A battle: which map it's fought on, the teams taking part and where their
  * units start. Teams are a plain list, so a battle can have any number.
  */
-export interface Team {
-	id: string;
-	name: string;
+export const teamSchema = z.object({
+	id: z.string().min(1),
+	name: z.string(),
 	/** Fill for this team's units, as #rrggbb. */
-	color: string;
-}
+	color: z.string().regex(/^#[0-9a-fA-F]{6}$/, "must be a color like #c0392b"),
+});
+export type Team = z.infer<typeof teamSchema>;
 
 /** A unit as a scenario places it at the start. */
-export interface UnitPlacement {
+export const unitPlacementSchema = z.object({
 	/** An id from units.json, like "spearman". */
-	type: string;
+	type: z.string(),
 	/** The id of one of the scenario's teams. */
-	team: string;
+	team: z.string(),
 	/** Position in meters from the map's top-left corner. */
-	x: number;
-	y: number;
-}
+	x: z.number(),
+	y: z.number(),
+});
+export type UnitPlacement = z.infer<typeof unitPlacementSchema>;
 
 /** The contents of a scenario file in /battle/scenarios. */
-export interface Scenario {
-	name: string;
+export const scenarioShape = z.object({
+	name: z.string(),
 	/** The map file's name in /battle/maps, without ".json". */
-	map: string;
-	teams: Team[];
-	units: UnitPlacement[];
-}
+	map: z.string(),
+	teams: z.array(teamSchema).min(1, "needs at least one team"),
+	units: z.array(unitPlacementSchema),
+});
+export type Scenario = z.infer<typeof scenarioShape>;
 
 /** A unit on the battlefield. Fields that change during battle live here. */
 export interface Unit {
@@ -64,48 +62,46 @@ export type Order =
 	| { kind: "move"; x: number; y: number }
 	| { kind: "attack"; target: string };
 
-const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
-
 /**
- * Checks a scenario against the unit types and its map, naming the first
- * problem: unknown teams or unit types, or units placed off the map.
+ * The scenario schema for its unit types and map: team ids differ, and every
+ * unit has a type from units.json, a listed team, and a spot on the map.
  */
-export function validateScenario(
-	scenario: Scenario,
+export function scenarioSchema(
 	unitTypes: UnitTypes,
 	map: Pick<BattleMap, "width" | "height">,
 ) {
-	if (!Array.isArray(scenario.teams) || scenario.teams.length === 0) {
-		throw new Error("A scenario needs at least one team.");
-	}
-	const teamIds = new Set<string>();
-	for (const team of scenario.teams) {
-		if (!team.id || teamIds.has(team.id)) {
-			throw new Error(`Every team needs its own id ("${team.id}").`);
-		}
-		if (!HEX_COLOR.test(team.color)) {
-			throw new Error(`Team "${team.id}" needs a color like #c0392b.`);
-		}
-		teamIds.add(team.id);
-	}
-
 	const width = map.width * TILE_METERS;
 	const height = map.height * TILE_METERS;
-	scenario.units.forEach((unit, i) => {
-		const where = `Unit ${i} (${unit.type})`;
-		if (!unitTypes[unit.type]) {
-			throw new Error(`${where} has a type that isn't in units.json.`);
-		}
-		if (!teamIds.has(unit.team)) {
-			throw new Error(
-				`${where} is on team "${unit.team}", which isn't listed.`,
-			);
-		}
-		if (!(unit.x >= 0 && unit.x <= width && unit.y >= 0 && unit.y <= height)) {
-			throw new Error(
-				`${where} at ${unit.x}, ${unit.y} m is off the ${width} × ${height} m map.`,
-			);
-		}
+	return scenarioShape.superRefine((scenario, ctx) => {
+		const teamIds = new Set<string>();
+		scenario.teams.forEach((team, i) => {
+			if (teamIds.has(team.id)) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["teams", i, "id"],
+					message: `"${team.id}" is already another team's id`,
+				});
+			}
+			teamIds.add(team.id);
+		});
+		scenario.units.forEach((unit, i) => {
+			const bad = (field: string, message: string) =>
+				ctx.addIssue({ code: "custom", path: ["units", i, field], message });
+			if (!unitTypes[unit.type]) {
+				bad("type", `"${unit.type}" isn't in units.json`);
+			}
+			if (!teamIds.has(unit.team)) {
+				bad("team", `"${unit.team}" isn't one of the teams`);
+			}
+			if (
+				!(unit.x >= 0 && unit.x <= width && unit.y >= 0 && unit.y <= height)
+			) {
+				bad(
+					"x",
+					`${unit.x}, ${unit.y} m is off the ${width} × ${height} m map`,
+				);
+			}
+		});
 	});
 }
 
@@ -135,11 +131,12 @@ export async function loadScenario(
 	rules: Rules,
 	unitTypes: UnitTypes,
 ): Promise<{ scenario: Scenario; map: BattleMap }> {
-	const scenario = await fetchJson<Scenario>(`/battle/scenarios/${id}.json`);
-	const map = parseMap(
-		await fetchJson<MapFile>(`/battle/maps/${scenario.map}.json`),
-		rules,
-	);
-	validateScenario(scenario, unitTypes, map);
-	return { scenario, map };
+	const file = `${id}.json`;
+	const data = await fetchJson(`/battle/scenarios/${file}`);
+	const { map: mapId } = parseData(scenarioShape, data, file);
+	const map = parseMap(await fetchJson(`/battle/maps/${mapId}.json`), rules);
+	return {
+		scenario: parseData(scenarioSchema(unitTypes, map), data, file),
+		map,
+	};
 }

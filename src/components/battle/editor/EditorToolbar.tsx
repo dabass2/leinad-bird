@@ -29,7 +29,7 @@ import { Label } from "#/components/ui/label";
 import { Separator } from "#/components/ui/separator";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group";
 import { BRUSH_SIZES, type EditorTool } from "#/lib/battle/editing";
-import { MAX_MAP_SIZE, TILE_METERS } from "#/lib/battle/map";
+import { MAX_MAP_SIZE, mapSizeSchema, TILE_METERS } from "#/lib/battle/map";
 
 const TOOLS: {
 	id: EditorTool;
@@ -219,8 +219,8 @@ function NewMapDialog({
 	const [name, setName] = useState("New map");
 	const [width, setWidth] = useState(200);
 	const [height, setHeight] = useState(150);
-	const valid = (n: number) =>
-		Number.isInteger(n) && n >= 1 && n <= MAX_MAP_SIZE;
+	// The same rule map files are checked against.
+	const valid = (n: number) => mapSizeSchema.safeParse(n).success;
 	const km = (tiles: number) => ((tiles * TILE_METERS) / 1000).toFixed(1);
 
 	return (

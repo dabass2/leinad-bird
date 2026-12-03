@@ -1,6 +1,10 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { type UnitType, type UnitTypes, validateUnitTypes } from "./units";
+import { parseData } from "./data";
+import { type UnitType, type UnitTypes, unitTypesSchema } from "./units";
+
+const check = (units: unknown) => () =>
+	parseData(unitTypesSchema, units, "units.json");
 
 const siteUnits: UnitTypes = JSON.parse(
 	readFileSync(
@@ -28,7 +32,7 @@ const withSpearman = (patch: Partial<UnitType>): UnitTypes => ({
 
 describe("unit types", () => {
 	it("the site's units.json is valid and has the spearman", () => {
-		validateUnitTypes(siteUnits);
+		check(siteUnits)();
 		expect(siteUnits.spearman).toMatchObject({
 			name: "Spearman",
 			tags: ["infantry"],
@@ -43,25 +47,18 @@ describe("unit types", () => {
 	});
 
 	it("names the unit and field that's wrong", () => {
-		expect(() => validateUnitTypes(withSpearman({ health: 0 }))).toThrow(
-			/"spearman" needs a health above 0/,
+		expect(check(withSpearman({ health: 0 }))).toThrow(/at spearman\.health/);
+		expect(check(withSpearman({ speed: -1 }))).toThrow(/at spearman\.speed/);
+		expect(check(withSpearman({ damage: 0 }))).toThrow(/at spearman\.damage/);
+		expect(check(withSpearman({ range: 0 }))).toThrow(/at spearman\.range/);
+		expect(check(withSpearman({ morale: 0 }))).toThrow(/at spearman\.morale/);
+		expect(check(withSpearman({ accuracy: 120 }))).toThrow(
+			/at spearman\.accuracy/,
 		);
-		expect(() => validateUnitTypes(withSpearman({ speed: -1 }))).toThrow(
-			/speed/,
+		expect(check(withSpearman({ name: "" }))).toThrow(/at spearman\.name/);
+		expect(check(withSpearman({ symbol: "dragon" as "infantry" }))).toThrow(
+			/"infantry"\|"cavalry"[\s\S]*at spearman\.symbol/,
 		);
-		expect(() => validateUnitTypes(withSpearman({ damage: 0 }))).toThrow(
-			/damage above 0/,
-		);
-		expect(() => validateUnitTypes(withSpearman({ range: 0 }))).toThrow(
-			/range above 0/,
-		);
-		expect(() => validateUnitTypes(withSpearman({ accuracy: 120 }))).toThrow(
-			/accuracy from 0 to 100/,
-		);
-		expect(() => validateUnitTypes(withSpearman({ name: "" }))).toThrow(/name/);
-		expect(() =>
-			validateUnitTypes(withSpearman({ symbol: "dragon" as "infantry" })),
-		).toThrow(/symbol, one of: infantry, cavalry/);
-		expect(() => validateUnitTypes({})).toThrow(/at least one/);
+		expect(check({})).toThrow(/needs at least one unit/);
 	});
 });

@@ -17,6 +17,7 @@ supersedes it instead.
 | [0009](0009-morale.md) | Morale drops in combat; at zero a unit breaks | Accepted |
 | [0010](0010-damage-every-tick.md) | Global attack rate: damage every tick | Accepted |
 | [0011](0011-ai-gives-orders.md) | AI gives orders like a player | Deferred |
+| [0012](0012-zod-schemas-for-game-data.md) | Game data is checked with Zod schemas | Accepted |
 
 New records take the next number. Copy the shape of an existing one:
 Status, Context, Decision, Consequences.

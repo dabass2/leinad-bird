@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { parseData } from "./data";
 import { brushTiles, floodFill, tilesAlong, valueFor } from "./editing";
 import {
 	createMap,
@@ -7,14 +8,18 @@ import {
 	parseMap,
 	type Rules,
 	ruleAt,
+	rulesSchema,
 	serializeMap,
-	validateRules,
 } from "./map";
 
 const readJson = (path: string) =>
 	JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
 
-const siteRules: Rules = readJson("../../../public/battle/rules.json");
+const siteRules: Rules = parseData(
+	rulesSchema,
+	readJson("../../../public/battle/rules.json"),
+	"rules.json",
+);
 const testMap: MapFile = readJson("../../../public/battle/maps/test-map.json");
 
 const rule = (key: string) => ({
@@ -41,7 +46,6 @@ const file = (patch: Partial<MapFile> = {}): MapFile => ({
 
 describe("map files", () => {
 	it("the site's rules and Test Map are valid", () => {
-		validateRules(siteRules);
 		const map = parseMap(testMap, siteRules);
 		expect(map.name).toBe("Test Map");
 		expect(map.layers.terrain).toHaveLength(400 * 250);
@@ -59,23 +63,42 @@ describe("map files", () => {
 		expect(serializeMap(parseMap(file(), rules), rules)).toEqual(file());
 	});
 
-	it("points at the first problem it finds", () => {
+	it("points at the problem, with its path in the file", () => {
 		expect(() => parseMap(file({ terrain: ["ggw", "g.w"] }), rules)).toThrow(
-			/Unknown terrain "\." at tile \(1, 1\)/,
+			/unknown terrain "\." at tile \(1, 1\)[\s\S]*at terrain\[1\]/,
 		);
 		expect(() => parseMap(file({ features: ["rr"] }), rules)).toThrow(
-			/"features" needs 2 rows/,
+			/needs 2 rows, has 1[\s\S]*at features/,
 		);
 		expect(() => parseMap(file({ hazards: ["...", "m."] }), rules)).toThrow(
-			/row 1 needs 3 tiles/,
+			/needs 3 tiles, has 2[\s\S]*at hazards\[1\]/,
 		);
-		expect(() => parseMap(file({ width: 0 }), rules)).toThrow(/size/);
+		expect(() => parseMap(file({ width: 0 }), rules)).toThrow(/at width/);
 	});
 
-	it("rejects rules that share a key", () => {
-		expect(() =>
-			validateRules({ ...rules, features: { a: rule("x"), b: rule("x") } }),
-		).toThrow(/b/);
+	it("rejects rules that share a key, or use the empty-tile key", () => {
+		const check = (patch: Partial<Rules>) => () =>
+			parseData(rulesSchema, { ...rules, ...patch }, "rules.json");
+		expect(check({ features: { a: rule("x"), b: rule("x") } })).toThrow(
+			/"x" is already the key for "a"[\s\S]*at features\.b\.key/,
+		);
+		expect(check({ hazards: { a: rule(".") } })).toThrow(/at hazards\.a\.key/);
+		expect(check({ terrain: {} })).toThrow(/needs at least one terrain/);
+	});
+
+	it("rejects modifiers it can't apply", () => {
+		const bad = {
+			...rules,
+			hazards: {
+				mud: {
+					...rule("m"),
+					modifiers: [{ stat: "luck", op: "add", value: 1 }],
+				},
+			},
+		};
+		expect(() => parseData(rulesSchema, bad, "rules.json")).toThrow(
+			/at hazards\.mud\.modifiers\[0\]\.stat/,
+		);
 	});
 });
 

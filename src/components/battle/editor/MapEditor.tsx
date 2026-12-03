@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { fetchJson } from "#/lib/battle/data";
 import { BRUSH_SIZES, type EditorTool } from "#/lib/battle/editing";
 import {
 	type BattleMap,
 	createMap,
-	fetchJson,
 	LAYERS,
 	type LayerName,
 	loadRules,
-	type MapFile,
 	parseMap,
 	type Rules,
 	serializeMap,
@@ -107,8 +106,7 @@ export function MapEditor({ height }: { height: number }) {
 		(async () => {
 			const loaded = await loadRules();
 			const draft = readDraft(loaded);
-			const start =
-				draft ?? parseMap(await fetchJson<MapFile>(TEST_MAP_URL), loaded);
+			const start = draft ?? parseMap(await fetchJson(TEST_MAP_URL), loaded);
 			if (cancelled) return;
 			setRules(loaded);
 			openMap(start);
@@ -263,7 +261,7 @@ export function MapEditor({ height }: { height: number }) {
 	const openTestMap = async () => {
 		if (!rules) return;
 		try {
-			openMap(parseMap(await fetchJson<MapFile>(TEST_MAP_URL), rules));
+			openMap(parseMap(await fetchJson(TEST_MAP_URL), rules));
 		} catch (e) {
 			setError(e instanceof Error ? e.message : String(e));
 		}
