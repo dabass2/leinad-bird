@@ -1,8 +1,16 @@
-import { Container, Graphics, GraphicsContext } from "pixi.js";
+import {
+	Container,
+	Graphics,
+	GraphicsContext,
+	Sprite,
+	Texture,
+	TilingSprite,
+} from "pixi.js";
 import {
 	type BattleMap,
 	LAYERS,
 	type LayerName,
+	type MapPattern,
 	type Rules,
 	ruleIds,
 	TILE_METERS,
@@ -40,7 +48,7 @@ export class MapView {
 			.rect(0, 0, map.width, map.height)
 			.fill(0xffffff);
 		const content = new Container();
-		content.addChild(...LAYERS.map((l) => this.layers[l]));
+		content.addChild(...LAYERS.map((l) => this.layers[l]), ...paper(map));
 		content.mask = clip;
 		this.container.addChild(content, clip);
 		for (const layer of LAYERS) this.redraw(layer);
@@ -83,6 +91,13 @@ export class MapView {
 					g.poly(outline).fill(color);
 					for (const hole of holes) g.poly(hole).cut();
 				}
+			}
+			const pattern = this.rules[layer][ids[value - 1]]?.pattern;
+			if (pattern) {
+				drawPattern(g, pattern, color, shapes, (x, y) => {
+					const i = y * this.map.width + x;
+					return this.map.layers[layer][i] === value;
+				});
 			}
 		}
 	}
@@ -293,4 +308,195 @@ function drawBars(bar: Graphics, health: number, morale: number) {
 		.fill({ color: 0x000000, alpha: 0.45 })
 		.rect(left, moraleTop, w * m, MORALE_BAR.height)
 		.fill(MORALE_COLOR);
+}
+
+// ---- Historical map style (ADR 0016) ----------------------------------------
+
+/** A stable number in [0, 1) for a grid cell, so patterns don't shimmer. */
+function hash(x: number, y: number, salt: number) {
+	let h =
+		Math.imul(x | 0, 374761393) ^
+		Math.imul(y | 0, 668265263) ^
+		Math.imul(salt, 1442695041);
+	h = Math.imul(h ^ (h >>> 13), 1274126177);
+	return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+/**
+ * Points on a grid `step` tiles apart, each nudged by up to `jitter` of a
+ * step, kept only where `inside` says the tile belongs to the rule.
+ */
+function* scatter(
+	step: number,
+	jitter: number,
+	salt: number,
+	bounds: { width: number; height: number },
+	inside: (x: number, y: number) => boolean,
+) {
+	const cols = Math.ceil(bounds.width / step);
+	const rows = Math.ceil(bounds.height / step);
+	for (let j = 0; j < rows; j++) {
+		for (let i = 0; i < cols; i++) {
+			const x = (i + 0.5 + (hash(i, j, salt) - 0.5) * jitter) * step;
+			const y = (j + 0.5 + (hash(i, j, salt + 1) - 0.5) * jitter) * step;
+			if (x < 0 || y < 0 || x >= bounds.width || y >= bounds.height) continue;
+			if (inside(Math.floor(x), Math.floor(y)))
+				yield { x, y, r: hash(i, j, salt + 2) };
+		}
+	}
+}
+
+/** Draws a rule's pattern over its fill. Sizes are in tiles. */
+function drawPattern(
+	g: Graphics,
+	pattern: MapPattern,
+	color: string,
+	shapes: { outline: number[]; holes: number[][] }[],
+	inside: (x: number, y: number) => boolean,
+) {
+	const edges = (width: number, stroke: number) => {
+		for (const { outline, holes } of shapes) {
+			g.poly(outline).stroke({ color: stroke, width });
+			for (const hole of holes) g.poly(hole).stroke({ color: stroke, width });
+		}
+	};
+	// Only scan as far as these shapes reach.
+	let maxX = 0;
+	let maxY = 0;
+	for (const { outline } of shapes) {
+		for (let k = 0; k < outline.length; k += 2) {
+			maxX = Math.max(maxX, outline[k]);
+			maxY = Math.max(maxY, outline[k + 1]);
+		}
+	}
+	const bounds = { width: maxX + 1, height: maxY + 1 };
+
+	switch (pattern) {
+		case "trees": {
+			// Clumps of small round trees, each a lighter crown with a dark rim.
+			const crown = shade(color, 0.12);
+			const rim = shade(color, 0.45);
+			for (const p of scatter(1.7, 0.9, 11, bounds, inside)) {
+				const r = 0.7 + p.r * 0.35;
+				g.circle(p.x, p.y, r).fill(crown).stroke({ color: rim, width: 0.14 });
+			}
+			edges(0.12, shade(color, 0.3));
+			break;
+		}
+		case "marsh": {
+			// Short tufts of horizontal strokes.
+			const stroke = shade(color, 0.42);
+			for (const p of scatter(2.4, 0.7, 23, bounds, inside)) {
+				const w = 0.9 + p.r * 0.6;
+				g.moveTo(p.x - w, p.y).lineTo(p.x + w, p.y);
+				g.moveTo(p.x - w * 0.55, p.y + 0.45).lineTo(p.x + w * 0.55, p.y + 0.45);
+			}
+			g.stroke({ color: stroke, width: 0.14 });
+			break;
+		}
+		case "stipple": {
+			const dot = shade(color, 0.35);
+			for (const p of scatter(2, 0.9, 37, bounds, inside)) {
+				g.circle(p.x, p.y, 0.16 + p.r * 0.1).fill({ color: dot, alpha: 0.8 });
+			}
+			break;
+		}
+		case "water":
+			edges(0.32, shade(color, 0.32));
+			break;
+		case "cased":
+			edges(0.18, shade(color, 0.48));
+			break;
+	}
+}
+
+let paperTextures: { grain: Texture; edges: Texture } | null = null;
+
+/**
+ * Paper for the map: a faint tiling grain, and darkening toward the sheet's
+ * edges, both multiplied over the drawing. Generated once, not loaded.
+ */
+function paper(map: BattleMap): Container[] {
+	if (!paperTextures) {
+		paperTextures = { grain: grainTexture(), edges: edgesTexture() };
+	}
+	const grain = new TilingSprite({
+		texture: paperTextures.grain,
+		width: map.width,
+		height: map.height,
+	});
+	// One texture pixel is half a tile, so the grain repeats every 128 tiles.
+	grain.tileScale.set(0.5);
+	grain.blendMode = "multiply";
+	const edges = new Sprite(paperTextures.edges);
+	edges.width = map.width;
+	edges.height = map.height;
+	edges.blendMode = "multiply";
+	return [grain, edges];
+}
+
+/** A tileable paper grain: soft blotches and fine speckle, nearly white. */
+function grainTexture(): Texture {
+	const size = 256;
+	const canvas = document.createElement("canvas");
+	canvas.width = canvas.height = size;
+	const ctx = canvas.getContext("2d");
+	if (!ctx) return Texture.WHITE;
+	ctx.fillStyle = "#ffffff";
+	ctx.fillRect(0, 0, size, size);
+	// Soft blotches, drawn wrapped at the edges so the tile repeats seamlessly.
+	for (let n = 0; n < 60; n++) {
+		const x = hash(n, 1, 5) * size;
+		const y = hash(n, 2, 5) * size;
+		const r = 12 + hash(n, 3, 5) * 40;
+		const a = 0.012 + hash(n, 4, 5) * 0.02;
+		for (const dx of [-size, 0, size]) {
+			for (const dy of [-size, 0, size]) {
+				const grad = ctx.createRadialGradient(
+					x + dx,
+					y + dy,
+					0,
+					x + dx,
+					y + dy,
+					r,
+				);
+				grad.addColorStop(0, `rgba(120, 100, 60, ${a})`);
+				grad.addColorStop(1, "rgba(120, 100, 60, 0)");
+				ctx.fillStyle = grad;
+				ctx.fillRect(x + dx - r, y + dy - r, r * 2, r * 2);
+			}
+		}
+	}
+	// Fine speckle.
+	const image = ctx.getImageData(0, 0, size, size);
+	for (let i = 0; i < image.data.length; i += 4) {
+		const k = 1 - hash(i, 7, 9) * 0.06;
+		image.data[i] *= k;
+		image.data[i + 1] *= k;
+		image.data[i + 2] *= k;
+	}
+	ctx.putImageData(image, 0, 0);
+	return Texture.from(canvas);
+}
+
+/** White in the middle, warming and darkening toward the sheet's edges. */
+function edgesTexture(): Texture {
+	const size = 256;
+	const canvas = document.createElement("canvas");
+	canvas.width = canvas.height = size;
+	const ctx = canvas.getContext("2d");
+	if (!ctx) return Texture.WHITE;
+	const grad = ctx.createRadialGradient(
+		size / 2,
+		size / 2,
+		size * 0.3,
+		size / 2,
+		size / 2,
+		size * 0.75,
+	);
+	grad.addColorStop(0, "#ffffff");
+	grad.addColorStop(1, "#e0d6bf");
+	ctx.fillStyle = grad;
+	ctx.fillRect(0, 0, size, size);
+	return Texture.from(canvas);
 }

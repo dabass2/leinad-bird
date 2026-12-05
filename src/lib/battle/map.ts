@@ -26,6 +26,16 @@ export const EMPTY_KEY = ".";
 
 export const MAX_MAP_SIZE = 1000;
 
+/** Ways a rule can be drawn on top of its color (ADR 0016). */
+export const MAP_PATTERNS = [
+	"trees",
+	"marsh",
+	"stipple",
+	"water",
+	"cased",
+] as const;
+export type MapPattern = (typeof MAP_PATTERNS)[number];
+
 /** One terrain, feature or hazard, as defined in rules.json. */
 export const ruleSchema = z.object({
 	/** Single character that stands for this rule in map files. */
@@ -36,6 +46,8 @@ export const ruleSchema = z.object({
 	name: z.string(),
 	color: z.string(),
 	description: z.string(),
+	/** How it's drawn on top of its color (ADR 0016). */
+	pattern: z.enum(MAP_PATTERNS).optional(),
 	/**
 	 * What standing here does to units (ADR 0008). Applied in layer order:
 	 * terrain, then feature, then hazard.
