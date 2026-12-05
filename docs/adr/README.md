@@ -21,7 +21,8 @@ supersedes it instead.
 | [0013](0013-ui-scale.md) | One UI scale factor for everything sized in screen pixels | Accepted |
 | [0014](0014-unit-matchups.md) | Unit matchups are modifiers against the target's tags | Accepted |
 | [0015](0015-spawn-zones.md) | Spawn zones are painted on the map; units start and retreat there | Accepted |
-| [0016](0016-historical-map-style.md) | Maps are drawn in a historical battle-map style | Accepted |
+| [0016](0016-historical-map-style.md) | Maps are drawn in a historical battle-map style | Partly superseded by 0017 |
+| [0017](0017-bright-map-style-and-relief.md) | A bright reference-style palette, line roads, and hill relief | Accepted |
 
 New records take the next number. Copy the shape of an existing one:
 Status, Context, Decision, Consequences.

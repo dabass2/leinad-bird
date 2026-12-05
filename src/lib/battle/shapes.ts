@@ -54,6 +54,14 @@ export function layerShapes(map: BattleMap, layer: LayerName): ShapeGroup[] {
 
 type Grid = { width: number; height: number };
 
+/**
+ * Smooth outlines of the tiles where `inside` is true, for any grid of
+ * tiles (one value per tile, row by row). Used for contour lines too.
+ */
+export function maskShapes(grid: Grid, inside: boolean[]): Shape[] {
+	return traceShapes(grid, inside);
+}
+
 // ---- Tracing ----------------------------------------------------------------
 
 type Point = { x: number; y: number };

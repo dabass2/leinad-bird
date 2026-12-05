@@ -1,6 +1,7 @@
 # 0016. Maps are drawn in a historical battle-map style
 
-Status: Accepted, 2026-12-05. Changes how maps are drawn (0005).
+Status: Partly superseded by 0017 (paper finish, palette, roads, hills).
+Accepted 2026-12-05. Changes how maps are drawn (0005).
 
 ## Context
 

@@ -1,11 +1,5 @@
-import {
-	Container,
-	Graphics,
-	GraphicsContext,
-	Sprite,
-	Texture,
-	TilingSprite,
-} from "pixi.js";
+import { Container, Graphics, GraphicsContext, Sprite, Texture } from "pixi.js";
+import { centerlines } from "./centerlines";
 import {
 	type BattleMap,
 	LAYERS,
@@ -15,8 +9,9 @@ import {
 	ruleIds,
 	TILE_METERS,
 } from "./map";
+import { hillHeights, hillShade } from "./relief";
 import type { Team, Unit } from "./scenario";
-import { layerShapes } from "./shapes";
+import { layerShapes, maskShapes } from "./shapes";
 import type { UnitSymbol, UnitTypes } from "./units";
 
 /**
@@ -27,6 +22,8 @@ import type { UnitSymbol, UnitTypes } from "./units";
 export class MapView {
 	readonly container = new Container();
 	readonly layers: Record<LayerName, Graphics>;
+	/** Hill shading, as a smooth image over the terrain (ADR 0017). */
+	private readonly relief = new Sprite();
 
 	/**
 	 * `spawnColors`, if given, draws each spawn zone in that color (a team's,
@@ -48,7 +45,13 @@ export class MapView {
 			.rect(0, 0, map.width, map.height)
 			.fill(0xffffff);
 		const content = new Container();
-		content.addChild(...LAYERS.map((l) => this.layers[l]), ...paper(map));
+		content.addChild(
+			this.layers.terrain,
+			this.relief,
+			this.layers.features,
+			this.layers.hazards,
+			this.layers.spawns,
+		);
 		content.mask = clip;
 		this.container.addChild(content, clip);
 		for (const layer of LAYERS) this.redraw(layer);
@@ -64,8 +67,26 @@ export class MapView {
 		if (layer === "terrain") {
 			g.rect(0, 0, this.map.width, this.map.height).fill(colorOf(1));
 		}
+		const tileIs = (value: number) => (x: number, y: number) =>
+			this.map.layers[layer][y * this.map.width + x] === value;
 		for (const { value, shapes } of layerShapes(this.map, layer)) {
 			let color = colorOf(value);
+			const rule = this.rules[layer][ids[value - 1]];
+			if (rule?.pattern === "line") {
+				// Line features are drawn as their centerline, not their area.
+				const inside = Array.from(this.map.layers[layer], (v) => v === value);
+				for (const line of centerlines(this.map, inside)) {
+					g.moveTo(line[0].x, line[0].y);
+					for (const p of line.slice(1)) g.lineTo(p.x, p.y);
+				}
+				g.stroke({
+					color,
+					width: rule.lineWidth ?? 0.3,
+					cap: "round",
+					join: "round",
+				});
+				continue;
+			}
 			if (layer === "spawns" && this.spawnColors) {
 				const teamColor = this.spawnColors.get(value);
 				if (!teamColor) continue;
@@ -92,18 +113,63 @@ export class MapView {
 					for (const hole of holes) g.poly(hole).cut();
 				}
 			}
-			const pattern = this.rules[layer][ids[value - 1]]?.pattern;
-			if (pattern) {
-				drawPattern(g, pattern, color, shapes, (x, y) => {
-					const i = y * this.map.width + x;
-					return this.map.layers[layer][i] === value;
+			if (rule?.pattern && rule.pattern !== "relief") {
+				drawPattern(g, rule.pattern, color, shapes, tileIs(value));
+			}
+		}
+		if (layer === "terrain") this.drawRelief(g);
+	}
+
+	/**
+	 * Elevation for terrain with the relief pattern (hills): grey shading
+	 * lit from the north-west, and contour lines (ADR 0017).
+	 */
+	private drawRelief(g: Graphics) {
+		const ids = ruleIds(this.rules, "terrain");
+		const reliefValues = new Set(
+			ids
+				.map((id, i) =>
+					this.rules.terrain[id].pattern === "relief" ? i + 1 : 0,
+				)
+				.filter((v) => v > 0),
+		);
+		const isHill = Array.from(this.map.layers.terrain, (v) =>
+			reliefValues.has(v),
+		);
+		const heights = hillHeights(this.map, isHill);
+		let top = 0;
+		for (const h of heights) if (h > top) top = h;
+
+		// Contours every CONTOUR_STEP of rise, a darker one every fourth.
+		for (
+			let level = CONTOUR_STEP, n = 1;
+			level < top;
+			level += CONTOUR_STEP, n++
+		) {
+			const inside = Array.from(heights, (h) => h >= level);
+			const index = n % 4 === 0;
+			for (const { outline, holes } of maskShapes(this.map, inside)) {
+				for (const ring of [outline, ...holes]) g.poly(ring);
+				g.stroke({
+					color: CONTOUR_COLOR,
+					width: index ? 0.14 : 0.08,
+					alpha: index ? 0.6 : 0.35,
 				});
 			}
 		}
+
+		// Shading as an image one pixel per tile, smoothed when scaled up.
+		const old = this.relief.texture;
+		this.relief.texture = reliefTexture(this.map, heights, top);
+		this.relief.width = this.map.width;
+		this.relief.height = this.map.height;
+		if (old !== Texture.EMPTY && old !== Texture.WHITE) old.destroy(true);
 	}
 
 	destroy() {
+		const shading = this.relief.texture;
 		this.container.destroy({ children: true });
+		if (shading !== Texture.EMPTY) shading.destroy(true);
 	}
 }
 
@@ -410,93 +476,32 @@ function drawPattern(
 	}
 }
 
-let paperTextures: { grain: Texture; edges: Texture } | null = null;
+/** Rise between contour lines, in tiles of height. */
+const CONTOUR_STEP = 3;
+const CONTOUR_COLOR = 0x9a8f78;
+const SHADOW = { r: 96, g: 104, b: 100 };
 
-/**
- * Paper for the map: a faint tiling grain, and darkening toward the sheet's
- * edges, both multiplied over the drawing. Generated once, not loaded.
- */
-function paper(map: BattleMap): Container[] {
-	if (!paperTextures) {
-		paperTextures = { grain: grainTexture(), edges: edgesTexture() };
-	}
-	const grain = new TilingSprite({
-		texture: paperTextures.grain,
-		width: map.width,
-		height: map.height,
-	});
-	// One texture pixel is half a tile, so the grain repeats every 128 tiles.
-	grain.tileScale.set(0.5);
-	grain.blendMode = "multiply";
-	const edges = new Sprite(paperTextures.edges);
-	edges.width = map.width;
-	edges.height = map.height;
-	edges.blendMode = "multiply";
-	return [grain, edges];
-}
-
-/** A tileable paper grain: soft blotches and fine speckle, nearly white. */
-function grainTexture(): Texture {
-	const size = 256;
+/** Grey hill shading, one pixel per tile, transparent off hills. */
+function reliefTexture(
+	map: BattleMap,
+	heights: Float32Array,
+	top: number,
+): Texture {
 	const canvas = document.createElement("canvas");
-	canvas.width = canvas.height = size;
+	canvas.width = map.width;
+	canvas.height = map.height;
 	const ctx = canvas.getContext("2d");
-	if (!ctx) return Texture.WHITE;
-	ctx.fillStyle = "#ffffff";
-	ctx.fillRect(0, 0, size, size);
-	// Soft blotches, drawn wrapped at the edges so the tile repeats seamlessly.
-	for (let n = 0; n < 60; n++) {
-		const x = hash(n, 1, 5) * size;
-		const y = hash(n, 2, 5) * size;
-		const r = 12 + hash(n, 3, 5) * 40;
-		const a = 0.012 + hash(n, 4, 5) * 0.02;
-		for (const dx of [-size, 0, size]) {
-			for (const dy of [-size, 0, size]) {
-				const grad = ctx.createRadialGradient(
-					x + dx,
-					y + dy,
-					0,
-					x + dx,
-					y + dy,
-					r,
-				);
-				grad.addColorStop(0, `rgba(120, 100, 60, ${a})`);
-				grad.addColorStop(1, "rgba(120, 100, 60, 0)");
-				ctx.fillStyle = grad;
-				ctx.fillRect(x + dx - r, y + dy - r, r * 2, r * 2);
-			}
-		}
-	}
-	// Fine speckle.
-	const image = ctx.getImageData(0, 0, size, size);
-	for (let i = 0; i < image.data.length; i += 4) {
-		const k = 1 - hash(i, 7, 9) * 0.06;
-		image.data[i] *= k;
-		image.data[i + 1] *= k;
-		image.data[i + 2] *= k;
+	if (!ctx || top === 0) return Texture.EMPTY;
+	const shade = hillShade(map, heights);
+	const image = ctx.createImageData(map.width, map.height);
+	for (let i = 0; i < heights.length; i++) {
+		// Shadowed slopes darken most; higher ground gets a faint grey too.
+		const a = shade[i] * 0.3 + (heights[i] / top) * 0.05;
+		image.data[i * 4] = SHADOW.r;
+		image.data[i * 4 + 1] = SHADOW.g;
+		image.data[i * 4 + 2] = SHADOW.b;
+		image.data[i * 4 + 3] = Math.round(Math.min(1, a) * 255);
 	}
 	ctx.putImageData(image, 0, 0);
-	return Texture.from(canvas);
-}
-
-/** White in the middle, warming and darkening toward the sheet's edges. */
-function edgesTexture(): Texture {
-	const size = 256;
-	const canvas = document.createElement("canvas");
-	canvas.width = canvas.height = size;
-	const ctx = canvas.getContext("2d");
-	if (!ctx) return Texture.WHITE;
-	const grad = ctx.createRadialGradient(
-		size / 2,
-		size / 2,
-		size * 0.3,
-		size / 2,
-		size / 2,
-		size * 0.75,
-	);
-	grad.addColorStop(0, "#ffffff");
-	grad.addColorStop(1, "#e0d6bf");
-	ctx.fillStyle = grad;
-	ctx.fillRect(0, 0, size, size);
 	return Texture.from(canvas);
 }

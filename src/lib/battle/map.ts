@@ -33,6 +33,8 @@ export const MAP_PATTERNS = [
 	"stipple",
 	"water",
 	"cased",
+	"line",
+	"relief",
 ] as const;
 export type MapPattern = (typeof MAP_PATTERNS)[number];
 
@@ -46,8 +48,10 @@ export const ruleSchema = z.object({
 	name: z.string(),
 	color: z.string(),
 	description: z.string(),
-	/** How it's drawn on top of its color (ADR 0016). */
+	/** How it's drawn on top of its color (ADRs 0016 and 0017). */
 	pattern: z.enum(MAP_PATTERNS).optional(),
+	/** For the line pattern: how thick the line is, in tiles. */
+	lineWidth: z.number().positive().optional(),
 	/**
 	 * What standing here does to units (ADR 0008). Applied in layer order:
 	 * terrain, then feature, then hazard.
