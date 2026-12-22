@@ -1,0 +1,653 @@
+import {
+	isEdgePiece,
+	isPlaced,
+	pieceCenter,
+	settleGroup,
+	type TGroup,
+	type TPuzzle,
+	tidyPuzzle,
+} from "./game";
+import {
+	cellSize,
+	cutPieces,
+	seededRandom,
+	TAB_REACH,
+	type TCuts,
+	tracePiece,
+} from "./shapes";
+
+export interface TSceneColors {
+	board: string;
+	line: string;
+	accent: string;
+}
+
+export interface TSceneEvents {
+	/** Pieces moved; `snapped` when the move connected something */
+	onChange: (snapped: boolean) => void;
+	/** First time a stylus is used, after which fingers only move the view */
+	onPenDetected: () => void;
+}
+
+/** Room left for the floating toolbars when fitting the table, in CSS px */
+export const VIEW_INSETS = { top: 64, right: 12, bottom: 76, left: 12 };
+
+/** Shape of the area left between the toolbars */
+export const viewAspect = (view: { width: number; height: number }) =>
+	(view.width - VIEW_INSETS.left - VIEW_INSETS.right) /
+	Math.max(1, view.height - VIEW_INSETS.top - VIEW_INSETS.bottom);
+
+/** Extra reach around a finger/pen when nothing is directly under it, in CSS px */
+const TOUCH_SLOP = { touch: 16, pen: 6, mouse: 0 } as Record<string, number>;
+/** A second finger this soon into a drag means "pinch", not "drag" */
+const PINCH_TAKEOVER_PX = 14;
+/** Touches this soon after pen activity are taken for a resting palm */
+const PALM_WINDOW_MS = 500;
+const EDGE_PAN_ZONE = 40;
+const EDGE_PAN_SPEED = 9;
+const FLASH_MS = 450;
+const MAX_DPR = 2;
+/** Pieces are pre-rendered at these fractions of the image size as needed */
+const SPRITE_SCALES = [0.25, 0.5, 1];
+
+type TPoint = { x: number; y: number };
+type TGesture =
+	| {
+			kind: "drag";
+			pointerId: number;
+			touch: boolean;
+			group: TGroup;
+			/** Pointer position relative to the group's offset, in world units */
+			grab: TPoint;
+			origin: TPoint;
+			start: TPoint;
+			point: TPoint;
+			/** Set once the pointer has been away from the screen edge */
+			canEdgePan: boolean;
+	  }
+	| { kind: "pan"; pointerId: number }
+	| { kind: "pinch" };
+
+const clamp = (value: number, min: number, max: number) =>
+	Math.min(max, Math.max(min, value));
+
+/** Draws a puzzle to a canvas and handles all pointer input on it. */
+export class PuzzleScene {
+	private readonly ctx: CanvasRenderingContext2D;
+	private readonly hitCtx: CanvasRenderingContext2D;
+	private readonly cuts: TCuts;
+	private readonly paths: Path2D[];
+	private readonly sprites = new Map<number, HTMLCanvasElement[]>();
+	private readonly flashes = new Map<TGroup, number>();
+	private readonly pointers = new Map<number, TPoint>();
+	private readonly abort = new AbortController();
+	private readonly resizeObserver: ResizeObserver;
+
+	private colors: TSceneColors = {
+		board: "#fff",
+		line: "#ccc",
+		accent: "#000",
+	};
+	private camera = { x: 0, y: 0, scale: 1 };
+	private view = { width: 0, height: 0, dpr: 1 };
+	private isFitted = true;
+	private gesture: TGesture | null = null;
+	private frame = 0;
+	private penSeen = false;
+	private penIsDown = false;
+	private lastPenAt = Number.NEGATIVE_INFINITY;
+	private edgesOnly = false;
+	/** Whether a finger may pick up pieces, or only pan and zoom */
+	fingersMovePieces = true;
+
+	constructor(
+		private readonly canvas: HTMLCanvasElement,
+		private readonly image: HTMLImageElement,
+		private readonly puzzle: TPuzzle,
+		private readonly events: TSceneEvents,
+	) {
+		const ctx = canvas.getContext("2d");
+		// Separate context so hit tests aren't affected by the camera transform
+		const hitCtx = document.createElement("canvas").getContext("2d");
+		if (!ctx || !hitCtx) throw new Error("Canvas isn't supported here");
+		this.ctx = ctx;
+		this.hitCtx = hitCtx;
+
+		this.cuts = cutPieces(puzzle.grid, puzzle.seed);
+		this.paths = Array.from(
+			{ length: puzzle.grid.cols * puzzle.grid.rows },
+			(_, piece) => {
+				const path = new Path2D();
+				tracePiece(this.cuts, piece, path);
+				return path;
+			},
+		);
+
+		const { signal } = this.abort;
+		const active = { signal, passive: false };
+		canvas.addEventListener("pointerdown", this.handleDown, { signal });
+		canvas.addEventListener("pointermove", this.handleMove, { signal });
+		canvas.addEventListener("pointerup", this.handleUp, { signal });
+		canvas.addEventListener("pointercancel", this.handleUp, { signal });
+		canvas.addEventListener("wheel", this.handleWheel, active);
+		// touch-action covers most browsers; iOS still needs these to keep the
+		// loupe, text selection and Scribble from grabbing the gesture.
+		const block = (e: Event) => e.preventDefault();
+		for (const type of ["touchstart", "touchmove", "contextmenu"]) {
+			canvas.addEventListener(type, block, active);
+		}
+
+		this.resizeObserver = new ResizeObserver(() => this.resize());
+		this.resizeObserver.observe(canvas);
+		this.resize();
+	}
+
+	destroy() {
+		this.abort.abort();
+		this.resizeObserver.disconnect();
+		cancelAnimationFrame(this.frame);
+		this.frame = 0;
+	}
+
+	setColors(colors: TSceneColors) {
+		this.colors = colors;
+		this.invalidate();
+	}
+
+	setEdgesOnly(edgesOnly: boolean) {
+		this.edgesOnly = edgesOnly;
+		this.invalidate();
+	}
+
+	/** Lays loose single pieces back out around the board. */
+	tidy() {
+		this.cancelDrag();
+		tidyPuzzle(this.puzzle, viewAspect(this.view), seededRandom(Date.now()));
+		this.events.onChange(false);
+		this.fitView();
+	}
+
+	/** Zooms so the whole table is visible. */
+	fitView() {
+		const { table } = this.puzzle;
+		const { width, height } = this.view;
+		if (!width || !height) return;
+		const scale = this.fitScale();
+		const { top, right, bottom, left } = VIEW_INSETS;
+		this.camera = {
+			scale,
+			x: (left + width - right) / 2 - (table.x + table.width / 2) * scale,
+			y: (top + height - bottom) / 2 - (table.y + table.height / 2) * scale,
+		};
+		this.isFitted = true;
+		this.invalidate();
+	}
+
+	zoomBy(factor: number) {
+		this.zoomAt({ x: this.view.width / 2, y: this.view.height / 2 }, factor);
+	}
+
+	// --- Camera ---------------------------------------------------------------
+
+	private fitScale() {
+		const { table } = this.puzzle;
+		const { top, right, bottom, left } = VIEW_INSETS;
+		return Math.max(
+			0.01,
+			Math.min(
+				(this.view.width - left - right) / table.width,
+				(this.view.height - top - bottom) / table.height,
+			),
+		);
+	}
+
+	private resize() {
+		const { clientWidth: width, clientHeight: height } = this.canvas;
+		const dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
+		const prev = this.view;
+		if (!width || !height) return;
+		this.view = { width, height, dpr };
+		this.canvas.width = Math.round(width * dpr);
+		this.canvas.height = Math.round(height * dpr);
+		if (this.isFitted) {
+			this.fitView();
+		} else {
+			this.panBy((width - prev.width) / 2, (height - prev.height) / 2);
+		}
+		// Resizing wiped the canvas, so repaint now rather than flash blank
+		this.draw(performance.now());
+	}
+
+	private toWorld({ x, y }: TPoint): TPoint {
+		const { camera } = this;
+		return {
+			x: (x - camera.x) / camera.scale,
+			y: (y - camera.y) / camera.scale,
+		};
+	}
+
+	private panBy(dx: number, dy: number) {
+		const { camera, view, puzzle } = this;
+		const { table } = puzzle;
+		// Keep the middle of the screen over the table so it can't get lost
+		const { scale } = camera;
+		camera.x = clamp(
+			camera.x + dx,
+			view.width / 2 - (table.x + table.width) * scale,
+			view.width / 2 - table.x * scale,
+		);
+		camera.y = clamp(
+			camera.y + dy,
+			view.height / 2 - (table.y + table.height) * scale,
+			view.height / 2 - table.y * scale,
+		);
+		this.isFitted = false;
+		this.invalidate();
+	}
+
+	private zoomAt(point: TPoint, factor: number) {
+		const { camera } = this;
+		const fit = this.fitScale();
+		const max = Math.max(fit * 2, 280 / cellSize(this.puzzle.grid).min);
+		const scale = clamp(camera.scale * factor, fit * 0.8, max);
+		const anchor = this.toWorld(point);
+		camera.scale = scale;
+		camera.x = point.x - anchor.x * scale;
+		camera.y = point.y - anchor.y * scale;
+		this.panBy(0, 0);
+		// Keep a held piece under the pointer while zooming
+		this.moveDragged();
+	}
+
+	// --- Input ----------------------------------------------------------------
+
+	private toLocal(e: MouseEvent): TPoint {
+		const rect = this.canvas.getBoundingClientRect();
+		return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+	}
+
+	private isHidden(group: TGroup) {
+		return (
+			this.edgesOnly &&
+			!isPlaced(group) &&
+			!group.pieces.some((piece) => isEdgePiece(this.puzzle.grid, piece))
+		);
+	}
+
+	private groupAt(point: TPoint): TGroup | null {
+		const { groups } = this.puzzle;
+		for (let i = groups.length - 1; i >= 0; i--) {
+			const group = groups[i];
+			if (isPlaced(group) || this.isHidden(group)) continue;
+			const x = point.x - group.x;
+			const y = point.y - group.y;
+			for (const piece of group.pieces) {
+				if (this.hitCtx.isPointInPath(this.paths[piece], x, y)) return group;
+			}
+		}
+		return null;
+	}
+
+	/** Topmost piece at a screen point, then anything within `slop` px of it. */
+	private pick(point: TPoint, slop: number): TGroup | null {
+		const direct = this.groupAt(this.toWorld(point));
+		if (direct || !slop) return direct;
+		for (const radius of [slop / 2, slop]) {
+			for (let i = 0; i < 8; i++) {
+				const angle = (i * Math.PI) / 4;
+				const near = this.groupAt(
+					this.toWorld({
+						x: point.x + Math.cos(angle) * radius,
+						y: point.y + Math.sin(angle) * radius,
+					}),
+				);
+				if (near) return near;
+			}
+		}
+		return null;
+	}
+
+	private handleDown = (e: PointerEvent) => {
+		const isTouch = e.pointerType === "touch";
+		const isPen = e.pointerType === "pen";
+		const { gesture } = this;
+
+		if (isPen) {
+			this.lastPenAt = performance.now();
+			this.penIsDown = true;
+			if (!this.penSeen) {
+				this.penSeen = true;
+				this.fingersMovePieces = false;
+				this.events.onPenDetected();
+			}
+			// Any touch already down is the palm that landed ahead of the pen
+			this.cancelDrag();
+			this.pointers.clear();
+			this.gesture = null;
+		} else if (isTouch && this.isPalm()) {
+			return;
+		} else if (gesture && !isTouch) {
+			return;
+		} else if (gesture?.kind === "drag") {
+			const { start, point } = gesture;
+			const moved = Math.hypot(point.x - start.x, point.y - start.y);
+			if (!gesture.touch || moved > PINCH_TAKEOVER_PX) return;
+			this.cancelDrag();
+		} else if (gesture?.kind === "pinch") {
+			return;
+		}
+
+		const point = this.toLocal(e);
+		this.pointers.set(e.pointerId, point);
+		this.canvas.setPointerCapture(e.pointerId);
+
+		if (isTouch && this.pointers.size === 2) {
+			this.gesture = { kind: "pinch" };
+			return;
+		}
+
+		// Other mouse buttons, and the pen's barrel button or eraser, always pan
+		const canPick = e.button === 0 && (!isTouch || this.fingersMovePieces);
+		const group = canPick
+			? this.pick(point, TOUCH_SLOP[e.pointerType] ?? 0)
+			: null;
+		if (!group) {
+			this.gesture = { kind: "pan", pointerId: e.pointerId };
+			this.canvas.style.cursor = "move";
+			return;
+		}
+
+		const world = this.toWorld(point);
+		this.gesture = {
+			kind: "drag",
+			pointerId: e.pointerId,
+			touch: isTouch,
+			group,
+			grab: { x: world.x - group.x, y: world.y - group.y },
+			origin: { x: group.x, y: group.y },
+			start: point,
+			point,
+			canEdgePan: false,
+		};
+		const { groups } = this.puzzle;
+		groups.splice(groups.indexOf(group), 1);
+		groups.push(group);
+		this.canvas.style.cursor = "grabbing";
+		this.invalidate();
+	};
+
+	private handleMove = (e: PointerEvent) => {
+		// Hovering counts too: the palm often lands while the pen is in the air
+		if (e.pointerType === "pen") this.lastPenAt = performance.now();
+
+		const point = this.toLocal(e);
+		const last = this.pointers.get(e.pointerId);
+		if (!last) {
+			if (e.pointerType === "mouse" && !this.gesture) {
+				this.canvas.style.cursor = this.pick(point, 0) ? "grab" : "default";
+			}
+			return;
+		}
+
+		const { gesture } = this;
+		if (gesture?.kind === "pinch") {
+			const before = this.pinchShape();
+			this.pointers.set(e.pointerId, point);
+			const after = this.pinchShape();
+			this.panBy(after.x - before.x, after.y - before.y);
+			this.zoomAt(after, after.distance / before.distance);
+			return;
+		}
+
+		this.pointers.set(e.pointerId, point);
+		if (gesture?.pointerId !== e.pointerId) return;
+		if (gesture.kind === "pan") {
+			this.panBy(point.x - last.x, point.y - last.y);
+		} else {
+			gesture.point = point;
+			this.moveDragged();
+		}
+	};
+
+	private handleUp = (e: PointerEvent) => {
+		if (e.pointerType === "pen") {
+			this.lastPenAt = performance.now();
+			this.penIsDown = false;
+		}
+		if (!this.pointers.delete(e.pointerId)) return;
+		const { gesture } = this;
+
+		if (gesture?.kind === "pinch") {
+			// Lifting one finger carries on as a pan with the other
+			const [remaining] = this.pointers.keys();
+			this.gesture =
+				remaining === undefined ? null : { kind: "pan", pointerId: remaining };
+			return;
+		}
+		if (gesture?.pointerId !== e.pointerId) return;
+		this.gesture = null;
+		this.canvas.style.cursor = "default";
+		if (gesture.kind === "drag") this.drop(gesture.group);
+	};
+
+	private handleWheel = (e: WheelEvent) => {
+		e.preventDefault();
+		// Firefox reports lines; trackpad pinches arrive as small ctrl+wheel deltas
+		const pixels = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+		const speed = e.ctrlKey ? 0.01 : 0.0015;
+		this.zoomAt(this.toLocal(e), Math.exp(-clamp(pixels, -200, 200) * speed));
+	};
+
+	private isPalm() {
+		return (
+			this.penIsDown || performance.now() - this.lastPenAt < PALM_WINDOW_MS
+		);
+	}
+
+	private pinchShape() {
+		const [a, b] = [...this.pointers.values()];
+		return {
+			x: (a.x + b.x) / 2,
+			y: (a.y + b.y) / 2,
+			distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+		};
+	}
+
+	private moveDragged() {
+		const { gesture } = this;
+		if (gesture?.kind !== "drag") return;
+		const { table } = this.puzzle;
+		const world = this.toWorld(gesture.point);
+		const { group, grab } = gesture;
+		// The grabbed spot stays on the table, so a piece can't be dropped out of reach
+		group.x = clamp(world.x, table.x, table.x + table.width) - grab.x;
+		group.y = clamp(world.y, table.y, table.y + table.height) - grab.y;
+		this.invalidate();
+	}
+
+	private cancelDrag() {
+		const { gesture } = this;
+		if (gesture?.kind !== "drag") return;
+		Object.assign(gesture.group, gesture.origin);
+		this.gesture = null;
+		this.invalidate();
+	}
+
+	private drop(group: TGroup) {
+		const { min } = cellSize(this.puzzle.grid);
+		// Zoomed out, a finger can't hit a fraction of a piece, so allow more
+		const tolerance = clamp(12 / this.camera.scale, min * 0.18, min * 0.35);
+		const snapped = settleGroup(this.puzzle, group, tolerance);
+		if (snapped) this.flashes.set(group, performance.now());
+		this.events.onChange(snapped);
+		this.invalidate();
+	}
+
+	/** Scrolls the view while a piece is held against the edge of the screen. */
+	private edgePan() {
+		const { gesture, view } = this;
+		if (gesture?.kind !== "drag") return;
+		const { x, y } = gesture.point;
+		const push = (value: number, size: number) =>
+			clamp((EDGE_PAN_ZONE - value) / EDGE_PAN_ZONE, 0, 1) -
+			clamp((value - (size - EDGE_PAN_ZONE)) / EDGE_PAN_ZONE, 0, 1);
+		const px = push(x, view.width);
+		const py = push(y, view.height);
+		if (!px && !py) {
+			gesture.canEdgePan = true;
+		} else if (
+			gesture.canEdgePan &&
+			this.camera.scale > this.fitScale() * 1.05
+		) {
+			this.panBy(px * EDGE_PAN_SPEED, py * EDGE_PAN_SPEED);
+			this.moveDragged();
+		}
+	}
+
+	// --- Drawing --------------------------------------------------------------
+
+	private invalidate() {
+		if (this.frame || this.abort.signal.aborted) return;
+		this.frame = requestAnimationFrame((now) => {
+			this.frame = 0;
+			this.edgePan();
+			this.draw(now);
+		});
+	}
+
+	private spritesFor(scale: number): HTMLCanvasElement[] {
+		const cached = this.sprites.get(scale);
+		if (cached) return cached;
+
+		const { grid } = this.puzzle;
+		const { w, h, min } = cellSize(grid);
+		const pad = min * TAB_REACH;
+		const makeCanvas = (width: number, height: number) => {
+			const canvas = document.createElement("canvas");
+			canvas.width = Math.ceil(width);
+			canvas.height = Math.ceil(height);
+			const ctx = canvas.getContext("2d");
+			if (!ctx) throw new Error("Canvas isn't supported here");
+			ctx.imageSmoothingQuality = "high";
+			return { canvas, ctx };
+		};
+
+		// Shrink the picture once instead of once per piece
+		const source = makeCanvas(grid.width * scale, grid.height * scale);
+		source.ctx.drawImage(
+			this.image,
+			0,
+			0,
+			source.canvas.width,
+			source.canvas.height,
+		);
+
+		const bevel = Math.min(3.5, min * 0.018);
+		const sprites = this.paths.map((path, piece) => {
+			const center = pieceCenter(grid, piece);
+			const { canvas, ctx } = makeCanvas(
+				(w + pad * 2) * scale,
+				(h + pad * 2) * scale,
+			);
+			ctx.scale(scale, scale);
+			ctx.translate(pad + w / 2 - center.x, pad + h / 2 - center.y);
+			ctx.clip(path);
+			ctx.drawImage(source.canvas, 0, 0, grid.width, grid.height);
+			// Light on the top-left edges and shade on the bottom-right ones
+			ctx.lineWidth = bevel * 1.6;
+			ctx.translate(bevel * 0.5, bevel * 0.5);
+			ctx.strokeStyle = "rgba(255, 255, 255, 0.38)";
+			ctx.stroke(path);
+			ctx.translate(-bevel, -bevel);
+			ctx.strokeStyle = "rgba(0, 0, 0, 0.38)";
+			ctx.stroke(path);
+			return canvas;
+		});
+		this.sprites.set(scale, sprites);
+		return sprites;
+	}
+
+	private draw(now: number) {
+		const { ctx, camera, view, puzzle, gesture } = this;
+		const { grid, groups } = puzzle;
+		const { w, h, min } = cellSize(grid);
+		const pad = min * TAB_REACH;
+		const pixelScale = camera.scale * view.dpr;
+		const spriteScale = SPRITE_SCALES.find((scale) => scale >= pixelScale) ?? 1;
+		const sprites = this.spritesFor(spriteScale);
+
+		ctx.setTransform(1, 0, 0, 1, 0, 0);
+		ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+		ctx.setTransform(
+			pixelScale,
+			0,
+			0,
+			pixelScale,
+			camera.x * view.dpr,
+			camera.y * view.dpr,
+		);
+		ctx.imageSmoothingQuality = "high";
+
+		const px = 1 / camera.scale;
+		ctx.fillStyle = this.colors.board;
+		ctx.fillRect(0, 0, grid.width, grid.height);
+		ctx.strokeStyle = this.colors.line;
+		ctx.lineWidth = 2 * px;
+		ctx.strokeRect(-px, -px, grid.width + 2 * px, grid.height + 2 * px);
+
+		const from = this.toWorld({ x: 0, y: 0 });
+		const to = this.toWorld({ x: view.width, y: view.height });
+		const held = gesture?.kind === "drag" ? gesture.group : null;
+
+		for (const group of groups) {
+			if (this.isHidden(group)) continue;
+			const visible = group.pieces.filter((piece) => {
+				const center = pieceCenter(grid, piece);
+				const x = center.x + group.x;
+				const y = center.y + group.y;
+				return x + w > from.x && x - w < to.x && y + h > from.y && y - h < to.y;
+			});
+
+			if (!isPlaced(group)) {
+				const lift = min * (group === held ? 0.09 : 0.035);
+				ctx.save();
+				ctx.translate(group.x + lift * 0.6, group.y + lift);
+				ctx.fillStyle =
+					group === held ? "rgba(0, 0, 0, 0.32)" : "rgba(0, 0, 0, 0.28)";
+				for (const piece of visible) ctx.fill(this.paths[piece]);
+				ctx.restore();
+			}
+
+			for (const piece of visible) {
+				const center = pieceCenter(grid, piece);
+				const sprite = sprites[piece];
+				ctx.drawImage(
+					sprite,
+					center.x + group.x - w / 2 - pad,
+					center.y + group.y - h / 2 - pad,
+					sprite.width / spriteScale,
+					sprite.height / spriteScale,
+				);
+			}
+		}
+
+		// A brief outline confirms a connection
+		for (const [group, startedAt] of this.flashes) {
+			const left = 1 - (now - startedAt) / FLASH_MS;
+			if (left <= 0 || !groups.includes(group)) {
+				this.flashes.delete(group);
+				continue;
+			}
+			ctx.save();
+			ctx.translate(group.x, group.y);
+			ctx.globalAlpha = Math.min(1, left);
+			ctx.strokeStyle = this.colors.accent;
+			ctx.lineWidth = 3 * px;
+			for (const piece of group.pieces) ctx.stroke(this.paths[piece]);
+			ctx.restore();
+		}
+
+		// Keep going while something is animating or a held piece may edge-pan
+		if (this.flashes.size || held) this.invalidate();
+	}
+}

@@ -12,9 +12,11 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as TypersIndexRouteImport } from './routes/typers/index'
 import { Route as SolarIndexRouteImport } from './routes/solar/index'
+import { Route as PuzzleIndexRouteImport } from './routes/puzzle/index'
 import { Route as PaintIndexRouteImport } from './routes/paint/index'
 import { Route as GamesIndexRouteImport } from './routes/games/index'
 import { Route as DefyIndexRouteImport } from './routes/defy/index'
+import { Route as PuzzleImageIdRouteImport } from './routes/puzzle/$imageId'
 import { Route as PaintCanvasIdRouteImport } from './routes/paint/$canvasId'
 import { Route as GamesTicTacToeRouteImport } from './routes/games/tic-tac-toe'
 import { Route as GamesMathFrenzyRouteImport } from './routes/games/math-frenzy'
@@ -40,6 +42,11 @@ const SolarIndexRoute = SolarIndexRouteImport.update({
   path: '/solar/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PuzzleIndexRoute = PuzzleIndexRouteImport.update({
+  id: '/puzzle/',
+  path: '/puzzle/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PaintIndexRoute = PaintIndexRouteImport.update({
   id: '/paint/',
   path: '/paint/',
@@ -53,6 +60,11 @@ const GamesIndexRoute = GamesIndexRouteImport.update({
 const DefyIndexRoute = DefyIndexRouteImport.update({
   id: '/defy/',
   path: '/defy/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PuzzleImageIdRoute = PuzzleImageIdRouteImport.update({
+  id: '/puzzle/$imageId',
+  path: '/puzzle/$imageId',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PaintCanvasIdRoute = PaintCanvasIdRouteImport.update({
@@ -112,9 +124,11 @@ export interface FileRoutesByFullPath {
   '/games/math-frenzy': typeof GamesMathFrenzyRoute
   '/games/tic-tac-toe': typeof GamesTicTacToeRoute
   '/paint/$canvasId': typeof PaintCanvasIdRoute
+  '/puzzle/$imageId': typeof PuzzleImageIdRoute
   '/defy/': typeof DefyIndexRoute
   '/games/': typeof GamesIndexRoute
   '/paint/': typeof PaintIndexRoute
+  '/puzzle/': typeof PuzzleIndexRoute
   '/solar/': typeof SolarIndexRoute
   '/typers/': typeof TypersIndexRoute
 }
@@ -129,9 +143,11 @@ export interface FileRoutesByTo {
   '/games/math-frenzy': typeof GamesMathFrenzyRoute
   '/games/tic-tac-toe': typeof GamesTicTacToeRoute
   '/paint/$canvasId': typeof PaintCanvasIdRoute
+  '/puzzle/$imageId': typeof PuzzleImageIdRoute
   '/defy': typeof DefyIndexRoute
   '/games': typeof GamesIndexRoute
   '/paint': typeof PaintIndexRoute
+  '/puzzle': typeof PuzzleIndexRoute
   '/solar': typeof SolarIndexRoute
   '/typers': typeof TypersIndexRoute
 }
@@ -147,9 +163,11 @@ export interface FileRoutesById {
   '/games/math-frenzy': typeof GamesMathFrenzyRoute
   '/games/tic-tac-toe': typeof GamesTicTacToeRoute
   '/paint/$canvasId': typeof PaintCanvasIdRoute
+  '/puzzle/$imageId': typeof PuzzleImageIdRoute
   '/defy/': typeof DefyIndexRoute
   '/games/': typeof GamesIndexRoute
   '/paint/': typeof PaintIndexRoute
+  '/puzzle/': typeof PuzzleIndexRoute
   '/solar/': typeof SolarIndexRoute
   '/typers/': typeof TypersIndexRoute
 }
@@ -166,9 +184,11 @@ export interface FileRouteTypes {
     | '/games/math-frenzy'
     | '/games/tic-tac-toe'
     | '/paint/$canvasId'
+    | '/puzzle/$imageId'
     | '/defy/'
     | '/games/'
     | '/paint/'
+    | '/puzzle/'
     | '/solar/'
     | '/typers/'
   fileRoutesByTo: FileRoutesByTo
@@ -183,9 +203,11 @@ export interface FileRouteTypes {
     | '/games/math-frenzy'
     | '/games/tic-tac-toe'
     | '/paint/$canvasId'
+    | '/puzzle/$imageId'
     | '/defy'
     | '/games'
     | '/paint'
+    | '/puzzle'
     | '/solar'
     | '/typers'
   id:
@@ -200,9 +222,11 @@ export interface FileRouteTypes {
     | '/games/math-frenzy'
     | '/games/tic-tac-toe'
     | '/paint/$canvasId'
+    | '/puzzle/$imageId'
     | '/defy/'
     | '/games/'
     | '/paint/'
+    | '/puzzle/'
     | '/solar/'
     | '/typers/'
   fileRoutesById: FileRoutesById
@@ -218,9 +242,11 @@ export interface RootRouteChildren {
   GamesMathFrenzyRoute: typeof GamesMathFrenzyRoute
   GamesTicTacToeRoute: typeof GamesTicTacToeRoute
   PaintCanvasIdRoute: typeof PaintCanvasIdRoute
+  PuzzleImageIdRoute: typeof PuzzleImageIdRoute
   DefyIndexRoute: typeof DefyIndexRoute
   GamesIndexRoute: typeof GamesIndexRoute
   PaintIndexRoute: typeof PaintIndexRoute
+  PuzzleIndexRoute: typeof PuzzleIndexRoute
   SolarIndexRoute: typeof SolarIndexRoute
   TypersIndexRoute: typeof TypersIndexRoute
 }
@@ -248,6 +274,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SolarIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/puzzle/': {
+      id: '/puzzle/'
+      path: '/puzzle'
+      fullPath: '/puzzle/'
+      preLoaderRoute: typeof PuzzleIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/paint/': {
       id: '/paint/'
       path: '/paint'
@@ -267,6 +300,13 @@ declare module '@tanstack/react-router' {
       path: '/defy'
       fullPath: '/defy/'
       preLoaderRoute: typeof DefyIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/puzzle/$imageId': {
+      id: '/puzzle/$imageId'
+      path: '/puzzle/$imageId'
+      fullPath: '/puzzle/$imageId'
+      preLoaderRoute: typeof PuzzleImageIdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/paint/$canvasId': {
@@ -346,9 +386,11 @@ const rootRouteChildren: RootRouteChildren = {
   GamesMathFrenzyRoute: GamesMathFrenzyRoute,
   GamesTicTacToeRoute: GamesTicTacToeRoute,
   PaintCanvasIdRoute: PaintCanvasIdRoute,
+  PuzzleImageIdRoute: PuzzleImageIdRoute,
   DefyIndexRoute: DefyIndexRoute,
   GamesIndexRoute: GamesIndexRoute,
   PaintIndexRoute: PaintIndexRoute,
+  PuzzleIndexRoute: PuzzleIndexRoute,
   SolarIndexRoute: SolarIndexRoute,
   TypersIndexRoute: TypersIndexRoute,
 }
