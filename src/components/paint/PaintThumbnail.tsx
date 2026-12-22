@@ -1,6 +1,6 @@
 import { useId } from "react";
 import { PAINT_OUTLINE_COLOR } from "#/lib/paint/diagrams";
-import type { TPaintState } from "#/types/paint";
+import type { TLegacyPaintState } from "#/types/paint";
 
 const THUMBNAIL_BG = "#ffffff";
 
@@ -12,13 +12,13 @@ const toPath = (points: number[], closed: boolean) => {
 	return closed ? `${d}Z` : d;
 };
 
-/** Static SVG preview of a canvas, scaled to fit its container. */
+/** SVG preview of generated line art, or of a canvas saved before thumbnails. */
 export function PaintThumbnail({
 	regions,
 	strokes = [],
 	fills = {},
-}: Partial<Pick<TPaintState, "strokes" | "fills">> &
-	Pick<TPaintState, "regions">) {
+}: Partial<Pick<TLegacyPaintState, "strokes" | "fills">> &
+	Pick<TLegacyPaintState, "regions">) {
 	const clipPrefix = useId();
 
 	// Fit the view to the drawing itself; generators may leave margins

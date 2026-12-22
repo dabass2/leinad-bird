@@ -1,0 +1,668 @@
+import type {
+	TArt,
+	TFillOp,
+	TPaintDocument,
+	TPaintOp,
+	TPoint,
+	TRect,
+	TStrokeOp,
+} from "#/types/paint";
+import {
+	context2d,
+	createCanvas,
+	getBrush,
+	grainTile,
+	makeThumbnail,
+	StrokeRenderer,
+	snapRect,
+	unionRect,
+} from "./brushes";
+import { rgbToHex } from "./color";
+import { PAINT_OUTLINE_COLOR, regionsToPath } from "./diagrams";
+import { withoutClearedOps } from "./document";
+import { getPicture, pictureSvg, svgDataUrl } from "./pictures";
+import { findLines, floodFill, labelRegions } from "./raster";
+
+const PAGE_COLOR = "#ffffff";
+
+/**
+ * Undo keeps a copy of the pixels each step replaced. iOS gives a page little
+ * canvas memory, so past these limits undo redraws from the start instead.
+ */
+const UNDO_MAX_PIXELS = 14_000_000;
+const UNDO_MAX_STEPS = 60;
+const MAX_CACHED_MASKS = 6;
+
+/**
+ * Redrawing a long painting stroke by stroke is slow, so every time this many
+ * numbers' worth of strokes and fills pile up, the paint so far is copied as a
+ * checkpoint. Steps older than the last two checkpoints can't be undone.
+ */
+const CHECKPOINT_WEIGHT = 50_000;
+
+const weightOf = (op: TPaintOp) =>
+	op.type === "stroke"
+		? op.points.length
+		: op.type === "fill"
+			? op.spans.length
+			: 1;
+
+function loadImage(src: string) {
+	return new Promise<HTMLImageElement>((resolve, reject) => {
+		const image = new Image();
+		image.onload = () => resolve(image);
+		image.onerror = () =>
+			reject(new Error("Couldn't load an image in the painting"));
+		image.src = src;
+	});
+}
+
+function artSource(art: TArt, width: number, height: number): string | null {
+	switch (art.kind) {
+		case "blank":
+			return null;
+		case "image":
+			return art.src;
+		case "picture": {
+			const picture = getPicture(art.id);
+			if (!picture) throw new Error(`Unknown picture "${art.id}"`);
+			return svgDataUrl(pictureSvg(picture, width));
+		}
+		case "regions":
+			return svgDataUrl(
+				`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><path d="${regionsToPath(art.regions)}" fill="none" stroke="${PAINT_OUTLINE_COLOR}" stroke-width="${art.lineWidth}" stroke-linejoin="round"/></svg>`,
+			);
+	}
+}
+
+type TMask = { rect: TRect; canvas: HTMLCanvasElement };
+type TPatch = { rect: TRect; canvas: HTMLCanvasElement };
+/** The paint layer as it was after the first `count` ops. */
+type TCheckpoint = { canvas: HTMLCanvasElement; count: number };
+
+type TLiveStroke = {
+	op: TStrokeOp;
+	renderer: StrokeRenderer;
+	mask: TMask | null;
+	/** Everything drawn so far. */
+	bounds: TRect | null;
+	tail: TRect | null;
+};
+
+/**
+ * A painted page: the document, the canvases it is drawn on, and undo history.
+ * Knows nothing about the screen; see `PaintViewport` for zooming and input.
+ *
+ * Paint is a single layer under the line art. A stroke is first drawn at full
+ * strength on `ink`, copied to `stroke` with its paper grain and region mask
+ * applied, then merged into `paint` at the brush opacity.
+ */
+export class PaintSurface {
+	readonly width: number;
+	readonly height: number;
+	readonly art: TArt;
+	onChange: (() => void) | null = null;
+
+	/** Paint from before `ops`, which can no longer be undone. */
+	private base: HTMLCanvasElement | null = null;
+	/** `base` encoded for saving; null until it's needed. */
+	private baseUrl: string | null = null;
+	private checkpoint: TCheckpoint | null = null;
+	private ops: TPaintOp[] = [];
+	private redoOps: TPaintOp[] = [];
+	/** Pixels to put back per op, aligned with the end of `ops`. */
+	private patches: TPatch[] = [];
+
+	private readonly paint: HTMLCanvasElement;
+	private readonly paintCtx: CanvasRenderingContext2D;
+	private readonly ink: HTMLCanvasElement;
+	private readonly inkCtx: CanvasRenderingContext2D;
+	private readonly stroke: HTMLCanvasElement;
+	private readonly strokeCtx: CanvasRenderingContext2D;
+	private readonly regions: { lines: Uint8Array; labels: Int32Array } | null;
+	private readonly masks = new Map<number, TMask>();
+	private readonly grain = new Map<string, CanvasPattern | null>();
+	private live: TLiveStroke | null = null;
+
+	private constructor(
+		doc: TPaintDocument,
+		private readonly artCanvas: HTMLCanvasElement | null,
+		baseImage: HTMLImageElement | null,
+	) {
+		this.width = doc.width;
+		this.height = doc.height;
+		this.art = doc.art;
+		this.paint = createCanvas(doc.width, doc.height);
+		this.paintCtx = context2d(this.paint);
+		this.ink = createCanvas(doc.width, doc.height);
+		this.inkCtx = context2d(this.ink);
+		this.stroke = createCanvas(doc.width, doc.height);
+		this.strokeCtx = context2d(this.stroke);
+		if (artCanvas) {
+			const { data } = context2d(artCanvas).getImageData(
+				0,
+				0,
+				doc.width,
+				doc.height,
+			);
+			const lines = findLines(data);
+			this.regions = {
+				lines,
+				labels: labelRegions(lines, doc.width, doc.height),
+			};
+		} else {
+			this.regions = null;
+		}
+		if (baseImage) {
+			this.paintCtx.drawImage(baseImage, 0, 0);
+			this.base = this.copyPaint();
+			this.baseUrl = doc.base ?? null;
+		}
+		for (const op of doc.ops) {
+			this.draw(op);
+			this.ops.push(op);
+			this.updateCheckpoint();
+		}
+	}
+
+	static async open(doc: TPaintDocument) {
+		const src = artSource(doc.art, doc.width, doc.height);
+		const [image, base] = await Promise.all([
+			src ? loadImage(src) : null,
+			doc.base ? loadImage(doc.base) : null,
+		]);
+		if (!image) return new PaintSurface(doc, null, base);
+		const canvas = createCanvas(doc.width, doc.height);
+		context2d(canvas).drawImage(image, 0, 0, doc.width, doc.height);
+		return new PaintSurface(doc, canvas, base);
+	}
+
+	/** Frees canvas memory now; Safari is slow to collect it. */
+	dispose() {
+		for (const canvas of [
+			this.paint,
+			this.ink,
+			this.stroke,
+			this.artCanvas,
+			this.base,
+			this.checkpoint?.canvas,
+			...this.patches.map((patch) => patch.canvas),
+			...[...this.masks.values()].map((mask) => mask.canvas),
+		]) {
+			if (canvas) canvas.width = canvas.height = 0;
+		}
+	}
+
+	get canUndo() {
+		return this.ops.length > 0;
+	}
+
+	get canRedo() {
+		return this.redoOps.length > 0;
+	}
+
+	get hasRegions() {
+		return this.regions !== null;
+	}
+
+	contains({ x, y }: TPoint) {
+		return x >= 0 && y >= 0 && x < this.width && y < this.height;
+	}
+
+	// ---- Strokes ----
+
+	beginStroke(
+		op: Omit<TStrokeOp, "type" | "points">,
+		stayInside: TPoint | null,
+	) {
+		const clip =
+			stayInside && this.regions && this.contains(stayInside)
+				? ([Math.floor(stayInside.x), Math.floor(stayInside.y)] as [
+						number,
+						number,
+					])
+				: undefined;
+		this.live = this.startStroke({
+			type: "stroke",
+			...op,
+			points: [],
+			...(clip && { clip }),
+		});
+	}
+
+	addPoint(x: number, y: number, pressure: number) {
+		if (!this.live) return;
+		// Round first, so replaying the saved numbers draws the same stroke
+		const point = [
+			Math.round(x * 10) / 10,
+			Math.round(y * 10) / 10,
+			Math.round(pressure * 100) / 100,
+		] as const;
+		this.live.op.points.push(...point);
+		this.live.renderer.add(...point);
+	}
+
+	endStroke() {
+		const live = this.live;
+		if (!live) return;
+		this.live = null;
+		live.renderer.finish();
+		this.refreshStroke(live, null);
+		const rect = snapRect(live.bounds, this.width, this.height);
+		if (rect) {
+			this.record(live.op, rect, () => this.mergeStroke(live.op, rect));
+		}
+		this.clearStroke(rect);
+	}
+
+	cancelStroke() {
+		const live = this.live;
+		if (!live) return;
+		this.live = null;
+		const drawn = unionRect(live.bounds, live.renderer.takeDirty());
+		this.clearStroke(
+			snapRect(unionRect(drawn, live.tail), this.width, this.height),
+		);
+	}
+
+	private startStroke(op: TStrokeOp): TLiveStroke {
+		return {
+			op,
+			renderer: new StrokeRenderer(this.inkCtx, op),
+			mask: op.clip ? this.maskAt(...op.clip) : null,
+			bounds: null,
+			tail: null,
+		};
+	}
+
+	/** Brings `stroke` up to date with what was added to `ink`. */
+	private refreshStroke(live: TLiveStroke, pointer: TPoint | null) {
+		const dirty = live.renderer.takeDirty();
+		live.bounds = unionRect(live.bounds, dirty);
+		const oldTail = live.tail;
+		live.tail = pointer ? live.renderer.tailBounds(pointer) : null;
+		const rect = snapRect(
+			unionRect(unionRect(dirty, oldTail), live.tail),
+			this.width,
+			this.height,
+		);
+		if (!rect) return;
+
+		const ctx = this.strokeCtx;
+		ctx.save();
+		ctx.beginPath();
+		ctx.rect(rect.x, rect.y, rect.width, rect.height);
+		ctx.clip();
+		ctx.clearRect(rect.x, rect.y, rect.width, rect.height);
+		ctx.drawImage(
+			this.ink,
+			rect.x,
+			rect.y,
+			rect.width,
+			rect.height,
+			rect.x,
+			rect.y,
+			rect.width,
+			rect.height,
+		);
+		if (pointer) live.renderer.drawTail(ctx, pointer);
+		ctx.globalCompositeOperation = "destination-in";
+		const grain = getBrush(live.op.brush).grain;
+		if (grain) {
+			ctx.fillStyle = this.grainPattern(grain) ?? "#000";
+			ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
+		}
+		if (live.mask) {
+			ctx.drawImage(live.mask.canvas, live.mask.rect.x, live.mask.rect.y);
+		}
+		ctx.restore();
+	}
+
+	private mergeStroke(op: TStrokeOp, rect: TRect) {
+		const ctx = this.paintCtx;
+		ctx.save();
+		ctx.globalAlpha = op.opacity;
+		if (op.erase) ctx.globalCompositeOperation = "destination-out";
+		ctx.drawImage(
+			this.stroke,
+			rect.x,
+			rect.y,
+			rect.width,
+			rect.height,
+			rect.x,
+			rect.y,
+			rect.width,
+			rect.height,
+		);
+		ctx.restore();
+	}
+
+	private clearStroke(rect: TRect | null) {
+		if (!rect) return;
+		this.inkCtx.clearRect(rect.x, rect.y, rect.width, rect.height);
+		this.strokeCtx.clearRect(rect.x, rect.y, rect.width, rect.height);
+	}
+
+	private grainPattern(kind: "fine" | "coarse") {
+		if (!this.grain.has(kind)) {
+			this.grain.set(
+				kind,
+				this.strokeCtx.createPattern(grainTile(kind), "repeat"),
+			);
+		}
+		return this.grain.get(kind) ?? null;
+	}
+
+	// ---- Fills ----
+
+	/** Bucket fill at a point. Returns false if nothing could be filled. */
+	fill({ x, y }: TPoint, color: string) {
+		if (!this.contains({ x, y })) return false;
+		const { data } = this.paintCtx.getImageData(0, 0, this.width, this.height);
+		const spans = floodFill({
+			rgba: data,
+			width: this.width,
+			height: this.height,
+			x: Math.floor(x),
+			y: Math.floor(y),
+			regions: this.regions,
+		});
+		if (spans.length === 0) return false;
+		this.apply({ type: "fill", color, spans });
+		return true;
+	}
+
+	clear() {
+		this.apply({ type: "clear" });
+	}
+
+	/** A canvas that is opaque only over the region containing the point. */
+	private maskAt(x: number, y: number): TMask | null {
+		if (!this.regions) return null;
+		const { labels } = this.regions;
+		const column = Math.min(this.width - 1, Math.max(0, Math.floor(x)));
+		const row = Math.min(this.height - 1, Math.max(0, Math.floor(y)));
+		const label = labels[row * this.width + column];
+		if (!label) return null;
+		const cached = this.masks.get(label);
+		if (cached) {
+			// Reinsert so the map stays ordered by last use
+			this.masks.delete(label);
+			this.masks.set(label, cached);
+			return cached;
+		}
+
+		let left = this.width;
+		let right = -1;
+		let top = -1;
+		let bottom = -1;
+		for (let i = 0, py = 0; py < this.height; py++) {
+			for (let px = 0; px < this.width; px++, i++) {
+				if (labels[i] !== label) continue;
+				if (top < 0) top = py;
+				bottom = py;
+				if (px < left) left = px;
+				if (px > right) right = px;
+			}
+		}
+		const rect = {
+			x: left,
+			y: top,
+			width: right - left + 1,
+			height: bottom - top + 1,
+		};
+		const canvas = createCanvas(rect.width, rect.height);
+		const ctx = context2d(canvas);
+		const image = ctx.createImageData(rect.width, rect.height);
+		for (let py = 0, p = 3; py < rect.height; py++) {
+			let i = (top + py) * this.width + left;
+			for (let px = 0; px < rect.width; px++, i++, p += 4) {
+				if (labels[i] === label) image.data[p] = 255;
+			}
+		}
+		ctx.putImageData(image, 0, 0);
+
+		const mask = { rect, canvas };
+		this.masks.set(label, mask);
+		if (this.masks.size > MAX_CACHED_MASKS) {
+			const [oldest] = this.masks.keys();
+			this.masks.delete(oldest);
+		}
+		return mask;
+	}
+
+	// ---- History ----
+
+	undo() {
+		this.cancelStroke();
+		const op = this.ops.pop();
+		if (!op) return;
+		this.redoOps.push(op);
+		const patch = this.patches.pop();
+		if (patch) {
+			const { rect, canvas } = patch;
+			this.paintCtx.clearRect(rect.x, rect.y, rect.width, rect.height);
+			this.paintCtx.drawImage(canvas, rect.x, rect.y);
+		} else {
+			this.paintCtx.clearRect(0, 0, this.width, this.height);
+			const from =
+				this.checkpoint && this.checkpoint.count <= this.ops.length
+					? this.checkpoint
+					: { canvas: this.base, count: 0 };
+			if (from.canvas) this.paintCtx.drawImage(from.canvas, 0, 0);
+			for (const earlier of this.ops.slice(from.count)) this.draw(earlier);
+		}
+		if (this.checkpoint && this.checkpoint.count > this.ops.length) {
+			this.checkpoint = null;
+		}
+		this.onChange?.();
+	}
+
+	redo() {
+		this.cancelStroke();
+		const op = this.redoOps.pop();
+		if (op) this.apply(op, false);
+	}
+
+	private apply(op: TPaintOp, isNew = true) {
+		const rect = this.boundsOf(op);
+		if (rect) this.record(op, rect, () => this.draw(op), isNew);
+	}
+
+	/** Runs `draw` as an undoable step confined to `rect`. */
+	private record(op: TPaintOp, rect: TRect, draw: () => void, isNew = true) {
+		const canvas = createCanvas(rect.width, rect.height);
+		context2d(canvas).drawImage(this.paint, -rect.x, -rect.y);
+		this.patches.push({ rect, canvas });
+		let pixels = this.patches.reduce(
+			(sum, patch) => sum + patch.canvas.width * patch.canvas.height,
+			0,
+		);
+		while (
+			this.patches.length > UNDO_MAX_STEPS ||
+			(pixels > UNDO_MAX_PIXELS && this.patches.length > 1)
+		) {
+			const dropped = this.patches.shift();
+			if (!dropped) break;
+			pixels -= dropped.canvas.width * dropped.canvas.height;
+			dropped.canvas.width = dropped.canvas.height = 0;
+		}
+
+		draw();
+		this.ops.push(op);
+		this.updateCheckpoint();
+		if (isNew) this.redoOps = [];
+		this.onChange?.();
+	}
+
+	private copyPaint() {
+		const canvas = createCanvas(this.width, this.height);
+		context2d(canvas).drawImage(this.paint, 0, 0);
+		return canvas;
+	}
+
+	private updateCheckpoint() {
+		let weight = 0;
+		for (let i = this.checkpoint?.count ?? 0; i < this.ops.length; i++) {
+			weight += weightOf(this.ops[i]);
+		}
+		if (weight < CHECKPOINT_WEIGHT) return;
+		if (this.checkpoint) {
+			this.base = this.checkpoint.canvas;
+			this.baseUrl = null;
+			this.ops = this.ops.slice(this.checkpoint.count);
+		}
+		this.checkpoint = { canvas: this.copyPaint(), count: this.ops.length };
+	}
+
+	private boundsOf(op: TPaintOp): TRect | null {
+		const page = { x: 0, y: 0, width: this.width, height: this.height };
+		if (op.type === "stroke") {
+			let rect: TRect | null = null;
+			// Generous: tilt and pressure can widen a stroke past its nominal size
+			const reach = op.size * (op.tilt ?? 1) + 4;
+			for (let i = 0; i < op.points.length; i += 3) {
+				rect = unionRect(rect, {
+					x: op.points[i] - reach,
+					y: op.points[i + 1] - reach,
+					width: reach * 2,
+					height: reach * 2,
+				});
+			}
+			return snapRect(rect, this.width, this.height);
+		}
+		if (op.type === "fill") return spanBounds(op);
+		return page;
+	}
+
+	/** Paints a finished op, without touching history. */
+	private draw(op: TPaintOp) {
+		const ctx = this.paintCtx;
+		switch (op.type) {
+			case "clear":
+				ctx.clearRect(0, 0, this.width, this.height);
+				break;
+			case "fill":
+				ctx.fillStyle = op.color;
+				for (let i = 0; i < op.spans.length; i += 3) {
+					const [y, from, to] = [op.spans[i], op.spans[i + 1], op.spans[i + 2]];
+					ctx.fillRect(from, y, to - from, 1);
+				}
+				break;
+			case "region": {
+				const mask = this.maskAt(...op.at);
+				if (!mask) break;
+				const { width, height } = mask.canvas;
+				const tinted = createCanvas(width, height);
+				const tintedCtx = context2d(tinted);
+				tintedCtx.drawImage(mask.canvas, 0, 0);
+				tintedCtx.globalCompositeOperation = "source-in";
+				tintedCtx.fillStyle = op.color;
+				tintedCtx.fillRect(0, 0, width, height);
+				ctx.drawImage(tinted, mask.rect.x, mask.rect.y);
+				break;
+			}
+			case "stroke": {
+				const stroke = this.startStroke(op);
+				for (let i = 0; i + 2 < op.points.length; i += 3) {
+					stroke.renderer.add(op.points[i], op.points[i + 1], op.points[i + 2]);
+				}
+				stroke.renderer.finish();
+				this.refreshStroke(stroke, null);
+				const rect = snapRect(stroke.bounds, this.width, this.height);
+				if (rect) this.mergeStroke(op, rect);
+				this.clearStroke(rect);
+			}
+		}
+	}
+
+	// ---- Output ----
+
+	/**
+	 * Draws the page at the context's current transform, which must have nothing
+	 * under it yet. `pointer` is where the pen is now, in page pixels.
+	 */
+	render(ctx: CanvasRenderingContext2D, pointer: TPoint | null = null) {
+		ctx.drawImage(this.paint, 0, 0);
+		if (this.live) {
+			this.refreshStroke(this.live, pointer);
+			ctx.save();
+			ctx.globalAlpha = this.live.op.opacity;
+			if (this.live.op.erase) ctx.globalCompositeOperation = "destination-out";
+			ctx.drawImage(this.stroke, 0, 0);
+			ctx.restore();
+		}
+		ctx.save();
+		// The page goes in behind, so the eraser above only removes paint
+		ctx.globalCompositeOperation = "destination-over";
+		ctx.fillStyle = PAGE_COLOR;
+		ctx.fillRect(0, 0, this.width, this.height);
+		if (this.artCanvas) {
+			ctx.globalCompositeOperation = "multiply";
+			ctx.drawImage(this.artCanvas, 0, 0);
+		}
+		ctx.restore();
+	}
+
+	/** The visible color at a point, or null off the page. */
+	colorAt(point: TPoint) {
+		if (!this.contains(point)) return null;
+		const ctx = context2d(createCanvas(1, 1));
+		ctx.translate(-Math.floor(point.x), -Math.floor(point.y));
+		this.render(ctx);
+		const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+		return rgbToHex(r, g, b);
+	}
+
+	private flatten() {
+		const canvas = createCanvas(this.width, this.height);
+		this.render(context2d(canvas));
+		return canvas;
+	}
+
+	toPng() {
+		return new Promise<Blob>((resolve, reject) => {
+			this.flatten().toBlob(
+				(blob) =>
+					blob ? resolve(blob) : reject(new Error("Couldn't export the image")),
+				"image/png",
+			);
+		});
+	}
+
+	toDocument(): TPaintDocument {
+		const ops = withoutClearedOps(this.ops);
+		// A clear wiped the older paint as well
+		const wasCleared = ops.length < this.ops.length;
+		if (this.base && !wasCleared) {
+			this.baseUrl ??= this.base.toDataURL("image/png");
+		}
+		const base = wasCleared ? null : this.baseUrl;
+		return {
+			version: 2,
+			width: this.width,
+			height: this.height,
+			art: this.art,
+			...(base && { base }),
+			ops,
+			thumbnail: makeThumbnail(this.flatten()),
+		};
+	}
+}
+
+function spanBounds({ spans }: TFillOp): TRect | null {
+	if (spans.length === 0) return null;
+	let left = Number.POSITIVE_INFINITY;
+	let right = 0;
+	for (let i = 0; i < spans.length; i += 3) {
+		left = Math.min(left, spans[i + 1]);
+		right = Math.max(right, spans[i + 2]);
+	}
+	const top = spans[0];
+	return {
+		x: left,
+		y: top,
+		width: right - left,
+		height: spans[spans.length - 3] - top + 1,
+	};
+}

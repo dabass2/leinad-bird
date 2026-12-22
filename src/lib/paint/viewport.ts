@@ -1,0 +1,704 @@
+import type { TBrushId, TPaintTool, TPoint } from "#/types/paint";
+import { context2d, NEUTRAL_PRESSURE } from "./brushes";
+import type { PaintSurface } from "./surface";
+import {
+	clampView,
+	fitView,
+	type TInsets,
+	type TView,
+	toPage,
+	zoomView,
+} from "./view";
+
+export type TViewportSettings = {
+	tool: TPaintTool;
+	brush: TBrushId;
+	color: string;
+	/** For the active tool, in page pixels. */
+	size: number;
+	opacity: number;
+	/** 0 follows the hand exactly, 1 is the steadiest. */
+	smoothing: number;
+	stayInLines: boolean;
+	/** Fingers only move the page, so a resting palm can't draw. */
+	penOnly: boolean;
+	/** Screen edges covered by toolbars. */
+	insets: TInsets;
+};
+
+export type TViewportEvents = {
+	/** The stylus touched the page for the first time. */
+	onPenDetected: () => void;
+	onColorPicked: (color: string) => void;
+	onColorUsed: (color: string) => void;
+	/** Zoom relative to the whole page fitting the screen. */
+	onZoomChange: (zoom: number) => void;
+	/** The painting changed, including by undo and redo. */
+	onChange: () => void;
+};
+
+/** The last finger may move this far, in pixels, and still count as a tap. */
+const TAP_SLOP = 12;
+const TAP_MS = 300;
+/** A second finger this soon after the first means a pinch, not a drawing. */
+const PINCH_GRACE_MS = 250;
+const PINCH_GRACE_DISTANCE = 40;
+/** Touches this soon after the pen was near the screen are the drawing hand. */
+const PALM_MS = 350;
+/** Wheel events closer together than this belong to one gesture. */
+const WHEEL_GESTURE_MS = 250;
+
+/** Buttons bit for the eraser end of a stylus. */
+const PEN_ERASER_BUTTON = 32;
+
+type TAction =
+	| {
+			kind: "stroke";
+			pointerId: number;
+			/** Smoothed position, in page pixels. */
+			at: TPoint;
+			raw: TPoint;
+			pressure: number;
+			startedAt: number;
+			startScreen: TPoint;
+	  }
+	/** Fills on release, so a pinch that starts with one finger doesn't. */
+	| { kind: "fill"; pointerId: number; start: TPoint; last: TPoint }
+	| { kind: "pick"; pointerId: number; color: string | null; last: TPoint }
+	| { kind: "pan"; pointerId: number; last: TPoint }
+	| {
+			kind: "touches";
+			startedAt: number;
+			fingers: number;
+			moved: number;
+			center: TPoint;
+			spread: number;
+	  };
+
+/** How far a pen is laid over, as a stroke width multiplier. */
+function tiltWidth(e: PointerEvent) {
+	const { altitudeAngle } = e as PointerEvent & { altitudeAngle?: number };
+	const altitude =
+		altitudeAngle ??
+		Math.PI / 2 - (Math.hypot(e.tiltX, e.tiltY) * Math.PI) / 180;
+	// Normal writing angles stay thin; it widens once clearly on its side
+	const lean = Math.min(1, Math.max(0, (0.75 - altitude) / 0.45));
+	return Math.round((1 + lean * 4) * 100) / 100;
+}
+
+/**
+ * Shows a `PaintSurface` on a screen canvas and turns mouse, touch and stylus
+ * input into strokes, fills, panning and zooming.
+ */
+export class PaintViewport {
+	private readonly ctx: CanvasRenderingContext2D;
+	private readonly abort = new AbortController();
+	private readonly observer: ResizeObserver;
+	private view: TView = { scale: 1, x: 0, y: 0 };
+	private screen = { width: 1, height: 1 };
+	private frame = 0;
+	/** Keep refitting on resize until the user zooms or pans. */
+	private autoFit = true;
+
+	private action: TAction | null = null;
+	private readonly touches = new Map<number, TPoint>();
+	private penSeen = false;
+	private penDown = false;
+	private lastPenAt = Number.NEGATIVE_INFINITY;
+	private hover: TPoint | null = null;
+	private spaceHeld = false;
+	private altHeld = false;
+	private wheel = { at: 0, zooms: false };
+
+	constructor(
+		private readonly canvas: HTMLCanvasElement,
+		private readonly surface: PaintSurface,
+		private settings: TViewportSettings,
+		private readonly events: TViewportEvents,
+	) {
+		this.ctx = context2d(canvas);
+		const { signal } = this.abort;
+		canvas.addEventListener("pointerdown", this.onPointerDown, { signal });
+		canvas.addEventListener("pointermove", this.onPointerMove, { signal });
+		canvas.addEventListener("pointerup", this.onPointerUp, { signal });
+		canvas.addEventListener("pointercancel", this.onPointerCancel, { signal });
+		canvas.addEventListener("pointerleave", this.onPointerLeave, { signal });
+		canvas.addEventListener("wheel", this.onWheel, { signal, passive: false });
+		// Safari ignores parts of `touch-action`: without these a pen stroke can
+		// scroll the page, select text, or start the magnifier or Scribble
+		for (const type of ["touchstart", "touchmove", "contextmenu"]) {
+			canvas.addEventListener(type, (e) => e.preventDefault(), {
+				signal,
+				passive: false,
+			});
+		}
+		// Safari's own pinch zoom, from a Mac trackpad
+		let gestureScale = 1;
+		canvas.addEventListener(
+			"gesturestart",
+			(e) => {
+				e.preventDefault();
+				gestureScale = 1;
+			},
+			{ signal },
+		);
+		canvas.addEventListener(
+			"gesturechange",
+			(e) => {
+				e.preventDefault();
+				const { scale, clientX, clientY } = e as MouseEvent & { scale: number };
+				if (this.touches.size > 0) return;
+				this.zoomAt(scale / gestureScale, this.toScreen({ clientX, clientY }));
+				gestureScale = scale;
+			},
+			{ signal },
+		);
+
+		surface.onChange = () => {
+			this.invalidate();
+			this.events.onChange();
+		};
+		this.observer = new ResizeObserver(() => this.resize());
+		this.observer.observe(canvas);
+		this.resize();
+	}
+
+	dispose() {
+		this.commitAction();
+		this.abort.abort();
+		this.observer.disconnect();
+		cancelAnimationFrame(this.frame);
+	}
+
+	update(settings: TViewportSettings) {
+		const { insets } = this.settings;
+		this.settings = settings;
+		const next = settings.insets;
+		if (
+			this.autoFit &&
+			(insets.top !== next.top ||
+				insets.right !== next.right ||
+				insets.bottom !== next.bottom ||
+				insets.left !== next.left)
+		) {
+			this.fitToScreen();
+		}
+		this.updateCursor();
+		this.invalidate();
+	}
+
+	/** Keys that switch tool for as long as they are held. */
+	setHeldKeys(keys: { space?: boolean; alt?: boolean }) {
+		this.spaceHeld = keys.space ?? this.spaceHeld;
+		this.altHeld = keys.alt ?? this.altHeld;
+		this.updateCursor();
+		this.invalidate();
+	}
+
+	fitToScreen() {
+		this.autoFit = true;
+		this.setView(this.fitted());
+	}
+
+	zoomBy(factor: number) {
+		const { insets } = this.settings;
+		this.zoomAt(factor, {
+			x: (insets.left + this.screen.width - insets.right) / 2,
+			y: (insets.top + this.screen.height - insets.bottom) / 2,
+		});
+	}
+
+	get isDrawing() {
+		return this.action?.kind === "stroke";
+	}
+
+	readonly invalidate = () => {
+		if (this.frame) return;
+		this.frame = requestAnimationFrame(() => {
+			this.frame = 0;
+			this.render();
+		});
+	};
+
+	// ---- View ----
+
+	private fitted() {
+		return fitView(this.surface, this.screen, this.settings.insets);
+	}
+
+	private setView(view: TView) {
+		this.view = clampView(view, this.surface, this.screen);
+		this.events.onZoomChange(this.view.scale / this.fitted().scale);
+		this.invalidate();
+	}
+
+	private zoomAt(factor: number, anchor: TPoint) {
+		this.autoFit = false;
+		const minScale = this.fitted().scale * 0.4;
+		this.setView(zoomView(this.view, factor, anchor, minScale));
+	}
+
+	private panBy(dx: number, dy: number) {
+		this.autoFit = false;
+		this.setView({
+			...this.view,
+			x: this.view.x + dx,
+			y: this.view.y + dy,
+		});
+	}
+
+	private resize() {
+		const { clientWidth: width, clientHeight: height } = this.canvas;
+		if (!width || !height) return;
+		this.screen = { width, height };
+		const ratio = Math.min(3, window.devicePixelRatio || 1);
+		this.canvas.width = Math.round(width * ratio);
+		this.canvas.height = Math.round(height * ratio);
+		this.setView(this.autoFit ? this.fitted() : this.view);
+		// Resizing blanks the canvas, so don't wait a frame to redraw it
+		this.render();
+	}
+
+	private render() {
+		const ctx = this.ctx;
+		const { view } = this;
+		const ratio = this.canvas.width / this.screen.width;
+		ctx.setTransform(1, 0, 0, 1, 0, 0);
+		ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+		ctx.setTransform(
+			view.scale * ratio,
+			0,
+			0,
+			view.scale * ratio,
+			view.x * ratio,
+			view.y * ratio,
+		);
+		ctx.imageSmoothingQuality = "medium";
+		const pointer = this.action?.kind === "stroke" ? this.action.raw : null;
+		this.surface.render(ctx, pointer);
+		ctx.strokeStyle = "rgba(0, 0, 0, 0.18)";
+		ctx.lineWidth = 1 / view.scale;
+		ctx.strokeRect(0, 0, this.surface.width, this.surface.height);
+
+		ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+		if (this.action?.kind === "pick") this.drawLoupe(this.action);
+		else if (this.hover && this.showsBrushOutline()) {
+			this.drawBrushOutline(this.hover);
+		}
+	}
+
+	private showsBrushOutline() {
+		const tool = this.toolInHand();
+		return tool === "brush" || tool === "eraser";
+	}
+
+	private drawBrushOutline({ x, y }: TPoint) {
+		const ctx = this.ctx;
+		const radius = Math.max(2, (this.settings.size * this.view.scale) / 2);
+		ctx.beginPath();
+		ctx.arc(x, y, radius, 0, Math.PI * 2);
+		ctx.lineWidth = 2.5;
+		ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
+		ctx.stroke();
+		ctx.lineWidth = 1;
+		ctx.strokeStyle = "rgba(0, 0, 0, 0.75)";
+		ctx.stroke();
+	}
+
+	/** A swatch above the finger, which would otherwise hide what it's picking. */
+	private drawLoupe({ last, color }: { last: TPoint; color: string | null }) {
+		if (!color) return;
+		const ctx = this.ctx;
+		const y = last.y > 90 ? last.y - 56 : last.y + 56;
+		ctx.beginPath();
+		ctx.arc(last.x, y, 28, 0, Math.PI * 2);
+		ctx.fillStyle = color;
+		ctx.fill();
+		ctx.lineWidth = 6;
+		ctx.strokeStyle = "rgba(0, 0, 0, 0.25)";
+		ctx.stroke();
+		ctx.lineWidth = 4;
+		ctx.strokeStyle = "#ffffff";
+		ctx.stroke();
+	}
+
+	// ---- Input ----
+
+	private toolInHand(): TPaintTool {
+		if (this.spaceHeld) return "pan";
+		if (this.altHeld) return "picker";
+		return this.settings.tool;
+	}
+
+	private updateCursor() {
+		const tool = this.toolInHand();
+		this.canvas.style.cursor =
+			this.action?.kind === "pan"
+				? "grabbing"
+				: tool === "pan"
+					? "grab"
+					: tool === "brush" || tool === "eraser"
+						? "none"
+						: "crosshair";
+	}
+
+	private toScreen(e: { clientX: number; clientY: number }): TPoint {
+		const rect = this.canvas.getBoundingClientRect();
+		return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+	}
+
+	private readonly onPointerDown = (e: PointerEvent) => {
+		const at = this.toScreen(e);
+		// Close the phone keyboard, and stop Space from pressing the last button
+		if (document.activeElement instanceof HTMLElement) {
+			document.activeElement.blur();
+		}
+		try {
+			this.canvas.setPointerCapture(e.pointerId);
+		} catch {
+			// the pointer is already gone
+		}
+
+		if (e.pointerType === "touch") {
+			this.hover = null;
+			if (this.penDown || e.timeStamp - this.lastPenAt < PALM_MS) return;
+			this.touches.set(e.pointerId, at);
+			if (this.touches.size > 1) {
+				this.yieldToPinch();
+				this.startTouches();
+			} else if (this.settings.penOnly) {
+				this.startTouches();
+			} else {
+				this.startTool(e, at);
+			}
+			return;
+		}
+
+		if (e.pointerType === "pen") {
+			this.penDown = true;
+			this.lastPenAt = e.timeStamp;
+			if (!this.penSeen) {
+				this.penSeen = true;
+				this.events.onPenDetected();
+			}
+			// A palm often lands first; undo whatever it began
+			this.touches.clear();
+			this.cancelAction();
+			this.startTool(e, at);
+			return;
+		}
+
+		if (this.action) return;
+		if (e.button === 1) {
+			e.preventDefault();
+			this.action = { kind: "pan", pointerId: e.pointerId, last: at };
+			this.updateCursor();
+		} else if (e.button === 0) {
+			this.startTool(e, at);
+		}
+	};
+
+	private startTool(e: PointerEvent, at: TPoint) {
+		const { pointerId } = e;
+		const { settings } = this;
+		const page = toPage(this.view, at);
+		const flipped = (e.buttons & PEN_ERASER_BUTTON) !== 0;
+		const tool = flipped ? "eraser" : this.toolInHand();
+		switch (tool) {
+			case "pan":
+				this.action = { kind: "pan", pointerId, last: at };
+				break;
+			case "fill":
+				this.action = { kind: "fill", pointerId, start: at, last: at };
+				break;
+			case "picker":
+				this.action = {
+					kind: "pick",
+					pointerId,
+					last: at,
+					color: this.surface.colorAt(page),
+				};
+				break;
+			default: {
+				const erase = tool === "eraser";
+				const isPen = e.pointerType === "pen";
+				const pressure = this.pressureOf(e, NEUTRAL_PRESSURE);
+				this.surface.beginStroke(
+					{
+						brush: erase ? "marker" : settings.brush,
+						color: erase ? "#000000" : settings.color,
+						size: settings.size,
+						opacity: settings.opacity,
+						...(erase && { erase }),
+						...(isPen && !erase && { tilt: tiltWidth(e) }),
+					},
+					settings.stayInLines ? page : null,
+				);
+				this.surface.addPoint(page.x, page.y, pressure);
+				this.action = {
+					kind: "stroke",
+					pointerId,
+					at: page,
+					raw: page,
+					pressure,
+					startedAt: e.timeStamp,
+					startScreen: at,
+				};
+			}
+		}
+		this.updateCursor();
+		this.invalidate();
+	}
+
+	/** Pens report pressure; everything else draws at a steady middle weight. */
+	private pressureOf(e: PointerEvent, previous: number) {
+		if (e.pointerType !== "pen") return NEUTRAL_PRESSURE;
+		// Ease between readings so one noisy sample doesn't make a blob
+		return previous + (e.pressure - previous) * 0.6;
+	}
+
+	private readonly onPointerMove = (e: PointerEvent) => {
+		const at = this.toScreen(e);
+		if (e.pointerType !== "touch") {
+			this.hover = at;
+			this.invalidate();
+		}
+		if (e.pointerType === "pen") this.lastPenAt = e.timeStamp;
+
+		if (this.touches.has(e.pointerId)) {
+			this.touches.set(e.pointerId, at);
+			if (this.action?.kind === "touches") {
+				this.moveTouches(this.action);
+				return;
+			}
+		}
+
+		const { action } = this;
+		if (!action || action.kind === "touches") return;
+		if (action.pointerId !== e.pointerId) return;
+		switch (action.kind) {
+			case "pan":
+				this.panBy(at.x - action.last.x, at.y - action.last.y);
+				action.last = at;
+				break;
+			case "fill":
+				action.last = at;
+				break;
+			case "pick":
+				action.last = at;
+				action.color = this.surface.colorAt(toPage(this.view, at));
+				this.invalidate();
+				break;
+			case "stroke": {
+				// Pencils sample faster than the screen refreshes; use every sample
+				const samples = e.getCoalescedEvents?.() ?? [];
+				for (const sample of samples.length > 0 ? samples : [e]) {
+					this.extendStroke(action, sample);
+				}
+				this.invalidate();
+			}
+		}
+	};
+
+	private extendStroke(
+		action: Extract<TAction, { kind: "stroke" }>,
+		e: PointerEvent,
+	) {
+		const raw = toPage(this.view, this.toScreen(e));
+		action.raw = raw;
+		action.pressure = this.pressureOf(e, action.pressure);
+		const follow = 1 - this.settings.smoothing * 0.85;
+		const next = {
+			x: action.at.x + (raw.x - action.at.x) * follow,
+			y: action.at.y + (raw.y - action.at.y) * follow,
+		};
+		const moved =
+			Math.hypot(next.x - action.at.x, next.y - action.at.y) * this.view.scale;
+		// Skip sub-pixel jitter
+		if (moved < 0.6) return;
+		action.at = next;
+		this.surface.addPoint(next.x, next.y, action.pressure);
+	}
+
+	private readonly onPointerUp = (e: PointerEvent) => {
+		if (e.pointerType === "pen") {
+			this.penDown = false;
+			this.lastPenAt = e.timeStamp;
+		}
+		if (this.touches.delete(e.pointerId) && this.action?.kind === "touches") {
+			this.liftTouch(this.action);
+			return;
+		}
+		if (
+			this.action &&
+			this.action.kind !== "touches" &&
+			this.action.pointerId === e.pointerId
+		) {
+			this.commitAction();
+		}
+	};
+
+	private readonly onPointerCancel = (e: PointerEvent) => {
+		if (e.pointerType !== "touch") {
+			this.onPointerUp(e);
+			return;
+		}
+		// iOS cancels touches it decides were a palm
+		this.touches.delete(e.pointerId);
+		if (this.action?.kind === "touches") {
+			if (this.touches.size === 0) this.action = null;
+			else this.rebaseTouches(this.action);
+		} else if (this.action?.pointerId === e.pointerId) {
+			this.cancelAction();
+		}
+	};
+
+	private readonly onPointerLeave = (e: PointerEvent) => {
+		if (e.pointerType === "touch") return;
+		this.hover = null;
+		this.invalidate();
+	};
+
+	/** Finishes the action in progress, as when the pointer lifts. */
+	private commitAction() {
+		const { action } = this;
+		this.action = null;
+		if (action?.kind === "stroke") {
+			const { raw, at, pressure } = action;
+			// Smoothing lags behind; end where the pointer actually stopped
+			if (raw.x !== at.x || raw.y !== at.y) {
+				this.surface.addPoint(raw.x, raw.y, pressure);
+			}
+			this.surface.endStroke();
+			if (this.settings.tool === "brush") {
+				this.events.onColorUsed(this.settings.color);
+			}
+		} else if (action?.kind === "fill") {
+			const { start, last } = action;
+			const { color } = this.settings;
+			if (
+				Math.hypot(last.x - start.x, last.y - start.y) <= TAP_SLOP &&
+				this.surface.fill(toPage(this.view, start), color)
+			) {
+				this.events.onColorUsed(color);
+			}
+		} else if (action?.kind === "pick" && action.color) {
+			this.events.onColorPicked(action.color);
+		}
+		this.updateCursor();
+		this.invalidate();
+	}
+
+	private cancelAction() {
+		if (this.action?.kind === "stroke") this.surface.cancelStroke();
+		this.action = null;
+		this.updateCursor();
+		this.invalidate();
+	}
+
+	/** A second finger landed: drop a stroke that had barely begun, or keep it. */
+	private yieldToPinch() {
+		const { action } = this;
+		if (action?.kind === "stroke") {
+			const [first] = this.touches.values();
+			const { startScreen, startedAt } = action;
+			const isAccident =
+				performance.now() - startedAt < PINCH_GRACE_MS ||
+				Math.hypot(first.x - startScreen.x, first.y - startScreen.y) <
+					PINCH_GRACE_DISTANCE;
+			if (!isAccident) {
+				this.commitAction();
+				return;
+			}
+		}
+		if (action?.kind !== "touches") this.cancelAction();
+	}
+
+	// ---- Finger gestures ----
+
+	private measureTouches() {
+		const points = [...this.touches.values()];
+		const center = {
+			x: points.reduce((sum, p) => sum + p.x, 0) / points.length,
+			y: points.reduce((sum, p) => sum + p.y, 0) / points.length,
+		};
+		const spread =
+			points.reduce(
+				(sum, p) => sum + Math.hypot(p.x - center.x, p.y - center.y),
+				0,
+			) / points.length;
+		return { center, spread };
+	}
+
+	private startTouches() {
+		const previous = this.action?.kind === "touches" ? this.action : null;
+		this.action = {
+			kind: "touches",
+			startedAt: previous?.startedAt ?? performance.now(),
+			fingers: Math.max(previous?.fingers ?? 0, this.touches.size),
+			moved: previous?.moved ?? 0,
+			...this.measureTouches(),
+		};
+	}
+
+	/** Continue from the fingers still down, without the view jumping. */
+	private rebaseTouches(action: Extract<TAction, { kind: "touches" }>) {
+		Object.assign(action, this.measureTouches());
+	}
+
+	private moveTouches(action: Extract<TAction, { kind: "touches" }>) {
+		const { center, spread } = this.measureTouches();
+		const dx = center.x - action.center.x;
+		const dy = center.y - action.center.y;
+		if (action.fingers === 1 && action.moved === 0) {
+			// Hold still until it's clearly a drag, so a resting hand doesn't nudge
+			// the page
+			if (Math.hypot(dx, dy) < TAP_SLOP) return;
+		}
+		action.moved += Math.hypot(dx, dy) + Math.abs(spread - action.spread);
+		this.panBy(dx, dy);
+		if (this.touches.size > 1 && action.spread > 0 && spread > 0) {
+			this.zoomAt(spread / action.spread, center);
+		}
+		action.center = center;
+		action.spread = spread;
+	}
+
+	private liftTouch(action: Extract<TAction, { kind: "touches" }>) {
+		if (this.touches.size > 0) {
+			this.rebaseTouches(action);
+			return;
+		}
+		this.action = null;
+		const isTap =
+			action.moved < TAP_SLOP && performance.now() - action.startedAt < TAP_MS;
+		if (isTap && action.fingers === 2) this.surface.undo();
+		if (isTap && action.fingers === 3) this.surface.redo();
+	}
+
+	// ---- Wheel ----
+
+	private readonly onWheel = (e: WheelEvent) => {
+		e.preventDefault();
+		if (this.action) return;
+		const at = this.toScreen(e);
+		// Trackpad pinches arrive as wheel events with ctrlKey set
+		if (e.ctrlKey || e.metaKey) {
+			this.zoomAt(Math.exp(-Math.max(-60, Math.min(60, e.deltaY)) * 0.01), at);
+			return;
+		}
+		// A mouse wheel zooms and a trackpad scroll pans. Only the first event of
+		// a gesture tells them apart: wheels start with a large vertical step.
+		if (e.timeStamp - this.wheel.at > WHEEL_GESTURE_MS) {
+			this.wheel.zooms =
+				e.deltaMode !== WheelEvent.DOM_DELTA_PIXEL ||
+				(e.deltaX === 0 && Math.abs(e.deltaY) >= 50);
+		}
+		this.wheel.at = e.timeStamp;
+		if (this.wheel.zooms) {
+			this.zoomAt(e.deltaY < 0 ? 1.15 : 1 / 1.15, at);
+		} else {
+			this.panBy(-e.deltaX, -e.deltaY);
+		}
+	};
+}
