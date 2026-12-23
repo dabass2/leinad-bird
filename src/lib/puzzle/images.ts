@@ -15,10 +15,8 @@ export interface TPuzzleImage {
 	height: number;
 }
 
-/** Above this many pieces, each one needs more detail than the normal image has */
-const LARGE_IMAGE_PIECES = 200;
-/** Scans too small to offer a sharper version */
-const NO_LARGE_IMAGE = new Set(["oxbow", "venice", "cypresses"]);
+/** Scans too small to offer a detailed version */
+const NO_DETAIL = new Set(["oxbow", "venice", "cypresses"]);
 
 const image = (
 	id: string,
@@ -120,10 +118,14 @@ export const PUZZLE_IMAGES: TPuzzleImage[] = [
 export const getPuzzleImage = (id: string) =>
 	PUZZLE_IMAGES.find((img) => img.id === id);
 
-export const puzzleImageUrl = (id: string, pieces: number) => {
-	const isLarge = pieces > LARGE_IMAGE_PIECES && !NO_LARGE_IMAGE.has(id);
-	return `${import.meta.env.BASE_URL}puzzle/${id}${isLarge ? "-large" : ""}.webp`;
-};
+export const puzzleImageUrl = (id: string) =>
+	`${import.meta.env.BASE_URL}puzzle/${id}.webp`;
+
+/** Over twice the resolution, for zooming in. Null if there isn't one. */
+export const puzzleDetailUrl = (id: string) =>
+	NO_DETAIL.has(id)
+		? null
+		: `${import.meta.env.BASE_URL}puzzle/${id}-large.webp`;
 
 export const puzzleThumbUrl = (id: string) =>
 	`${import.meta.env.BASE_URL}puzzle/${id}-thumb.webp`;

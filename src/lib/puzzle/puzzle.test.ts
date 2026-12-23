@@ -19,6 +19,12 @@ import {
 	TAB_REACH,
 	tracePiece,
 } from "./shapes";
+import {
+	atlasLayout,
+	MAX_ATLAS_PIXELS,
+	maxSpriteScale,
+	pictureArea,
+} from "./sprites";
 import { parsePuzzle, serializePuzzle } from "./storage";
 
 const SIZE = { width: 1600, height: 1200 };
@@ -91,6 +97,39 @@ describe("cutting", () => {
 			}
 		});
 		expect(w).toBeGreaterThan(0);
+	});
+});
+
+describe("sprites", () => {
+	it("fit the canvas size limit for every painting and piece count", () => {
+		for (const image of PUZZLE_IMAGES) {
+			for (const count of PIECE_COUNTS) {
+				const grid = gridFor(count, image.width, image.height);
+				const scale = maxSpriteScale(grid, image.width);
+				const { width, height } = atlasLayout(grid, scale);
+				expect(width * height).toBeLessThanOrEqual(MAX_ATLAS_PIXELS);
+				expect(scale).toBe(1);
+			}
+		}
+	});
+
+	it("never read from outside the picture, but cover the whole piece", () => {
+		for (const count of PIECE_COUNTS) {
+			const grid = gridFor(count, SIZE.width, SIZE.height);
+			const { w, h } = cellSize(grid);
+			for (let piece = 0; piece < count; piece++) {
+				const { x, y, width, height } = pictureArea(grid, piece);
+				const center = pieceCenter(grid, piece);
+				expect(x).toBeGreaterThanOrEqual(0);
+				expect(y).toBeGreaterThanOrEqual(0);
+				expect(x + width).toBeLessThanOrEqual(grid.width + 1e-6);
+				expect(y + height).toBeLessThanOrEqual(grid.height + 1e-6);
+				expect(x).toBeLessThanOrEqual(center.x - w / 2 + 1e-6);
+				expect(y).toBeLessThanOrEqual(center.y - h / 2 + 1e-6);
+				expect(x + width).toBeGreaterThanOrEqual(center.x + w / 2 - 1e-6);
+				expect(y + height).toBeGreaterThanOrEqual(center.y + h / 2 - 1e-6);
+			}
+		}
 	});
 });
 
