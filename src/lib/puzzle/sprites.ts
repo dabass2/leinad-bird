@@ -14,6 +14,23 @@ function spriteSize(grid: TGrid) {
 	return { width: w + pad * 2, height: h + pad * 2 };
 }
 
+/**
+ * The part of the picture a piece's sprite covers. Kept inside the picture:
+ * Safari misplaces the result when asked to draw from beyond an image's edge.
+ */
+export function pictureArea(grid: TGrid, piece: number) {
+	const { width, height } = spriteSize(grid);
+	const center = pieceCenter(grid, piece);
+	const x = Math.max(0, center.x - width / 2);
+	const y = Math.max(0, center.y - height / 2);
+	return {
+		x,
+		y,
+		width: Math.min(grid.width, center.x + width / 2) - x,
+		height: Math.min(grid.height, center.y + height / 2) - y,
+	};
+}
+
 /** Highest useful sprite scale: the image's own detail, within canvas limits. */
 export function maxSpriteScale(grid: TGrid, imageWidth: number) {
 	const { width, height } = spriteSize(grid);
@@ -81,16 +98,17 @@ export class SpriteAtlas {
 			ctx.scale(scale, scale);
 			ctx.translate(-left, -top);
 			ctx.clip(path);
+			const part = pictureArea(grid, piece);
 			ctx.drawImage(
 				source.canvas,
-				left * scale,
-				top * scale,
-				width * scale,
-				height * scale,
-				left,
-				top,
-				width,
-				height,
+				part.x * scale,
+				part.y * scale,
+				part.width * scale,
+				part.height * scale,
+				part.x,
+				part.y,
+				part.width,
+				part.height,
 			);
 			// Light on the top-left edges and shade on the bottom-right ones
 			ctx.lineWidth = bevel * 1.6;
