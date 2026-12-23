@@ -10,70 +10,98 @@ export interface TCamera {
 /** One small piece of painting, in world coordinates. */
 export type TPaintStep = (ctx: CanvasRenderingContext2D) => void;
 
+interface TLayer {
+	canvas: HTMLCanvasElement;
+	ctx: CanvasRenderingContext2D;
+	/** The view it was painted for */
+	camera: TCamera;
+}
+
 /** Painting time to spend per frame, so the page stays responsive */
 const SLICE_MS = 8;
 /** Paint calls are queued to the GPU, so time alone doesn't bound the work */
 const SLICE_STEPS = 60;
 
+const isSameView = (a: TCamera, b: TCamera) =>
+	a.x === b.x && a.y === b.y && a.scale === b.scale;
+
 /**
  * A full-resolution rendering of the zoomed-in view. It's too slow to repaint
- * every frame, so it's built up over several, slid along while panning, and
- * patched where a single piece changes.
+ * every frame, so a new one is built over several while the last stays on
+ * screen: slid along while panning, and patched where a piece changes.
  */
 export class DetailLayer {
-	private readonly layer = createCanvas(0, 0);
-	private camera: TCamera | null = null;
-	private steps: TPaintStep[] = [];
-	private nextStep = 0;
+	private shown: TLayer | null = null;
+	private next: (TLayer & { steps: TPaintStep[]; done: number }) | null = null;
+	/** Something shown is correct but not at full resolution */
+	private isStale = false;
 
 	constructor(
-		private readonly applyCamera: (ctx: CanvasRenderingContext2D) => void,
+		private readonly applyCamera: (
+			ctx: CanvasRenderingContext2D,
+			camera: TCamera,
+		) => void,
 	) {}
 
-	get isReady() {
-		return this.camera !== null && this.nextStep >= this.steps.length;
+	/** Whether what's shown fills exactly this view, sharp or not. */
+	covers(camera: TCamera) {
+		return this.shown !== null && isSameView(this.shown.camera, camera);
 	}
 
-	/** Whether this shows (or is on its way to showing) exactly this view. */
-	matches(camera: TCamera) {
-		return (
-			this.camera?.x === camera.x &&
-			this.camera.y === camera.y &&
-			this.camera.scale === camera.scale
-		);
+	/** Whether what's shown is this view at full resolution. */
+	isFinished(camera: TCamera) {
+		return this.covers(camera) && !this.isStale;
 	}
 
-	begin(
+	/** Whether there's a picture at this zoom, though maybe panned elsewhere. */
+	isUsable(camera: TCamera) {
+		return this.shown?.camera.scale === camera.scale;
+	}
+
+	/** Does a slice of work towards showing this view at full resolution. */
+	build(
 		camera: TCamera,
 		size: { width: number; height: number },
-		steps: TPaintStep[],
+		makeSteps: () => TPaintStep[],
 	) {
-		const { canvas, ctx } = this.layer;
-		// Assigning a size also clears the canvas and resets its state
-		canvas.width = size.width;
-		canvas.height = size.height;
-		this.applyCamera(ctx);
-		this.camera = { ...camera };
-		this.steps = steps;
-		this.nextStep = 0;
-	}
-
-	advance() {
+		if (!this.next || !isSameView(this.next.camera, camera)) {
+			this.cancelBuild();
+			const layer = createCanvas(size.width, size.height);
+			this.applyCamera(layer.ctx, camera);
+			this.next = {
+				...layer,
+				camera: { ...camera },
+				steps: makeSteps(),
+				done: 0,
+			};
+		}
+		const { next } = this;
 		const startedAt = performance.now();
-		const last = Math.min(this.steps.length, this.nextStep + SLICE_STEPS);
-		while (this.nextStep < last) {
-			this.steps[this.nextStep++](this.layer.ctx);
+		const last = Math.min(next.steps.length, next.done + SLICE_STEPS);
+		while (next.done < last) {
+			next.steps[next.done++](next.ctx);
 			if (performance.now() - startedAt > SLICE_MS) break;
 		}
-		if (this.isReady) {
-			this.steps = [];
-			this.nextStep = 0;
-		}
+		if (next.done < next.steps.length) return;
+
+		if (this.shown) this.shown.canvas.width = 0;
+		this.shown = { canvas: next.canvas, ctx: next.ctx, camera: next.camera };
+		this.next = null;
+		this.isStale = false;
+	}
+
+	/** Has the picture rebuilt, showing the current one until that's done. */
+	markStale() {
+		this.isStale = true;
+		this.cancelBuild();
 	}
 
 	/** Repaints just the given area, in world coordinates. */
 	patch(area: TRect, steps: TPaintStep[]) {
-		const { ctx } = this.layer;
+		// A build in progress has the old contents
+		this.cancelBuild();
+		if (!this.shown) return;
+		const { ctx, camera } = this.shown;
 		ctx.save();
 		// Whole pixels, or the half-covered ones would leave a visible outline
 		const { a: scale, e, f } = ctx.getTransform();
@@ -86,49 +114,51 @@ export class DetailLayer {
 		ctx.rect(left, top, width, height);
 		ctx.clip();
 		ctx.clearRect(left, top, width, height);
-		this.applyCamera(ctx);
+		this.applyCamera(ctx, camera);
 		for (const step of steps) step(ctx);
 		ctx.restore();
 	}
 
-	/** Copies the layer to `ctx`, shifted to where `camera` has moved since. */
+	/** Copies the picture to `ctx`, shifted to where `camera` has moved since. */
 	drawTo(ctx: CanvasRenderingContext2D, camera: TCamera, dpr: number) {
-		const offset = this.offsetFrom(camera, dpr);
-		if (!offset) return;
-		const { canvas } = this.layer;
+		if (!this.shown || !this.isUsable(camera)) return;
+		const { canvas } = this.shown;
+		const { x, y } = this.offsetFrom(this.shown, camera, dpr);
 		ctx.setTransform(1, 0, 0, 1, 0, 0);
-		ctx.clearRect(offset.x, offset.y, canvas.width, canvas.height);
-		ctx.drawImage(canvas, offset.x, offset.y);
+		ctx.clearRect(x, y, canvas.width, canvas.height);
+		ctx.drawImage(canvas, x, y);
 	}
 
 	/** Limits drawing to the strips that drawTo won't cover. */
 	clipOutside(ctx: CanvasRenderingContext2D, camera: TCamera, dpr: number) {
-		const offset = this.offsetFrom(camera, dpr);
-		if (!offset) return;
-		const { width, height } = this.layer.canvas;
+		if (!this.shown || !this.isUsable(camera)) return;
+		const { width, height } = this.shown.canvas;
+		const { x, y } = this.offsetFrom(this.shown, camera, dpr);
 		ctx.setTransform(1, 0, 0, 1, 0, 0);
 		ctx.beginPath();
 		ctx.rect(0, 0, width, height);
-		ctx.rect(offset.x, offset.y, width, height);
+		ctx.rect(x, y, width, height);
 		ctx.clip("evenodd");
 	}
 
-	/** Null at a different zoom, where the layer can't be reused. */
-	private offsetFrom(camera: TCamera, dpr: number) {
-		if (this.camera?.scale !== camera.scale) return null;
-		// Whole pixels, so sliding doesn't blur it
-		return {
-			x: Math.round((camera.x - this.camera.x) * dpr),
-			y: Math.round((camera.y - this.camera.y) * dpr),
-		};
+	/** Forgets everything and frees its memory. */
+	reset() {
+		this.cancelBuild();
+		if (this.shown) this.shown.canvas.width = 0;
+		this.shown = null;
+		this.isStale = false;
 	}
 
-	/** Forgets the picture and frees its memory. */
-	reset() {
-		if (!this.camera) return;
-		this.camera = null;
-		this.steps = [];
-		this.nextStep = 0;
-		this.layer.canvas.width = 0;
+	private cancelBuild() {
+		if (this.next) this.next.canvas.width = 0;
+		this.next = null;
+	}
+
+	/** In whole pixels, so sliding doesn't blur it. */
+	private offsetFrom(layer: TLayer, camera: TCamera, dpr: number) {
+		return {
+			x: Math.round((camera.x - layer.camera.x) * dpr),
+			y: Math.round((camera.y - layer.camera.y) * dpr),
+		};
 	}
 }
