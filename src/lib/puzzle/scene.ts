@@ -64,6 +64,8 @@ const SPRITE_SCALES = [0.25, 0.5, 1];
 const SHARPEN_DELAY_MS = 140;
 /** Up to this many pieces can be painted at full resolution in one frame */
 const MAX_LIVE_SHARP_PIECES = 30;
+/** Same, for repairing the area around a piece that was picked up or dropped */
+const MAX_PATCH_STEPS = 160;
 
 type TPoint = { x: number; y: number };
 type TGesture =
@@ -103,7 +105,9 @@ export class PuzzleScene {
 	private isSettled = true;
 	private settleTimer: ReturnType<typeof setTimeout> | undefined;
 	/** Full-resolution rendering of everything except the held group */
-	private readonly detail = new DetailLayer((ctx) => this.applyCamera(ctx));
+	private readonly detail = new DetailLayer((ctx, camera) =>
+		this.applyCamera(ctx, camera),
+	);
 	/** Everything except the held group, reused between frames of a drag */
 	private readonly backdrop = createCanvas(1, 1);
 	private backdropIsCurrent = false;
@@ -595,13 +599,16 @@ export class PuzzleScene {
 	 */
 	private invalidatePieces(group: TGroup, pieces: number[]) {
 		const visible = this.visiblePieces({ ...group, pieces });
-		if (!this.detail.isReady || !this.detail.matches(this.camera)) {
-			this.invalidate();
-			return;
-		}
 		this.backdropIsCurrent = false;
 		this.requestDraw();
-		if (!visible.length) return;
+		if (!this.detail.isUsable(this.camera)) {
+			this.detail.reset();
+			return;
+		}
+		if (!visible.length) {
+			this.detail.markStale();
+			return;
+		}
 
 		const { grid } = this.puzzle;
 		const { w, h } = cellSize(grid);
@@ -618,9 +625,15 @@ export class PuzzleScene {
 		};
 		const { gesture } = this;
 		const held = gesture?.kind === "drag" ? gesture.group : null;
-		const steps = this.paintSteps(this.currentAtlas(), held, true, area);
-		if (steps.length > MAX_LIVE_SHARP_PIECES * 2) this.invalidate();
-		else this.detail.patch(area, steps);
+		const atlas = this.currentAtlas();
+		const steps = this.paintSteps(atlas, held, true, area);
+		if (steps.length <= MAX_PATCH_STEPS) {
+			this.detail.patch(area, steps);
+			return;
+		}
+		// Too much to repaint at once: correct it from sprites, then sharpen
+		this.detail.patch(area, this.paintSteps(atlas, held, false, area));
+		this.detail.markStale();
 	}
 
 	private requestDraw() {
@@ -663,7 +676,8 @@ export class PuzzleScene {
 		if (atlases.size) {
 			this.sharpenTimer = setTimeout(() => {
 				this.buildAtlas(wanted);
-				this.invalidate();
+				this.backdropIsCurrent = false;
+				this.requestDraw();
 			}, SHARPEN_DELAY_MS);
 			const distance = (scale: number) => Math.abs(Math.log(scale / wanted));
 			return [...atlases].reduce((best, entry) =>
@@ -686,8 +700,8 @@ export class PuzzleScene {
 		);
 	}
 
-	private applyCamera(ctx: CanvasRenderingContext2D) {
-		const { camera, view } = this;
+	private applyCamera(ctx: CanvasRenderingContext2D, camera = this.camera) {
+		const { view } = this;
 		const scale = camera.scale * view.dpr;
 		ctx.setTransform(
 			scale,
@@ -722,7 +736,8 @@ export class PuzzleScene {
 					width: image.naturalWidth,
 					height: image.naturalHeight,
 				};
-				this.invalidate();
+				this.detail.markStale();
+				this.requestDraw();
 			})
 			.catch((err) => {
 				console.error("Failed to load the detailed picture", err);
@@ -841,10 +856,9 @@ export class PuzzleScene {
 		const needsDetail = this.needsDetail();
 		if (needsDetail) {
 			this.loadDetail();
-			if (this.isSettled && !detail.matches(camera)) {
-				detail.begin(camera, canvas, this.paintSteps(atlas, held, true));
+			if (this.isSettled && !detail.isFinished(camera)) {
+				detail.build(camera, canvas, () => this.paintSteps(atlas, held, true));
 			}
-			if (!detail.isReady && detail.matches(camera)) detail.advance();
 		} else {
 			detail.reset();
 		}
@@ -853,8 +867,8 @@ export class PuzzleScene {
 		);
 
 		// The sharp layer covers the whole screen unless the view has moved since
-		const isCovered = detail.isReady && detail.matches(camera);
-		if (!isCovered && this.isSettled) {
+		const isCovered = detail.covers(camera);
+		if (!isCovered && this.isSettled && !detail.isUsable(camera)) {
 			// What moves is always on top, so the rest only needs painting once
 			if (!this.backdropIsCurrent) {
 				if (
@@ -872,11 +886,11 @@ export class PuzzleScene {
 			ctx.drawImage(backdrop.canvas, 0, 0);
 		} else if (!isCovered) {
 			ctx.save();
-			if (detail.isReady) detail.clipOutside(ctx, camera, this.view.dpr);
+			detail.clipOutside(ctx, camera, this.view.dpr);
 			this.drawScene(ctx, atlas, held);
 			ctx.restore();
 		}
-		if (detail.isReady) detail.drawTo(ctx, camera, this.view.dpr);
+		detail.drawTo(ctx, camera, this.view.dpr);
 
 		this.applyCamera(ctx);
 		if (held) {
@@ -902,7 +916,8 @@ export class PuzzleScene {
 
 		// Keep going while something is animating, still being sharpened, or a
 		// held piece may edge-pan
-		const isSharpening = needsDetail && this.isSettled && !detail.isReady;
+		const isSharpening =
+			needsDetail && this.isSettled && !detail.isFinished(camera);
 		if (this.flashes.length || held || isSharpening) this.requestDraw();
 	}
 }
