@@ -5,7 +5,7 @@ import {
 	Expand,
 	Hand,
 	Image as ImageIcon,
-	LayoutGrid,
+	Layers,
 	type LucideIcon,
 	Maximize,
 	Minimize,
@@ -400,9 +400,9 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 							}}
 						/>
 						<ToolButton
-							icon={LayoutGrid}
-							label="Tidy loose pieces"
-							onClick={() => sceneRef.current?.tidy()}
+							icon={Layers}
+							label="Gather loose pieces into the pile"
+							onClick={() => sceneRef.current?.gather()}
 						/>
 						{penSeen && (
 							<ToolButton
@@ -457,7 +457,7 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 					<AlertDialogHeader>
 						<AlertDialogTitle>Start this puzzle over?</AlertDialogTitle>
 						<AlertDialogDescription>
-							All {progress.total} pieces will be scattered again.
+							All {progress.total} pieces will go back in the pile.
 						</AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>

@@ -1,11 +1,11 @@
 import {
+	gatherPile,
 	isEdgePiece,
 	isPlaced,
 	pieceCenter,
 	settleGroup,
 	type TGroup,
 	type TPuzzle,
-	tidyPuzzle,
 } from "./game";
 import {
 	cellSize,
@@ -174,10 +174,10 @@ export class PuzzleScene {
 		this.invalidate();
 	}
 
-	/** Lays loose single pieces back out around the board. */
-	tidy() {
+	/** Heaps loose single pieces back into a pile. */
+	gather() {
 		this.cancelDrag();
-		tidyPuzzle(this.puzzle, viewAspect(this.view), seededRandom(Date.now()));
+		gatherPile(this.puzzle, viewAspect(this.view), seededRandom(Date.now()));
 		this.events.onChange(false);
 		this.fitView();
 	}

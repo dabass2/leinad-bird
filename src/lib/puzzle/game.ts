@@ -31,7 +31,12 @@ export interface TPuzzle {
 	elapsedMs: number;
 }
 
-const SLOT_PITCH = 1.4;
+/** Pile footprint as a share of the board; smaller is a deeper heap */
+const PILE_SPREAD = 0.4;
+/** Above 0.5 (an even spread), pieces heap up towards the middle */
+const PILE_HEAPING = 0.65;
+/** Table kept clear around the board and pile for laying pieces aside */
+const TABLE_MARGIN = 0.06;
 
 export const isPlaced = (group: TGroup) => group.x === 0 && group.y === 0;
 
@@ -62,44 +67,53 @@ export function pieceCenter(grid: TGrid, piece: number) {
 	};
 }
 
-/** Evenly spaced resting spots on the table that don't cover the board. */
-function tableSlots(grid: TGrid, table: TRect) {
-	const { w, h } = cellSize(grid);
-	const nx = Math.floor(table.width / (w * SLOT_PITCH));
-	const ny = Math.floor(table.height / (h * SLOT_PITCH));
-	const slots: { x: number; y: number }[] = [];
-	for (let j = 0; j < ny; j++) {
-		for (let i = 0; i < nx; i++) {
-			const x = table.x + ((i + 0.5) * table.width) / nx;
-			const y = table.y + ((j + 0.5) * table.height) / ny;
-			const overBoard =
-				x > -0.8 * w &&
-				x < grid.width + 0.8 * w &&
-				y > -0.8 * h &&
-				y < grid.height + 0.8 * h;
-			if (!overBoard) slots.push({ x, y });
-		}
-	}
-	return slots;
+/** The heap: an ellipse that piece centers fall within. */
+interface TPile {
+	x: number;
+	y: number;
+	radiusX: number;
+	radiusY: number;
 }
 
-/** Smallest table of about the given aspect with room to lay every piece out. */
-function makeTable(grid: TGrid, viewAspect: number): TRect {
+/**
+ * Puts the pile beside or below the board, whichever lets both show larger on
+ * the given screen shape, with a table around them that fills that shape.
+ */
+function layOutTable(grid: TGrid, viewAspect: number) {
+	const { width, height } = grid;
+	const { w, h } = cellSize(grid);
 	const aspect = Math.min(3.2, Math.max(0.45, viewAspect));
-	const { min } = cellSize(grid);
-	const count = grid.cols * grid.rows;
-	let height = Math.max(grid.height + min, (grid.width + min) / aspect);
-	for (;;) {
-		const width = height * aspect;
-		const table = {
-			x: (grid.width - width) / 2,
-			y: (grid.height - height) / 2,
-			width,
-			height,
+	// Ellipse area is pi/4 of its box; one axis spans 90% of the board's side
+	const depth = (PILE_SPREAD * 4) / Math.PI / 0.9;
+
+	const options = [true, false].map((beside) => {
+		const radiusX = Math.max(w, width * (beside ? depth : 0.9) - w * 0.6) / 2;
+		const radiusY = Math.max(h, height * (beside ? 0.9 : depth) - h * 0.6) / 2;
+		const pile: TPile = {
+			// A full cell of clearance, so no tab hangs over the board
+			x: beside ? width + w + radiusX : width / 2,
+			y: beside ? height / 2 : height + h + radiusY,
+			radiusX,
+			radiusY,
 		};
-		if (tableSlots(grid, table).length >= count) return table;
-		height *= 1.03;
-	}
+		const margin = TABLE_MARGIN * Math.max(width, height);
+		const left = Math.min(0, pile.x - radiusX - w) - margin;
+		const top = Math.min(0, pile.y - radiusY - h) - margin;
+		const right = Math.max(width, pile.x + radiusX + w) + margin;
+		const bottom = Math.max(height, pile.y + radiusY + h) + margin;
+		const tableHeight = Math.max(bottom - top, (right - left) / aspect);
+		const tableWidth = tableHeight * aspect;
+		const table: TRect = {
+			x: (left + right - tableWidth) / 2,
+			y: (top + bottom - tableHeight) / 2,
+			width: tableWidth,
+			height: tableHeight,
+		};
+		return { pile, table };
+	});
+	return options[0].table.height <= options[1].table.height
+		? options[0]
+		: options[1];
 }
 
 function shuffle<T>(items: T[], random: () => number) {
@@ -110,46 +124,39 @@ function shuffle<T>(items: T[], random: () => number) {
 	return items;
 }
 
-/** Spreads single loose pieces around the board, leaving joined ones alone. */
-function scatterLoose(puzzle: TPuzzle, random: () => number) {
+/** Drops single loose pieces onto the pile in a new random order. */
+function heapLoose(puzzle: TPuzzle, pile: TPile, random: () => number) {
 	const { grid } = puzzle;
-	const { w, h } = cellSize(grid);
-	const loose = puzzle.groups.filter(
-		(g) => !isPlaced(g) && g.pieces.length === 1,
+	const placed = puzzle.groups.filter(isPlaced);
+	const joined = puzzle.groups.filter(
+		(g) => !isPlaced(g) && g.pieces.length > 1,
 	);
-	const taken = puzzle.groups
-		.filter((g) => !isPlaced(g) && g.pieces.length > 1)
-		.flatMap((g) =>
-			g.pieces.map((piece) => {
-				const center = pieceCenter(grid, piece);
-				return { x: center.x + g.x, y: center.y + g.y };
-			}),
-		);
-	const slots = tableSlots(grid, puzzle.table);
-	const free = slots.filter(
-		(s) =>
-			!taken.some((t) => Math.abs(t.x - s.x) < w && Math.abs(t.y - s.y) < h),
+	const loose = shuffle(
+		puzzle.groups.filter((g) => !isPlaced(g) && g.pieces.length === 1),
+		random,
 	);
-	const spots = shuffle(free.length >= loose.length ? free : slots, random);
-	loose.forEach((group, i) => {
+	for (const group of loose) {
 		const center = pieceCenter(grid, group.pieces[0]);
-		const spot = spots[i % spots.length];
-		group.x = spot.x - center.x + (random() - 0.5) * w * 0.2;
-		group.y = spot.y - center.y + (random() - 0.5) * h * 0.2;
-	});
+		const angle = random() * Math.PI * 2;
+		const distance = random() ** PILE_HEAPING;
+		group.x = pile.x + Math.cos(angle) * distance * pile.radiusX - center.x;
+		group.y = pile.y + Math.sin(angle) * distance * pile.radiusY - center.y;
+	}
+	// Finished sections stay on top so the heap never buries them
+	puzzle.groups = [...placed, ...loose, ...joined];
 }
 
 /**
- * Tidies up for the current screen shape: resizes the table to suit it, brings
- * joined groups back within reach, and lays the loose pieces out again.
+ * Heaps loose pieces back into a pile, laid out for the current screen shape.
+ * Joined groups stay where they are unless that's off the resized table.
  */
-export function tidyPuzzle(
+export function gatherPile(
 	puzzle: TPuzzle,
 	viewAspect: number,
 	random: () => number,
 ) {
 	const { grid } = puzzle;
-	const table = makeTable(grid, viewAspect);
+	const { table, pile } = layOutTable(grid, viewAspect);
 	puzzle.table = table;
 	for (const group of puzzle.groups) {
 		if (isPlaced(group) || group.pieces.length === 1) continue;
@@ -159,7 +166,7 @@ export function tidyPuzzle(
 		group.x += Math.min(Math.max(x, table.x), table.x + table.width) - x;
 		group.y += Math.min(Math.max(y, table.y), table.y + table.height) - y;
 	}
-	scatterLoose(puzzle, random);
+	heapLoose(puzzle, pile, random);
 }
 
 export function createPuzzle(
@@ -170,20 +177,20 @@ export function createPuzzle(
 ): TPuzzle {
 	const grid = gridFor(count, size.width, size.height);
 	const random = seededRandom(seed);
-	const pieces = Array.from({ length: count }, (_, i) => i);
+	const { table, pile } = layOutTable(grid, viewAspect);
 	const puzzle: TPuzzle = {
 		seed,
 		grid,
-		table: makeTable(grid, viewAspect),
-		// Placeholder non-zero offset; scatterLoose positions them for real
-		groups: shuffle(pieces, random).map((piece) => ({
+		table,
+		// Any non-zero offset marks them loose; heapLoose positions them for real
+		groups: Array.from({ length: count }, (_, piece) => ({
 			x: 1,
 			y: 1,
 			pieces: [piece],
 		})),
 		elapsedMs: 0,
 	};
-	scatterLoose(puzzle, random);
+	heapLoose(puzzle, pile, random);
 	return puzzle;
 }
 
