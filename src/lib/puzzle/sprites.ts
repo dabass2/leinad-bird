@@ -3,8 +3,11 @@ import { cellSize, TAB_REACH, type TGrid } from "./shapes";
 
 /** Shadows are soft and mostly hidden, so half resolution is plenty */
 const SHADOW_SCALE = 0.5;
-/** Safari on iOS refuses canvases over 16.7 million pixels */
-const MAX_ATLAS_PIXELS = 14_000_000;
+/**
+ * Safari on iOS silently leaves canvases over 16.7 million pixels blank. Staying
+ * well under that also leaves memory for the other canvases.
+ */
+export const MAX_ATLAS_PIXELS = 12_000_000;
 /** Keeps neighbouring sprites from bleeding into each other when scaled */
 const GUTTER = 2;
 
@@ -31,11 +34,36 @@ export function pictureArea(grid: TGrid, piece: number) {
 	};
 }
 
+/** Where everything goes in the atlas: rows of pieces, then rows of shadows. */
+export function atlasLayout(grid: TGrid, scale: number) {
+	const { width, height } = spriteSize(grid);
+	const count = grid.cols * grid.rows;
+	const tileFor = (s: number) => ({
+		width: Math.ceil(width * s) + GUTTER,
+		height: Math.ceil(height * s) + GUTTER,
+	});
+	const tile = tileFor(scale);
+	const shadowTile = tileFor(scale * SHADOW_SCALE);
+	const columns = Math.ceil(Math.sqrt((count * tile.height) / tile.width));
+	const rows = Math.ceil(count / columns);
+	return {
+		tile,
+		shadowTile,
+		columns,
+		shadowTop: rows * tile.height,
+		width: columns * tile.width,
+		height: rows * (tile.height + shadowTile.height),
+	};
+}
+
 /** Highest useful sprite scale: the image's own detail, within canvas limits. */
 export function maxSpriteScale(grid: TGrid, imageWidth: number) {
-	const { width, height } = spriteSize(grid);
-	const area = grid.cols * grid.rows * width * height * (1 + SHADOW_SCALE ** 2);
-	return Math.min(imageWidth / grid.width, Math.sqrt(MAX_ATLAS_PIXELS / area));
+	let scale = imageWidth / grid.width;
+	for (;;) {
+		const { width, height } = atlasLayout(grid, scale);
+		if (width * height <= MAX_ATLAS_PIXELS) return scale;
+		scale *= 0.98;
+	}
 }
 
 /**
@@ -43,11 +71,10 @@ export function maxSpriteScale(grid: TGrid, imageWidth: number) {
  * keeps a thousand pieces cheap to draw.
  */
 export class SpriteAtlas {
+	/** The device couldn't hold a canvas this size, so this one is unusable */
+	readonly isBlank: boolean;
 	private readonly canvas: HTMLCanvasElement;
-	private readonly columns: number;
-	private readonly tile: { width: number; height: number };
-	private readonly shadowTile: { width: number; height: number };
-	private readonly shadowTop: number;
+	private readonly layout: ReturnType<typeof atlasLayout>;
 	private readonly size: { width: number; height: number };
 
 	constructor(
@@ -58,22 +85,8 @@ export class SpriteAtlas {
 	) {
 		this.size = spriteSize(grid);
 		const { width, height } = this.size;
-		const tileFor = (s: number) => ({
-			width: Math.ceil(width * s) + GUTTER,
-			height: Math.ceil(height * s) + GUTTER,
-		});
-		this.tile = tileFor(scale);
-		this.shadowTile = tileFor(scale * SHADOW_SCALE);
-		this.columns = Math.ceil(
-			Math.sqrt((paths.length * this.tile.height) / this.tile.width),
-		);
-		const rows = Math.ceil(paths.length / this.columns);
-		this.shadowTop = rows * this.tile.height;
-
-		const { canvas, ctx } = createCanvas(
-			this.columns * this.tile.width,
-			this.shadowTop + rows * this.shadowTile.height,
-		);
+		this.layout = atlasLayout(grid, scale);
+		const { canvas, ctx } = createCanvas(this.layout.width, this.layout.height);
 		this.canvas = canvas;
 
 		// Resize the picture once instead of once per piece
@@ -128,6 +141,23 @@ export class SpriteAtlas {
 			ctx.fill(path);
 			ctx.restore();
 		});
+		// iOS holds on to canvas memory until it's resized away
+		source.canvas.width = 0;
+
+		// Browsers don't report running out of canvas room; pieces just stay blank
+		const at = this.tileOrigin(0);
+		const middle = ctx.getImageData(
+			Math.floor(at.x + (width * scale) / 2),
+			Math.floor(at.y + (height * scale) / 2),
+			1,
+			1,
+		);
+		this.isBlank = middle.data[3] === 0;
+	}
+
+	/** Frees the memory now rather than whenever it's garbage collected. */
+	dispose() {
+		this.canvas.width = 0;
 	}
 
 	/** Draws a piece whose group is offset by (x, y) from its solved position. */
@@ -174,18 +204,18 @@ export class SpriteAtlas {
 	}
 
 	private tileOrigin(piece: number) {
+		const { columns, tile } = this.layout;
 		return {
-			x: (piece % this.columns) * this.tile.width,
-			y: Math.floor(piece / this.columns) * this.tile.height,
+			x: (piece % columns) * tile.width,
+			y: Math.floor(piece / columns) * tile.height,
 		};
 	}
 
 	private shadowOrigin(piece: number) {
+		const { columns, shadowTile, shadowTop } = this.layout;
 		return {
-			x: (piece % this.columns) * this.shadowTile.width,
-			y:
-				this.shadowTop +
-				Math.floor(piece / this.columns) * this.shadowTile.height,
+			x: (piece % columns) * shadowTile.width,
+			y: shadowTop + Math.floor(piece / columns) * shadowTile.height,
 		};
 	}
 }

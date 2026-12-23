@@ -79,7 +79,8 @@ export class PuzzleScene {
 	private readonly hitCtx: CanvasRenderingContext2D;
 	private readonly cuts: TCuts;
 	private readonly paths: Path2D[];
-	private readonly spriteScales: number[];
+	/** Ascending; loses any that turn out too big for this device */
+	private spriteScales: number[];
 	private readonly atlases = new Map<number, SpriteAtlas>();
 	private sharpenTimer: ReturnType<typeof setTimeout> | undefined;
 	/** Everything except the held group, reused between frames of a drag */
@@ -161,6 +162,9 @@ export class PuzzleScene {
 		this.resizeObserver.disconnect();
 		cancelAnimationFrame(this.frame);
 		clearTimeout(this.sharpenTimer);
+		// iOS holds on to canvas memory until it's resized away
+		for (const atlas of this.atlases.values()) atlas.dispose();
+		this.backdrop.canvas.width = 0;
 		this.frame = 0;
 	}
 
@@ -543,13 +547,19 @@ export class PuzzleScene {
 		});
 	}
 
-	private buildAtlas(scale: number) {
+	/** Returns null if the device has no room for sprites this large. */
+	private buildAtlas(scale: number): SpriteAtlas | null {
 		const atlas = new SpriteAtlas(
 			this.puzzle.grid,
 			this.paths,
 			this.image,
 			scale,
 		);
+		if (atlas.isBlank && scale > this.spriteScales[0]) {
+			atlas.dispose();
+			this.spriteScales = this.spriteScales.filter((s) => s < scale);
+			return null;
+		}
 		this.atlases.set(scale, atlas);
 		return atlas;
 	}
@@ -559,27 +569,36 @@ export class PuzzleScene {
 	 * mid-zoom this returns the closest existing one and sharpens afterwards.
 	 */
 	private currentAtlas(): SpriteAtlas {
-		const pixelScale = this.camera.scale * this.view.dpr;
 		const { atlases } = this;
-		const wanted =
-			this.spriteScales.find((scale) => scale >= pixelScale) ??
-			this.spriteScales[this.spriteScales.length - 1];
 		clearTimeout(this.sharpenTimer);
+		const wanted = this.wantedScale();
 		const exact = atlases.get(wanted);
 		if (exact) return exact;
-		if (!atlases.size) return this.buildAtlas(wanted);
 
-		this.sharpenTimer = setTimeout(() => {
-			this.buildAtlas(wanted);
-			this.invalidate();
-		}, SHARPEN_DELAY_MS);
-		const nearest = [...atlases].reduce((best, entry) =>
-			Math.abs(Math.log(entry[0] / wanted)) <
-			Math.abs(Math.log(best[0] / wanted))
-				? entry
-				: best,
+		if (atlases.size) {
+			this.sharpenTimer = setTimeout(() => {
+				this.buildAtlas(wanted);
+				this.invalidate();
+			}, SHARPEN_DELAY_MS);
+			const distance = (scale: number) => Math.abs(Math.log(scale / wanted));
+			return [...atlases].reduce((best, entry) =>
+				distance(entry[0]) < distance(best[0]) ? entry : best,
+			)[1];
+		}
+
+		// Nothing to fall back on yet, so step down until one fits
+		for (;;) {
+			const atlas = this.buildAtlas(this.wantedScale());
+			if (atlas) return atlas;
+		}
+	}
+
+	private wantedScale() {
+		const pixelScale = this.camera.scale * this.view.dpr;
+		return (
+			this.spriteScales.find((scale) => scale >= pixelScale) ??
+			this.spriteScales[this.spriteScales.length - 1]
 		);
-		return nearest[1];
 	}
 
 	private applyCamera(ctx: CanvasRenderingContext2D) {

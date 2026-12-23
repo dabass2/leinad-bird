@@ -19,7 +19,12 @@ import {
 	TAB_REACH,
 	tracePiece,
 } from "./shapes";
-import { pictureArea } from "./sprites";
+import {
+	atlasLayout,
+	MAX_ATLAS_PIXELS,
+	maxSpriteScale,
+	pictureArea,
+} from "./sprites";
 import { parsePuzzle, serializePuzzle } from "./storage";
 
 const SIZE = { width: 1600, height: 1200 };
@@ -96,6 +101,18 @@ describe("cutting", () => {
 });
 
 describe("sprites", () => {
+	it("fit the canvas size limit for every painting and piece count", () => {
+		for (const image of PUZZLE_IMAGES) {
+			for (const count of PIECE_COUNTS) {
+				const grid = gridFor(count, image.width, image.height);
+				const scale = maxSpriteScale(grid, image.width * 1.5);
+				const { width, height } = atlasLayout(grid, scale);
+				expect(width * height).toBeLessThanOrEqual(MAX_ATLAS_PIXELS);
+				expect(scale).toBeGreaterThan(1);
+			}
+		}
+	});
+
 	it("never read from outside the picture, but cover the whole piece", () => {
 		for (const count of PIECE_COUNTS) {
 			const grid = gridFor(count, SIZE.width, SIZE.height);
