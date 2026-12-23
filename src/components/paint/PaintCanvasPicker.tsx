@@ -1,6 +1,6 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import { Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ImagePlus, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -14,17 +14,30 @@ import {
 } from "#/components/ui/alert-dialog";
 import { Button } from "#/components/ui/button";
 import { Spinner } from "#/components/ui/spinner";
-import { diagramGenerators } from "#/lib/paint/diagrams";
-import { forgetCanvasId, getKnownCanvasIds } from "#/lib/paint/storage";
+import { waitForSaves } from "#/lib/paint/autosave";
+import { PATTERNS } from "#/lib/paint/diagrams";
+import { importImage } from "#/lib/paint/import";
+import { PICTURES, pictureSvg, svgDataUrl } from "#/lib/paint/pictures";
 import {
-	deletePaintState,
-	listPaintStates,
+	forgetCanvasId,
+	getKnownCanvasIds,
+	rememberCanvasId,
+} from "#/lib/paint/storage";
+import {
+	deletePaintCanvasById,
+	listPaintCanvases,
+	savePaintDocument,
 } from "#/routes/paint/-paint.functions";
 import type { TSavedCanvas } from "#/types/paint";
 import { PaintThumbnail } from "./PaintThumbnail";
 
-// Size the template previews are generated at; the SVG scales them down
-const PREVIEW_SIZE = { width: 600, height: 400 };
+// Size the pattern previews are generated at; the SVG scales them down
+const PREVIEW_SIZE = { width: 800, height: 800 };
+const PICTURE_PREVIEWS = PICTURES.map((picture) => ({
+	id: picture.id,
+	name: picture.name,
+	src: svgDataUrl(pictureSvg(picture, 400)),
+}));
 
 const relativeTime = new Intl.RelativeTimeFormat(undefined, {
 	numeric: "auto",
@@ -48,13 +61,13 @@ function DeleteCanvasButton({ onDelete }: { onDelete: () => void }) {
 	return (
 		<AlertDialog>
 			<AlertDialogTrigger asChild>
-				<Button size="icon-sm" variant="ghost" aria-label="Delete canvas">
+				<Button size="icon" variant="ghost" aria-label="Delete painting">
 					<Trash2 />
 				</Button>
 			</AlertDialogTrigger>
 			<AlertDialogContent size="sm">
 				<AlertDialogHeader>
-					<AlertDialogTitle>Delete this canvas?</AlertDialogTitle>
+					<AlertDialogTitle>Delete this painting?</AlertDialogTitle>
 					<AlertDialogDescription>This can't be undone.</AlertDialogDescription>
 				</AlertDialogHeader>
 				<AlertDialogFooter>
@@ -68,23 +81,56 @@ function DeleteCanvasButton({ onDelete }: { onDelete: () => void }) {
 	);
 }
 
+const TILE =
+	"flex cursor-pointer touch-manipulation flex-col overflow-hidden rounded-2xl border border-(--line) bg-(--surface) text-left text-(--sea-ink) transition hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--ring)";
+const TILE_GRID = "grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4";
+const HEADING =
+	"m-0 mb-3 text-3xl font-extrabold tracking-tight text-(--sea-ink)";
+
+function TemplateTile({
+	name,
+	onClick,
+	children,
+}: {
+	name: string;
+	onClick: () => void;
+	children?: React.ReactNode;
+}) {
+	return (
+		<button type="button" onClick={onClick} className={TILE}>
+			<div className="aspect-square w-full overflow-hidden border-b border-(--line) bg-white">
+				{children}
+			</div>
+			<div className="px-3 py-2.5 font-bold sm:px-4">{name}</div>
+		</button>
+	);
+}
+
 export function PaintCanvasPicker() {
 	const navigate = useNavigate();
-	const [templates] = useState(() =>
-		diagramGenerators.map((generator) => ({
-			generator,
-			regions: generator.generate(PREVIEW_SIZE.width, PREVIEW_SIZE.height),
+	const [patterns] = useState(() =>
+		PATTERNS.map(({ id, name, generate }) => ({
+			id,
+			name,
+			regions: generate(PREVIEW_SIZE.width, PREVIEW_SIZE.height),
 		})),
 	);
 	const [canvases, setCanvases] = useState<TSavedCanvas[] | null>(null);
 	const [loadError, setLoadError] = useState(false);
+	const [importStatus, setImportStatus] = useState<"idle" | "busy" | "error">(
+		"idle",
+	);
+	const fileInputRef = useRef<HTMLInputElement>(null);
 
 	useEffect(() => {
 		let cancelled = false;
-		listPaintStates({ data: { canvasIds: getKnownCanvasIds() } })
+		waitForSaves()
+			.then(() =>
+				listPaintCanvases({ data: { canvasIds: getKnownCanvasIds() } }),
+			)
 			.then((list) => !cancelled && setCanvases(list))
 			.catch((err) => {
-				console.error("Failed to list paint canvases", err);
+				console.error("Failed to list paintings", err);
 				if (!cancelled) setLoadError(true);
 			});
 		return () => {
@@ -94,77 +140,122 @@ export function PaintCanvasPicker() {
 
 	const handleDelete = async (canvasId: string) => {
 		try {
-			await deletePaintState({ data: { canvasId } });
+			await deletePaintCanvasById({ data: { canvasId } });
 			forgetCanvasId(canvasId);
 			setCanvases((prev) => prev?.filter((c) => c.id !== canvasId) ?? null);
 		} catch (err) {
-			console.error("Failed to delete paint canvas", err);
+			console.error("Failed to delete the painting", err);
+		}
+	};
+
+	const start = (template: string) =>
+		navigate({
+			to: "/paint/$canvasId",
+			params: { canvasId: crypto.randomUUID() },
+			search: { template },
+		});
+
+	const handleImport = async (file: File) => {
+		setImportStatus("busy");
+		try {
+			const document = await importImage(file);
+			const canvasId = crypto.randomUUID();
+			// Saved up front: unlike the templates, it can't be recreated from an id
+			await savePaintDocument({
+				data: { canvasId, document },
+			});
+			rememberCanvasId(canvasId);
+			navigate({ to: "/paint/$canvasId", params: { canvasId } });
+		} catch (err) {
+			console.error("Failed to import the image", err);
+			setImportStatus("error");
 		}
 	};
 
 	return (
-		<main className="page-wrap px-4 pb-8 pt-8">
-			<h1 className="m-0 mb-3 text-3xl font-extrabold tracking-tight text-(--sea-ink)">
-				New canvas
-			</h1>
-			<section className="grid gap-3 sm:grid-cols-3">
-				{templates.map(({ generator, regions }) => (
-					<button
-						key={generator.id}
-						type="button"
-						onClick={() =>
-							navigate({
-								to: "/paint/$canvasId",
-								params: { canvasId: crypto.randomUUID() },
-								search: { template: generator.id },
-							})
-						}
-						className="group cursor-pointer overflow-hidden rounded-2xl border border-(--line) bg-(--surface) text-left transition hover:-translate-y-0.5 hover:shadow-md"
-					>
-						<div className="aspect-3/2 border-b border-(--line)">
-							<PaintThumbnail regions={regions} />
+		<main className="page-wrap px-4 pt-8 pb-8">
+			{(loadError || (canvases && canvases.length > 0)) && (
+				<section className="mb-8">
+					<h2 className={HEADING}>Your paintings</h2>
+					{loadError ? (
+						<p className="text-sm">Couldn't load your saved paintings.</p>
+					) : (
+						<div className={TILE_GRID}>
+							{canvases?.map(({ id, thumbnail, legacy, updatedAt }) => (
+								<div key={id} className={TILE}>
+									<Link
+										to="/paint/$canvasId"
+										params={{ canvasId: id }}
+										className="block aspect-square overflow-hidden border-b border-(--line) bg-white"
+										aria-label={`Open painting from ${formatUpdatedAt(updatedAt)}`}
+									>
+										{thumbnail ? (
+											<img
+												src={thumbnail}
+												alt=""
+												className="size-full object-contain"
+											/>
+										) : (
+											legacy && <PaintThumbnail {...legacy} />
+										)}
+									</Link>
+									<div className="flex items-center justify-between gap-1 py-1 pr-1 pl-3 text-sm sm:pl-4">
+										{formatUpdatedAt(updatedAt)}
+										<DeleteCanvasButton onDelete={() => handleDelete(id)} />
+									</div>
+								</div>
+							))}
 						</div>
-						<div className="px-4 py-3 font-bold">{generator.name}</div>
-					</button>
-				))}
-			</section>
-
-			<h2 className="mt-8 mb-3 text-3xl font-extrabold tracking-tight text-(--sea-ink)">
-				Your canvases
-			</h2>
-			{loadError ? (
-				<p className="text-sm">Couldn't load your saved canvases.</p>
-			) : canvases === null ? (
-				<Spinner />
-			) : canvases.length === 0 ? (
-				<p className="text-sm text-(--sea-ink-soft)">
-					Nothing saved yet. Canvases you save show up here.
-				</p>
-			) : (
-				<section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-					{canvases.map(({ id, state, updatedAt }) => (
-						<div
-							key={id}
-							className="overflow-hidden rounded-2xl border border-(--line) bg-(--surface) transition hover:-translate-y-0.5 hover:shadow-md"
-						>
-							<Link
-								to="/paint/$canvasId"
-								params={{ canvasId: id }}
-								className="block aspect-3/2 border-b border-(--line)"
-								aria-label={`Open canvas updated ${formatUpdatedAt(updatedAt)}`}
-							>
-								<PaintThumbnail {...state} />
-							</Link>
-							<div className="flex items-center justify-between gap-2 py-2 pr-2 pl-4 text-sm">
-								<span>
-									{state.regions.length} regions · {formatUpdatedAt(updatedAt)}
-								</span>
-								<DeleteCanvasButton onDelete={() => handleDelete(id)} />
-							</div>
-						</div>
-					))}
+					)}
 				</section>
 			)}
+
+			<h1 className={HEADING}>Pick a picture</h1>
+			<section className={TILE_GRID}>
+				<TemplateTile name="Blank page" onClick={() => start("blank")} />
+				<button
+					type="button"
+					disabled={importStatus === "busy"}
+					onClick={() => fileInputRef.current?.click()}
+					className={TILE}
+				>
+					<div className="flex aspect-square w-full flex-col items-center justify-center gap-3 border-b border-(--line) bg-(--foam) p-4 text-center text-sm">
+						{importStatus === "busy" ? (
+							<Spinner className="size-8" />
+						) : (
+							<ImagePlus className="size-8" />
+						)}
+						<output>
+							{importStatus === "error"
+								? "That image couldn't be opened. Try another."
+								: "Paint over a photo or your own line art"}
+						</output>
+					</div>
+					<div className="px-3 py-2.5 font-bold sm:px-4">Your own image</div>
+				</button>
+				{PICTURE_PREVIEWS.map(({ id, name, src }) => (
+					<TemplateTile key={id} name={name} onClick={() => start(id)}>
+						<img src={src} alt="" className="size-full" />
+					</TemplateTile>
+				))}
+				{patterns.map(({ id, name, regions }) => (
+					<TemplateTile key={id} name={name} onClick={() => start(id)}>
+						<PaintThumbnail regions={regions} />
+					</TemplateTile>
+				))}
+			</section>
+			<input
+				ref={fileInputRef}
+				type="file"
+				accept="image/*"
+				hidden
+				onChange={(e) => {
+					const file = e.target.files?.[0];
+					// Clear it so choosing the same file again still fires a change
+					e.target.value = "";
+					if (file) void handleImport(file);
+				}}
+			/>
 		</main>
 	);
 }
