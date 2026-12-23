@@ -167,9 +167,10 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 			setSaveFailed(!saveProgress(image.id, puzzle));
 		};
 
+		const saved = loadProgress(image);
 		const start = (img: HTMLImageElement) => {
 			const current =
-				loadProgress(image) ??
+				saved ??
 				createPuzzle(
 					pieces,
 					image,
@@ -218,7 +219,7 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 		};
 
 		const img = new Image();
-		img.src = puzzleImageUrl(image.id);
+		img.src = puzzleImageUrl(image.id, saved ? pieceTotal(saved) : pieces);
 		img
 			.decode()
 			.then(() => {

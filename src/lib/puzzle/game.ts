@@ -1,6 +1,6 @@
 import { cellSize, gridFor, seededRandom, type TGrid } from "./shapes";
 
-export const PIECE_COUNTS = [12, 24, 48, 96, 180] as const;
+export const PIECE_COUNTS = [12, 24, 48, 96, 180, 300, 500, 1000] as const;
 export const DEFAULT_PIECE_COUNT = 24;
 
 export interface TRect {
