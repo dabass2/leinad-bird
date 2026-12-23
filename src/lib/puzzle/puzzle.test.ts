@@ -2,13 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
 	countJoined,
 	createPuzzle,
+	gatherPile,
 	isComplete,
 	isPlaced,
 	PIECE_COUNTS,
 	pieceCenter,
 	settleGroup,
 	type TPuzzle,
-	tidyPuzzle,
 } from "./game";
 import { PUZZLE_IMAGES } from "./images";
 import {
@@ -95,28 +95,47 @@ describe("cutting", () => {
 });
 
 describe("layout", () => {
-	it("starts with every piece on the table and off the board", () => {
-		for (const aspect of [0.46, 1, 2.2]) {
-			for (const count of PIECE_COUNTS) {
-				const puzzle = createPuzzle(count, SIZE, aspect, 5);
-				const { table, grid } = puzzle;
-				expect(puzzle.groups).toHaveLength(count);
-				for (const group of puzzle.groups) {
-					const center = pieceCenter(grid, group.pieces[0]);
-					const x = center.x + group.x;
-					const y = center.y + group.y;
-					expect(x > table.x && x < table.x + table.width).toBe(true);
-					expect(y > table.y && y < table.y + table.height).toBe(true);
-					expect(x > 0 && x < grid.width && y > 0 && y < grid.height).toBe(
-						false,
+	it("starts as an overlapping pile on the table, clear of the board", () => {
+		for (const image of PUZZLE_IMAGES) {
+			for (const aspect of [0.46, 1, 2.2]) {
+				for (const count of PIECE_COUNTS) {
+					const puzzle = createPuzzle(count, image, aspect, 5);
+					const { table, grid } = puzzle;
+					const { w, h, min } = cellSize(grid);
+					const centers = puzzle.groups.map((group) => {
+						const center = pieceCenter(grid, group.pieces[0]);
+						return { x: center.x + group.x, y: center.y + group.y };
+					});
+					const reach = min * TAB_REACH;
+					const onTable = centers.every(
+						({ x, y }) =>
+							x - w / 2 > table.x &&
+							x + w / 2 < table.x + table.width &&
+							y - h / 2 > table.y &&
+							y + h / 2 < table.y + table.height,
 					);
+					const clearOfBoard = centers.every(
+						({ x, y }) =>
+							x - w / 2 - reach > grid.width || y - h / 2 - reach > grid.height,
+					);
+					const buried = centers.filter(({ x, y }, i) =>
+						centers
+							.slice(i + 1)
+							.some(
+								(top) =>
+									Math.abs(top.x - x) < w / 2 && Math.abs(top.y - y) < h / 2,
+							),
+					);
+					expect(onTable).toBe(true);
+					expect(clearOfBoard).toBe(true);
+					expect(buried.length).toBeGreaterThan(count / 4);
+					expect(countJoined(puzzle)).toBe(0);
 				}
-				expect(countJoined(puzzle)).toBe(0);
 			}
 		}
 	});
 
-	it("tidying moves loose pieces only", () => {
+	it("gathering moves loose pieces only, and keeps joined ones on top", () => {
 		const puzzle = createPuzzle(24, SIZE, 1, 5);
 		const pair = groupOf(puzzle, 0);
 		Object.assign(pair, { x: 300, y: 200 });
@@ -124,20 +143,21 @@ describe("layout", () => {
 		settleGroup(puzzle, pair, 20);
 		const loose = groupOf(puzzle, 9);
 		Object.assign(loose, { x: 5, y: 90 });
-		tidyPuzzle(puzzle, 1, seededRandom(1));
+		gatherPile(puzzle, 1, seededRandom(1));
 		expect(pair).toMatchObject({ x: 305, y: 200 });
+		expect(puzzle.groups.at(-1)).toBe(pair);
 		expect(loose).not.toMatchObject({ x: 5, y: 90 });
 	});
 });
 
-describe("tidying on a rotated screen", () => {
+describe("gathering on a rotated screen", () => {
 	it("reshapes the table and keeps joined groups on it", () => {
 		const puzzle = createPuzzle(24, SIZE, 0.5, 5);
 		const pair = groupOf(puzzle, 0);
 		Object.assign(pair, { x: 300, y: puzzle.table.y });
 		Object.assign(groupOf(puzzle, 1), { x: 300, y: puzzle.table.y });
 		settleGroup(puzzle, pair, 20);
-		tidyPuzzle(puzzle, 2, seededRandom(1));
+		gatherPile(puzzle, 2, seededRandom(1));
 		const { table, grid } = puzzle;
 		expect(table.width / table.height).toBeCloseTo(2);
 		for (const group of puzzle.groups) {

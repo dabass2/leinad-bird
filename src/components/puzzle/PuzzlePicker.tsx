@@ -168,7 +168,7 @@ export function PuzzlePicker() {
 						browser.
 					</p>
 				</div>
-				<div className="flex flex-col gap-1.5">
+				<div className="flex w-full flex-col gap-1.5 sm:w-auto">
 					<span id={`${id}-pieces`} className="text-sm font-semibold">
 						Pieces
 					</span>
@@ -176,6 +176,7 @@ export function PuzzlePicker() {
 						type="single"
 						variant="outline"
 						size="lg"
+						className="w-full sm:w-fit"
 						aria-labelledby={`${id}-pieces`}
 						value={String(pieces)}
 						// Radix sends "" when the active item is pressed again
@@ -185,7 +186,7 @@ export function PuzzlePicker() {
 							<ToggleGroupItem
 								key={count}
 								value={String(count)}
-								className="min-w-12 bg-(--surface) font-bold data-[state=on]:bg-(--tile-1) data-[state=on]:text-(--sea-ink)"
+								className="px-0 text-xs whitespace-nowrap sm:min-w-12 sm:text-sm bg-(--surface) font-bold data-[state=on]:bg-(--tile-1) data-[state=on]:text-(--sea-ink)"
 							>
 								{count}
 							</ToggleGroupItem>

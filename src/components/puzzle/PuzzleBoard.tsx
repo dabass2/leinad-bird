@@ -5,7 +5,7 @@ import {
 	Expand,
 	Hand,
 	Image as ImageIcon,
-	LayoutGrid,
+	Layers,
 	type LucideIcon,
 	Maximize,
 	Minimize,
@@ -167,9 +167,10 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 			setSaveFailed(!saveProgress(image.id, puzzle));
 		};
 
+		const saved = loadProgress(image);
 		const start = (img: HTMLImageElement) => {
 			const current =
-				loadProgress(image) ??
+				saved ??
 				createPuzzle(
 					pieces,
 					image,
@@ -218,7 +219,7 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 		};
 
 		const img = new Image();
-		img.src = puzzleImageUrl(image.id);
+		img.src = puzzleImageUrl(image.id, saved ? pieceTotal(saved) : pieces);
 		img
 			.decode()
 			.then(() => {
@@ -399,9 +400,9 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 							}}
 						/>
 						<ToolButton
-							icon={LayoutGrid}
-							label="Tidy loose pieces"
-							onClick={() => sceneRef.current?.tidy()}
+							icon={Layers}
+							label="Gather loose pieces into the pile"
+							onClick={() => sceneRef.current?.gather()}
 						/>
 						{penSeen && (
 							<ToolButton
@@ -456,7 +457,7 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 					<AlertDialogHeader>
 						<AlertDialogTitle>Start this puzzle over?</AlertDialogTitle>
 						<AlertDialogDescription>
-							All {progress.total} pieces will be scattered again.
+							All {progress.total} pieces will go back in the pile.
 						</AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>

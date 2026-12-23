@@ -1,20 +1,20 @@
 import {
+	gatherPile,
 	isEdgePiece,
 	isPlaced,
 	pieceCenter,
 	settleGroup,
 	type TGroup,
 	type TPuzzle,
-	tidyPuzzle,
 } from "./game";
 import {
 	cellSize,
 	cutPieces,
 	seededRandom,
-	TAB_REACH,
 	type TCuts,
 	tracePiece,
 } from "./shapes";
+import { createCanvas, maxSpriteScale, SpriteAtlas } from "./sprites";
 
 export interface TSceneColors {
 	board: string;
@@ -47,8 +47,10 @@ const EDGE_PAN_ZONE = 40;
 const EDGE_PAN_SPEED = 9;
 const FLASH_MS = 450;
 const MAX_DPR = 2;
-/** Pieces are pre-rendered at these fractions of the image size as needed */
+/** Pieces are pre-rendered at these scales as needed, plus the sharpest possible */
 const SPRITE_SCALES = [0.25, 0.5, 1];
+/** Wait for zooming to pause this long before rendering sharper sprites */
+const SHARPEN_DELAY_MS = 140;
 
 type TPoint = { x: number; y: number };
 type TGesture =
@@ -77,8 +79,14 @@ export class PuzzleScene {
 	private readonly hitCtx: CanvasRenderingContext2D;
 	private readonly cuts: TCuts;
 	private readonly paths: Path2D[];
-	private readonly sprites = new Map<number, HTMLCanvasElement[]>();
-	private readonly flashes = new Map<TGroup, number>();
+	private readonly spriteScales: number[];
+	private readonly atlases = new Map<number, SpriteAtlas>();
+	private sharpenTimer: ReturnType<typeof setTimeout> | undefined;
+	/** Everything except the held group, reused between frames of a drag */
+	private readonly backdrop = createCanvas(1, 1);
+	private backdropIsCurrent = false;
+	private flashes: { group: TGroup; pieces: number[]; startedAt: number }[] =
+		[];
 	private readonly pointers = new Map<number, TPoint>();
 	private readonly abort = new AbortController();
 	private readonly resizeObserver: ResizeObserver;
@@ -123,6 +131,12 @@ export class PuzzleScene {
 			},
 		);
 
+		const sharpest = maxSpriteScale(puzzle.grid, image.naturalWidth);
+		this.spriteScales = [
+			...SPRITE_SCALES.filter((scale) => scale < sharpest * 0.95),
+			sharpest,
+		];
+
 		const { signal } = this.abort;
 		const active = { signal, passive: false };
 		canvas.addEventListener("pointerdown", this.handleDown, { signal });
@@ -146,6 +160,7 @@ export class PuzzleScene {
 		this.abort.abort();
 		this.resizeObserver.disconnect();
 		cancelAnimationFrame(this.frame);
+		clearTimeout(this.sharpenTimer);
 		this.frame = 0;
 	}
 
@@ -159,10 +174,10 @@ export class PuzzleScene {
 		this.invalidate();
 	}
 
-	/** Lays loose single pieces back out around the board. */
-	tidy() {
+	/** Heaps loose single pieces back into a pile. */
+	gather() {
 		this.cancelDrag();
-		tidyPuzzle(this.puzzle, viewAspect(this.view), seededRandom(Date.now()));
+		gatherPile(this.puzzle, viewAspect(this.view), seededRandom(Date.now()));
 		this.events.onChange(false);
 		this.fitView();
 	}
@@ -248,7 +263,7 @@ export class PuzzleScene {
 	private zoomAt(point: TPoint, factor: number) {
 		const { camera } = this;
 		const fit = this.fitScale();
-		const max = Math.max(fit * 2, 280 / cellSize(this.puzzle.grid).min);
+		const max = Math.max(fit * 2, 160 / cellSize(this.puzzle.grid).min);
 		const scale = clamp(camera.scale * factor, fit * 0.8, max);
 		const anchor = this.toWorld(point);
 		camera.scale = scale;
@@ -275,13 +290,17 @@ export class PuzzleScene {
 	}
 
 	private groupAt(point: TPoint): TGroup | null {
-		const { groups } = this.puzzle;
+		const { groups, grid } = this.puzzle;
+		const { w, h } = cellSize(grid);
 		for (let i = groups.length - 1; i >= 0; i--) {
 			const group = groups[i];
 			if (isPlaced(group) || this.isHidden(group)) continue;
 			const x = point.x - group.x;
 			const y = point.y - group.y;
 			for (const piece of group.pieces) {
+				// Cheap distance check first; outlines are slow to test by the thousand
+				const center = pieceCenter(grid, piece);
+				if (Math.abs(x - center.x) > w || Math.abs(y - center.y) > h) continue;
 				if (this.hitCtx.isPointInPath(this.paths[piece], x, y)) return group;
 			}
 		}
@@ -462,7 +481,7 @@ export class PuzzleScene {
 		// The grabbed spot stays on the table, so a piece can't be dropped out of reach
 		group.x = clamp(world.x, table.x, table.x + table.width) - grab.x;
 		group.y = clamp(world.y, table.y, table.y + table.height) - grab.y;
-		this.invalidate();
+		this.requestDraw();
 	}
 
 	private cancelDrag() {
@@ -477,8 +496,11 @@ export class PuzzleScene {
 		const { min } = cellSize(this.puzzle.grid);
 		// Zoomed out, a finger can't hit a fraction of a piece, so allow more
 		const tolerance = clamp(12 / this.camera.scale, min * 0.18, min * 0.35);
+		const pieces = [...group.pieces];
 		const snapped = settleGroup(this.puzzle, group, tolerance);
-		if (snapped) this.flashes.set(group, performance.now());
+		if (snapped) {
+			this.flashes.push({ group, pieces, startedAt: performance.now() });
+		}
 		this.events.onChange(snapped);
 		this.invalidate();
 	}
@@ -506,7 +528,13 @@ export class PuzzleScene {
 
 	// --- Drawing --------------------------------------------------------------
 
+	/** Repaints everything; use requestDraw when only the held group moved. */
 	private invalidate() {
+		this.backdropIsCurrent = false;
+		this.requestDraw();
+	}
+
+	private requestDraw() {
 		if (this.frame || this.abort.signal.aborted) return;
 		this.frame = requestAnimationFrame((now) => {
 			this.frame = 0;
@@ -515,139 +543,155 @@ export class PuzzleScene {
 		});
 	}
 
-	private spritesFor(scale: number): HTMLCanvasElement[] {
-		const cached = this.sprites.get(scale);
-		if (cached) return cached;
-
-		const { grid } = this.puzzle;
-		const { w, h, min } = cellSize(grid);
-		const pad = min * TAB_REACH;
-		const makeCanvas = (width: number, height: number) => {
-			const canvas = document.createElement("canvas");
-			canvas.width = Math.ceil(width);
-			canvas.height = Math.ceil(height);
-			const ctx = canvas.getContext("2d");
-			if (!ctx) throw new Error("Canvas isn't supported here");
-			ctx.imageSmoothingQuality = "high";
-			return { canvas, ctx };
-		};
-
-		// Shrink the picture once instead of once per piece
-		const source = makeCanvas(grid.width * scale, grid.height * scale);
-		source.ctx.drawImage(
+	private buildAtlas(scale: number) {
+		const atlas = new SpriteAtlas(
+			this.puzzle.grid,
+			this.paths,
 			this.image,
-			0,
-			0,
-			source.canvas.width,
-			source.canvas.height,
+			scale,
 		);
-
-		const bevel = Math.min(3.5, min * 0.018);
-		const sprites = this.paths.map((path, piece) => {
-			const center = pieceCenter(grid, piece);
-			const { canvas, ctx } = makeCanvas(
-				(w + pad * 2) * scale,
-				(h + pad * 2) * scale,
-			);
-			ctx.scale(scale, scale);
-			ctx.translate(pad + w / 2 - center.x, pad + h / 2 - center.y);
-			ctx.clip(path);
-			ctx.drawImage(source.canvas, 0, 0, grid.width, grid.height);
-			// Light on the top-left edges and shade on the bottom-right ones
-			ctx.lineWidth = bevel * 1.6;
-			ctx.translate(bevel * 0.5, bevel * 0.5);
-			ctx.strokeStyle = "rgba(255, 255, 255, 0.38)";
-			ctx.stroke(path);
-			ctx.translate(-bevel, -bevel);
-			ctx.strokeStyle = "rgba(0, 0, 0, 0.38)";
-			ctx.stroke(path);
-			return canvas;
-		});
-		this.sprites.set(scale, sprites);
-		return sprites;
+		this.atlases.set(scale, atlas);
+		return atlas;
 	}
 
-	private draw(now: number) {
-		const { ctx, camera, view, puzzle, gesture } = this;
-		const { grid, groups } = puzzle;
-		const { w, h, min } = cellSize(grid);
-		const pad = min * TAB_REACH;
-		const pixelScale = camera.scale * view.dpr;
-		const spriteScale = SPRITE_SCALES.find((scale) => scale >= pixelScale) ?? 1;
-		const sprites = this.spritesFor(spriteScale);
+	/**
+	 * Sprites suited to the current zoom. Building a set can take a moment, so
+	 * mid-zoom this returns the closest existing one and sharpens afterwards.
+	 */
+	private currentAtlas(): SpriteAtlas {
+		const pixelScale = this.camera.scale * this.view.dpr;
+		const { atlases } = this;
+		const wanted =
+			this.spriteScales.find((scale) => scale >= pixelScale) ??
+			this.spriteScales[this.spriteScales.length - 1];
+		clearTimeout(this.sharpenTimer);
+		const exact = atlases.get(wanted);
+		if (exact) return exact;
+		if (!atlases.size) return this.buildAtlas(wanted);
 
-		ctx.setTransform(1, 0, 0, 1, 0, 0);
-		ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+		this.sharpenTimer = setTimeout(() => {
+			this.buildAtlas(wanted);
+			this.invalidate();
+		}, SHARPEN_DELAY_MS);
+		const nearest = [...atlases].reduce((best, entry) =>
+			Math.abs(Math.log(entry[0] / wanted)) <
+			Math.abs(Math.log(best[0] / wanted))
+				? entry
+				: best,
+		);
+		return nearest[1];
+	}
+
+	private applyCamera(ctx: CanvasRenderingContext2D) {
+		const { camera, view } = this;
+		const scale = camera.scale * view.dpr;
 		ctx.setTransform(
-			pixelScale,
+			scale,
 			0,
 			0,
-			pixelScale,
+			scale,
 			camera.x * view.dpr,
 			camera.y * view.dpr,
 		);
 		ctx.imageSmoothingQuality = "high";
+	}
 
-		const px = 1 / camera.scale;
+	private drawGroup(
+		ctx: CanvasRenderingContext2D,
+		atlas: SpriteAtlas,
+		group: TGroup,
+		isHeld: boolean,
+	) {
+		const { grid } = this.puzzle;
+		const { w, h, min } = cellSize(grid);
+		const from = this.toWorld({ x: 0, y: 0 });
+		const to = this.toWorld({ x: this.view.width, y: this.view.height });
+		const visible = group.pieces.filter((piece) => {
+			const center = pieceCenter(grid, piece);
+			const x = center.x + group.x;
+			const y = center.y + group.y;
+			return x + w > from.x && x - w < to.x && y + h > from.y && y - h < to.y;
+		});
+
+		if (!isPlaced(group)) {
+			const lift = min * (isHeld ? 0.09 : 0.035);
+			ctx.globalAlpha = 0.3;
+			for (const piece of visible) {
+				atlas.drawShadow(ctx, piece, group.x + lift * 0.6, group.y + lift);
+			}
+			ctx.globalAlpha = 1;
+		}
+		for (const piece of visible) {
+			atlas.drawPiece(ctx, piece, group.x, group.y);
+		}
+	}
+
+	/** Paints the board and every group except `held`. */
+	private drawScene(
+		ctx: CanvasRenderingContext2D,
+		atlas: SpriteAtlas,
+		held: TGroup | null,
+	) {
+		const { grid, groups } = this.puzzle;
+		ctx.setTransform(1, 0, 0, 1, 0, 0);
+		ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+		this.applyCamera(ctx);
+
+		const px = 1 / this.camera.scale;
 		ctx.fillStyle = this.colors.board;
 		ctx.fillRect(0, 0, grid.width, grid.height);
 		ctx.strokeStyle = this.colors.line;
 		ctx.lineWidth = 2 * px;
 		ctx.strokeRect(-px, -px, grid.width + 2 * px, grid.height + 2 * px);
 
-		const from = this.toWorld({ x: 0, y: 0 });
-		const to = this.toWorld({ x: view.width, y: view.height });
+		for (const group of groups) {
+			if (group === held || this.isHidden(group)) continue;
+			this.drawGroup(ctx, atlas, group, false);
+		}
+	}
+
+	private draw(now: number) {
+		const { ctx, canvas, gesture } = this;
+		const backdrop = this.backdrop;
 		const held = gesture?.kind === "drag" ? gesture.group : null;
 
-		for (const group of groups) {
-			if (this.isHidden(group)) continue;
-			const visible = group.pieces.filter((piece) => {
-				const center = pieceCenter(grid, piece);
-				const x = center.x + group.x;
-				const y = center.y + group.y;
-				return x + w > from.x && x - w < to.x && y + h > from.y && y - h < to.y;
-			});
-
-			if (!isPlaced(group)) {
-				const lift = min * (group === held ? 0.09 : 0.035);
-				ctx.save();
-				ctx.translate(group.x + lift * 0.6, group.y + lift);
-				ctx.fillStyle =
-					group === held ? "rgba(0, 0, 0, 0.32)" : "rgba(0, 0, 0, 0.28)";
-				for (const piece of visible) ctx.fill(this.paths[piece]);
-				ctx.restore();
+		if (held) {
+			// The held group is always topmost, so the rest can be painted once
+			if (!this.backdropIsCurrent) {
+				if (
+					backdrop.canvas.width !== canvas.width ||
+					backdrop.canvas.height !== canvas.height
+				) {
+					backdrop.canvas.width = canvas.width;
+					backdrop.canvas.height = canvas.height;
+				}
+				this.drawScene(backdrop.ctx, this.currentAtlas(), held);
+				this.backdropIsCurrent = true;
 			}
-
-			for (const piece of visible) {
-				const center = pieceCenter(grid, piece);
-				const sprite = sprites[piece];
-				ctx.drawImage(
-					sprite,
-					center.x + group.x - w / 2 - pad,
-					center.y + group.y - h / 2 - pad,
-					sprite.width / spriteScale,
-					sprite.height / spriteScale,
-				);
-			}
+			ctx.setTransform(1, 0, 0, 1, 0, 0);
+			ctx.clearRect(0, 0, canvas.width, canvas.height);
+			ctx.drawImage(backdrop.canvas, 0, 0);
+			this.applyCamera(ctx);
+			this.drawGroup(ctx, this.currentAtlas(), held, true);
+		} else {
+			this.drawScene(ctx, this.currentAtlas(), null);
 		}
 
 		// A brief outline confirms a connection
-		for (const [group, startedAt] of this.flashes) {
-			const left = 1 - (now - startedAt) / FLASH_MS;
-			if (left <= 0 || !groups.includes(group)) {
-				this.flashes.delete(group);
-				continue;
-			}
+		this.flashes = this.flashes.filter(
+			({ startedAt }) => now - startedAt < FLASH_MS,
+		);
+		for (const { group, pieces, startedAt } of this.flashes) {
 			ctx.save();
 			ctx.translate(group.x, group.y);
-			ctx.globalAlpha = Math.min(1, left);
+			ctx.globalAlpha = clamp(1 - (now - startedAt) / FLASH_MS, 0, 1);
 			ctx.strokeStyle = this.colors.accent;
-			ctx.lineWidth = 3 * px;
-			for (const piece of group.pieces) ctx.stroke(this.paths[piece]);
+			ctx.lineWidth = 3 / this.camera.scale;
+			for (const piece of pieces) ctx.stroke(this.paths[piece]);
 			ctx.restore();
 		}
 
 		// Keep going while something is animating or a held piece may edge-pan
-		if (this.flashes.size || held) this.invalidate();
+		if (this.flashes.length || held) this.requestDraw();
 	}
 }
