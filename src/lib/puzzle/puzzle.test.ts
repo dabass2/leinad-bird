@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { placeLayer } from "./detail";
 import {
 	countJoined,
 	createPuzzle,
@@ -279,5 +280,36 @@ describe("saved progress", () => {
 		expect(parsePuzzle(raw, { width: 10, height: 10 })).toBeNull();
 		expect(parsePuzzle(JSON.stringify(without), SIZE)).toBeNull();
 		expect(parsePuzzle(JSON.stringify(doubled), SIZE)).toBeNull();
+	});
+});
+
+describe("placeLayer", () => {
+	const size = { width: 200, height: 100 };
+	const camera = { x: 10, y: 20, scale: 2 };
+
+	it("leaves an unmoved view alone", () => {
+		expect(placeLayer(camera, camera, size, 2)).toEqual({
+			x: 0,
+			y: 0,
+			width: 200,
+			height: 100,
+			fills: true,
+		});
+	});
+
+	it("keeps world points in place while zooming", () => {
+		const zoomed = { x: -30, y: 5, scale: 3 };
+		const at = placeLayer(camera, zoomed, size, 2);
+		// World point (15, 10) as painted, then moved along with the layer
+		const painted = { x: (15 * 2 + 10) * 2, y: (10 * 2 + 20) * 2 };
+		expect(at.x + painted.x * 1.5).toBeCloseTo((15 * 3 - 30) * 2);
+		expect(at.y + painted.y * 1.5).toBeCloseTo((10 * 3 + 5) * 2);
+	});
+
+	it("knows when it leaves part of the screen uncovered", () => {
+		const zoomedOut = { ...camera, scale: 1 };
+		expect(placeLayer(camera, zoomedOut, size).fills).toBe(false);
+		const panned = { ...camera, x: 11 };
+		expect(placeLayer(camera, panned, size).fills).toBe(false);
 	});
 });

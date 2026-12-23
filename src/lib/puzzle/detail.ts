@@ -7,32 +7,66 @@ export interface TCamera {
 	scale: number;
 }
 
+interface TSize {
+	width: number;
+	height: number;
+}
+
 /** One small piece of painting, in world coordinates. */
 export type TPaintStep = (ctx: CanvasRenderingContext2D) => void;
 
-interface TLayer {
-	canvas: HTMLCanvasElement;
-	ctx: CanvasRenderingContext2D;
+type TSurface = ReturnType<typeof createCanvas>;
+type TLayer = TSurface & {
 	/** The view it was painted for */
 	camera: TCamera;
-}
+};
 
-/** Painting time to spend per frame, so the page stays responsive */
-const SLICE_MS = 8;
-/** Paint calls are queued to the GPU, so time alone doesn't bound the work */
-const SLICE_STEPS = 60;
+/**
+ * Painting to do per frame. Paint calls are queued to the GPU, so time alone
+ * doesn't bound the work.
+ */
+const SLICES = {
+	/** Leaves room for the frame itself while the view is moving */
+	moving: { ms: 5, steps: 40 },
+	/** Nothing else is going on, so finish as soon as possible */
+	still: { ms: 24, steps: 240 },
+};
 
 const isSameView = (a: TCamera, b: TCamera) =>
 	a.x === b.x && a.y === b.y && a.scale === b.scale;
 
 /**
+ * Where a picture painted for one view belongs in another, in canvas pixels.
+ * Whole pixels, so that sliding it along doesn't blur it.
+ */
+export function placeLayer(from: TCamera, to: TCamera, size: TSize, dpr = 1) {
+	const zoom = to.scale / from.scale;
+	const x = Math.round((to.x - from.x * zoom) * dpr);
+	const y = Math.round((to.y - from.y * zoom) * dpr);
+	const width = Math.round(size.width * zoom);
+	const height = Math.round(size.height * zoom);
+	return {
+		x,
+		y,
+		width,
+		height,
+		/** Whether it leaves none of the screen uncovered */
+		fills:
+			x <= 0 && y <= 0 && x + width >= size.width && y + height >= size.height,
+	};
+}
+
+/**
  * A full-resolution rendering of the zoomed-in view. It's too slow to repaint
  * every frame, so a new one is built over several while the last stays on
- * screen: slid along while panning, and patched where a piece changes.
+ * screen: moved and scaled along with the view, and patched where a piece
+ * changes.
  */
 export class DetailLayer {
 	private shown: TLayer | null = null;
 	private next: (TLayer & { steps: TPaintStep[]; done: number }) | null = null;
+	/** The canvas not in use, kept because allocating them is slow */
+	private spare: TSurface | null = null;
 	/** Something shown is correct but not at full resolution */
 	private isStale = false;
 
@@ -43,48 +77,61 @@ export class DetailLayer {
 		) => void,
 	) {}
 
-	/** Whether what's shown fills exactly this view, sharp or not. */
-	covers(camera: TCamera) {
-		return this.shown !== null && isSameView(this.shown.camera, camera);
+	/** The view that the picture on screen was painted for, if there is one. */
+	get camera() {
+		return this.shown?.camera ?? null;
 	}
 
 	/** Whether what's shown is this view at full resolution. */
 	isFinished(camera: TCamera) {
-		return this.covers(camera) && !this.isStale;
+		return (
+			this.shown !== null &&
+			isSameView(this.shown.camera, camera) &&
+			!this.isStale
+		);
 	}
 
-	/** Whether there's a picture at this zoom, though maybe panned elsewhere. */
-	isUsable(camera: TCamera) {
-		return this.shown?.camera.scale === camera.scale;
+	/** Where the picture goes on screen, or null if there's none yet. */
+	place(camera: TCamera, dpr: number) {
+		if (!this.shown) return null;
+		return placeLayer(this.shown.camera, camera, this.shown.canvas, dpr);
 	}
 
-	/** Does a slice of work towards showing this view at full resolution. */
+	/**
+	 * Does a slice of work towards showing this view at full resolution. While
+	 * the view is moving, a build is finished even if it's a little behind: it's
+	 * still far sharper than what it replaces.
+	 */
 	build(
 		camera: TCamera,
-		size: { width: number; height: number },
+		size: TSize,
+		isMoving: boolean,
 		makeSteps: () => TPaintStep[],
 	) {
-		if (!this.next || !isSameView(this.next.camera, camera)) {
+		if (this.next && !isMoving && !isSameView(this.next.camera, camera)) {
 			this.cancelBuild();
-			const layer = createCanvas(size.width, size.height);
-			this.applyCamera(layer.ctx, camera);
+		}
+		if (!this.next) {
+			const surface = this.takeSurface(size);
+			this.applyCamera(surface.ctx, camera);
 			this.next = {
-				...layer,
+				...surface,
 				camera: { ...camera },
 				steps: makeSteps(),
 				done: 0,
 			};
 		}
 		const { next } = this;
+		const slice = isMoving ? SLICES.moving : SLICES.still;
 		const startedAt = performance.now();
-		const last = Math.min(next.steps.length, next.done + SLICE_STEPS);
+		const last = Math.min(next.steps.length, next.done + slice.steps);
 		while (next.done < last) {
 			next.steps[next.done++](next.ctx);
-			if (performance.now() - startedAt > SLICE_MS) break;
+			if (performance.now() - startedAt > slice.ms) break;
 		}
 		if (next.done < next.steps.length) return;
 
-		if (this.shown) this.shown.canvas.width = 0;
+		this.spare = this.shown;
 		this.shown = { canvas: next.canvas, ctx: next.ctx, camera: next.camera };
 		this.next = null;
 		this.isStale = false;
@@ -119,46 +166,66 @@ export class DetailLayer {
 		ctx.restore();
 	}
 
-	/** Copies the picture to `ctx`, shifted to where `camera` has moved since. */
+	/** Copies the picture to `ctx`, placed to match where `camera` is now. */
 	drawTo(ctx: CanvasRenderingContext2D, camera: TCamera, dpr: number) {
-		if (!this.shown || !this.isUsable(camera)) return;
-		const { canvas } = this.shown;
-		const { x, y } = this.offsetFrom(this.shown, camera, dpr);
+		const at = this.place(camera, dpr);
+		if (!this.shown || !at) return;
 		ctx.setTransform(1, 0, 0, 1, 0, 0);
-		ctx.clearRect(x, y, canvas.width, canvas.height);
-		ctx.drawImage(canvas, x, y);
+		ctx.clearRect(at.x, at.y, at.width, at.height);
+		ctx.drawImage(this.shown.canvas, at.x, at.y, at.width, at.height);
 	}
 
 	/** Limits drawing to the strips that drawTo won't cover. */
 	clipOutside(ctx: CanvasRenderingContext2D, camera: TCamera, dpr: number) {
-		if (!this.shown || !this.isUsable(camera)) return;
-		const { width, height } = this.shown.canvas;
-		const { x, y } = this.offsetFrom(this.shown, camera, dpr);
+		const at = this.place(camera, dpr);
+		if (!at) return;
 		ctx.setTransform(1, 0, 0, 1, 0, 0);
 		ctx.beginPath();
-		ctx.rect(0, 0, width, height);
-		ctx.rect(x, y, width, height);
+		ctx.rect(0, 0, ctx.canvas.width, ctx.canvas.height);
+		ctx.rect(at.x, at.y, at.width, at.height);
 		ctx.clip("evenodd");
 	}
 
-	/** Forgets everything and frees its memory. */
+	/** Forgets the picture, which no longer matches the puzzle. */
 	reset() {
 		this.cancelBuild();
-		if (this.shown) this.shown.canvas.width = 0;
+		if (this.shown) {
+			this.release(this.spare);
+			this.spare = this.shown;
+		}
 		this.shown = null;
 		this.isStale = false;
 	}
 
+	/** Frees all memory. */
+	dispose() {
+		this.reset();
+		this.release(this.spare);
+		this.spare = null;
+	}
+
 	private cancelBuild() {
-		if (this.next) this.next.canvas.width = 0;
+		if (this.next) {
+			this.release(this.spare);
+			this.spare = this.next;
+		}
 		this.next = null;
 	}
 
-	/** In whole pixels, so sliding doesn't blur it. */
-	private offsetFrom(layer: TLayer, camera: TCamera, dpr: number) {
-		return {
-			x: Math.round((camera.x - layer.camera.x) * dpr),
-			y: Math.round((camera.y - layer.camera.y) * dpr),
-		};
+	private takeSurface({ width, height }: TSize): TSurface {
+		const { spare } = this;
+		this.spare = null;
+		if (spare?.canvas.width === width && spare.canvas.height === height) {
+			spare.ctx.setTransform(1, 0, 0, 1, 0, 0);
+			spare.ctx.clearRect(0, 0, width, height);
+			return { canvas: spare.canvas, ctx: spare.ctx };
+		}
+		this.release(spare);
+		return createCanvas(width, height);
+	}
+
+	/** iOS holds on to canvas memory until it's resized away. */
+	private release(surface: TSurface | null) {
+		if (surface) surface.canvas.width = 0;
 	}
 }
