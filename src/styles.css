@@ -624,3 +624,15 @@ a {
 .defy-theme footer {
   display: none;
 }
+
+/* A puzzle takes over the whole screen, so the site chrome goes away and the
+   page underneath can't scroll or rubber-band. Set on <body> by PuzzleBoard. */
+.puzzle-playing {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+.puzzle-playing > header,
+.puzzle-playing > footer {
+  display: none;
+}

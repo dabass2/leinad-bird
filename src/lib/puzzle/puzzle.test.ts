@@ -1,0 +1,224 @@
+import { describe, expect, it } from "vitest";
+import {
+	countJoined,
+	createPuzzle,
+	isComplete,
+	isPlaced,
+	PIECE_COUNTS,
+	pieceCenter,
+	settleGroup,
+	type TPuzzle,
+	tidyPuzzle,
+} from "./game";
+import { PUZZLE_IMAGES } from "./images";
+import {
+	cellSize,
+	cutPieces,
+	gridFor,
+	seededRandom,
+	TAB_REACH,
+	tracePiece,
+} from "./shapes";
+import { parsePuzzle, serializePuzzle } from "./storage";
+
+const SIZE = { width: 1600, height: 1200 };
+
+const groupOf = (puzzle: TPuzzle, piece: number) => {
+	const group = puzzle.groups.find((g) => g.pieces.includes(piece));
+	if (!group) throw new Error(`No group for piece ${piece}`);
+	return group;
+};
+
+/** Records every curve as "x,y ..." so shared edges can be compared. */
+function outline(cuts: ReturnType<typeof cutPieces>, piece: number) {
+	const points: [number, number][] = [];
+	tracePiece(cuts, piece, {
+		moveTo: (x, y) => points.push([x, y]),
+		lineTo: (x, y) => points.push([x, y]),
+		bezierCurveTo: (a, b, c, d, e, f) => points.push([a, b], [c, d], [e, f]),
+		closePath: () => {},
+	});
+	return points;
+}
+
+describe("cutting", () => {
+	it("makes exactly the requested number of roughly square pieces", () => {
+		for (const image of PUZZLE_IMAGES) {
+			for (const count of PIECE_COUNTS) {
+				const grid = gridFor(count, image.width, image.height);
+				const { w, h } = cellSize(grid);
+				expect(grid.cols * grid.rows).toBe(count);
+				expect(Math.max(w / h, h / w)).toBeLessThan(1.5);
+			}
+		}
+	});
+
+	it("gives neighbours the same shared edge, and closes every outline", () => {
+		const cuts = cutPieces(gridFor(12, 1600, 1200), 7);
+		const key = ([x, y]: [number, number]) => `${x},${y}`;
+		const right = outline(cuts, 0).map(key);
+		const left = outline(cuts, 1).map(key);
+		// Eight interior control points plus both corners
+		expect(right.filter((p) => left.includes(p))).toHaveLength(10);
+
+		const points = outline(cuts, 5);
+		expect(points[0]).toEqual(points[points.length - 1]);
+	});
+
+	it("is repeatable from the seed", () => {
+		const grid = gridFor(24, 1600, 1200);
+		expect(cutPieces(grid, 3)).toEqual(cutPieces(grid, 3));
+		expect(cutPieces(grid, 3)).not.toEqual(cutPieces(grid, 4));
+	});
+
+	it("keeps tabs within the reach the sprites allow for", () => {
+		const grid = gridFor(180, 1600, 1200);
+		const cuts = cutPieces(grid, 11);
+		const { w, h, min } = cellSize(grid);
+		const bezier = (p: number[], t: number) =>
+			(1 - t) ** 3 * p[0] +
+			3 * (1 - t) ** 2 * t * p[1] +
+			3 * (1 - t) * t * t * p[2] +
+			t ** 3 * p[3];
+		cuts.horizontal.forEach((edge, i) => {
+			if (edge.length === 4) return;
+			const y = Math.floor(i / grid.cols) * h;
+			for (let c = 0; c < 3; c++) {
+				const ys = [0, 1, 2, 3].map((k) => edge[(c * 3 + k) * 2 + 1]);
+				for (let t = 0; t <= 1; t += 0.05) {
+					expect(Math.abs(bezier(ys, t) - y)).toBeLessThan(min * TAB_REACH);
+				}
+			}
+		});
+		expect(w).toBeGreaterThan(0);
+	});
+});
+
+describe("layout", () => {
+	it("starts with every piece on the table and off the board", () => {
+		for (const aspect of [0.46, 1, 2.2]) {
+			for (const count of PIECE_COUNTS) {
+				const puzzle = createPuzzle(count, SIZE, aspect, 5);
+				const { table, grid } = puzzle;
+				expect(puzzle.groups).toHaveLength(count);
+				for (const group of puzzle.groups) {
+					const center = pieceCenter(grid, group.pieces[0]);
+					const x = center.x + group.x;
+					const y = center.y + group.y;
+					expect(x > table.x && x < table.x + table.width).toBe(true);
+					expect(y > table.y && y < table.y + table.height).toBe(true);
+					expect(x > 0 && x < grid.width && y > 0 && y < grid.height).toBe(
+						false,
+					);
+				}
+				expect(countJoined(puzzle)).toBe(0);
+			}
+		}
+	});
+
+	it("tidying moves loose pieces only", () => {
+		const puzzle = createPuzzle(24, SIZE, 1, 5);
+		const pair = groupOf(puzzle, 0);
+		Object.assign(pair, { x: 300, y: 200 });
+		Object.assign(groupOf(puzzle, 1), { x: 305, y: 200 });
+		settleGroup(puzzle, pair, 20);
+		const loose = groupOf(puzzle, 9);
+		Object.assign(loose, { x: 5, y: 90 });
+		tidyPuzzle(puzzle, 1, seededRandom(1));
+		expect(pair).toMatchObject({ x: 305, y: 200 });
+		expect(loose).not.toMatchObject({ x: 5, y: 90 });
+	});
+});
+
+describe("tidying on a rotated screen", () => {
+	it("reshapes the table and keeps joined groups on it", () => {
+		const puzzle = createPuzzle(24, SIZE, 0.5, 5);
+		const pair = groupOf(puzzle, 0);
+		Object.assign(pair, { x: 300, y: puzzle.table.y });
+		Object.assign(groupOf(puzzle, 1), { x: 300, y: puzzle.table.y });
+		settleGroup(puzzle, pair, 20);
+		tidyPuzzle(puzzle, 2, seededRandom(1));
+		const { table, grid } = puzzle;
+		expect(table.width / table.height).toBeCloseTo(2);
+		for (const group of puzzle.groups) {
+			const center = pieceCenter(grid, group.pieces[0]);
+			expect(center.y + group.y).toBeGreaterThanOrEqual(table.y - 0.01);
+			expect(center.y + group.y).toBeLessThanOrEqual(
+				table.y + table.height + 0.01,
+			);
+		}
+	});
+});
+
+describe("snapping", () => {
+	it("joins neighbours that line up, but not strangers", () => {
+		const puzzle = createPuzzle(12, SIZE, 1, 5);
+		const a = groupOf(puzzle, 0);
+		Object.assign(groupOf(puzzle, 1), { x: 505, y: 500 });
+		Object.assign(groupOf(puzzle, 11), { x: 500, y: 502 });
+		Object.assign(a, { x: 500, y: 500 });
+		expect(settleGroup(puzzle, a, 20)).toBe(true);
+		expect(a.pieces.sort()).toEqual([0, 1]);
+		expect(a.x).toBe(505);
+		expect(puzzle.groups).toHaveLength(11);
+	});
+
+	it("does not wrap across rows", () => {
+		const puzzle = createPuzzle(12, SIZE, 1, 5);
+		const { cols } = puzzle.grid;
+		const a = groupOf(puzzle, cols - 1);
+		Object.assign(a, { x: 500, y: 500 });
+		Object.assign(groupOf(puzzle, cols), { x: 500, y: 500 });
+		expect(settleGroup(puzzle, a, 20)).toBe(false);
+	});
+
+	it("locks to the board, underneath loose pieces", () => {
+		const puzzle = createPuzzle(12, SIZE, 1, 5);
+		const a = puzzle.groups[6];
+		Object.assign(a, { x: 8, y: -6 });
+		expect(settleGroup(puzzle, a, 20)).toBe(true);
+		expect(isPlaced(a)).toBe(true);
+		expect(puzzle.groups[0]).toBe(a);
+	});
+
+	it("finishes on the board, or when fully assembled beside it", () => {
+		for (const offset of [0, 700]) {
+			const puzzle = createPuzzle(12, SIZE, 1, 5);
+			for (let piece = 0; piece < 12; piece++) {
+				expect(isComplete(puzzle)).toBe(false);
+				const group = groupOf(puzzle, piece);
+				Object.assign(group, { x: offset + 3, y: offset });
+				settleGroup(puzzle, group, 20);
+			}
+			expect(isComplete(puzzle)).toBe(true);
+			expect(countJoined(puzzle)).toBe(12);
+		}
+	});
+});
+
+describe("saved progress", () => {
+	it("round-trips", () => {
+		const puzzle = createPuzzle(24, SIZE, 1, 5);
+		Object.assign(groupOf(puzzle, 3), { x: 4, y: 4 });
+		settleGroup(puzzle, groupOf(puzzle, 3), 20);
+		puzzle.elapsedMs = 61_000;
+		const raw = serializePuzzle(puzzle);
+		const loaded = parsePuzzle(raw, SIZE);
+		expect(loaded && serializePuzzle(loaded)).toBe(raw);
+		expect(loaded && countJoined(loaded)).toBe(1);
+	});
+
+	it("rejects damaged or mismatched saves", () => {
+		const puzzle = createPuzzle(12, SIZE, 1, 5);
+		const raw = serializePuzzle(puzzle);
+		const without = JSON.parse(raw);
+		without.groups.pop();
+		const doubled = JSON.parse(raw);
+		doubled.groups[0][2] = doubled.groups[1][2];
+		expect(parsePuzzle("{oops", SIZE)).toBeNull();
+		expect(parsePuzzle("null", SIZE)).toBeNull();
+		expect(parsePuzzle(raw, { width: 10, height: 10 })).toBeNull();
+		expect(parsePuzzle(JSON.stringify(without), SIZE)).toBeNull();
+		expect(parsePuzzle(JSON.stringify(doubled), SIZE)).toBeNull();
+	});
+});

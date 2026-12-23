@@ -73,6 +73,16 @@ export const PROJECTS: Project[] = [
 		wide: true,
 	},
 	{
+		title: "Puzzle",
+		description:
+			"Jigsaw puzzles cut from public domain paintings. Play full screen with a mouse, fingers or a stylus, and pick up where you left off.",
+		tech: ["React", "Canvas", "TanStack"],
+		siteUrl: "/puzzle",
+		sourceUrl: REPO_URL,
+		image: homeImage("puzzle"),
+		wide: true,
+	},
+	{
 		title: "Mood Music",
 		description:
 			"Pick one of six moods and get a playlist of up to 200 matching songs from Spotify data. Built by a team of four for CS 242.",
