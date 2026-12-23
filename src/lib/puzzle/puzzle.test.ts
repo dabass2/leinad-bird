@@ -105,10 +105,10 @@ describe("sprites", () => {
 		for (const image of PUZZLE_IMAGES) {
 			for (const count of PIECE_COUNTS) {
 				const grid = gridFor(count, image.width, image.height);
-				const scale = maxSpriteScale(grid, image.width * 1.5);
+				const scale = maxSpriteScale(grid, image.width);
 				const { width, height } = atlasLayout(grid, scale);
 				expect(width * height).toBeLessThanOrEqual(MAX_ATLAS_PIXELS);
-				expect(scale).toBeGreaterThan(1);
+				expect(scale).toBe(1);
 			}
 		}
 	});

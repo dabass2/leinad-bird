@@ -34,6 +34,52 @@ export function pictureArea(grid: TGrid, piece: number) {
 	};
 }
 
+/** A copy of the picture at any resolution, stretched to cover the grid. */
+export interface TPicture {
+	source: CanvasImageSource;
+	width: number;
+	height: number;
+}
+
+/** Paints one piece at its solved position, in the context's current transform. */
+export function paintPiece(
+	ctx: CanvasRenderingContext2D,
+	grid: TGrid,
+	path: Path2D,
+	piece: number,
+	picture: TPicture,
+) {
+	const part = pictureArea(grid, piece);
+	const scaleX = picture.width / grid.width;
+	const scaleY = picture.height / grid.height;
+	const x = part.x * scaleX;
+	const y = part.y * scaleY;
+	const bevel = Math.min(3.5, cellSize(grid).min * 0.018);
+	ctx.save();
+	ctx.clip(path);
+	ctx.drawImage(
+		picture.source,
+		x,
+		y,
+		// Rounding mustn't push this past the edge either
+		Math.min(part.width * scaleX, picture.width - x),
+		Math.min(part.height * scaleY, picture.height - y),
+		part.x,
+		part.y,
+		part.width,
+		part.height,
+	);
+	// Light on the top-left edges and shade on the bottom-right ones
+	ctx.lineWidth = bevel * 1.6;
+	ctx.translate(bevel * 0.5, bevel * 0.5);
+	ctx.strokeStyle = "rgba(255, 255, 255, 0.38)";
+	ctx.stroke(path);
+	ctx.translate(-bevel, -bevel);
+	ctx.strokeStyle = "rgba(0, 0, 0, 0.38)";
+	ctx.stroke(path);
+	ctx.restore();
+}
+
 /** Where everything goes in the atlas: rows of pieces, then rows of shadows. */
 export function atlasLayout(grid: TGrid, scale: number) {
 	const { width, height } = spriteSize(grid);
@@ -99,7 +145,11 @@ export class SpriteAtlas {
 			source.canvas.height,
 		);
 
-		const bevel = Math.min(3.5, cellSize(grid).min * 0.018);
+		const picture = {
+			source: source.canvas,
+			width: source.canvas.width,
+			height: source.canvas.height,
+		};
 		paths.forEach((path, piece) => {
 			const center = pieceCenter(grid, piece);
 			const left = center.x - width / 2;
@@ -110,27 +160,7 @@ export class SpriteAtlas {
 			ctx.translate(at.x, at.y);
 			ctx.scale(scale, scale);
 			ctx.translate(-left, -top);
-			ctx.clip(path);
-			const part = pictureArea(grid, piece);
-			ctx.drawImage(
-				source.canvas,
-				part.x * scale,
-				part.y * scale,
-				part.width * scale,
-				part.height * scale,
-				part.x,
-				part.y,
-				part.width,
-				part.height,
-			);
-			// Light on the top-left edges and shade on the bottom-right ones
-			ctx.lineWidth = bevel * 1.6;
-			ctx.translate(bevel * 0.5, bevel * 0.5);
-			ctx.strokeStyle = "rgba(255, 255, 255, 0.38)";
-			ctx.stroke(path);
-			ctx.translate(-bevel, -bevel);
-			ctx.strokeStyle = "rgba(0, 0, 0, 0.38)";
-			ctx.stroke(path);
+			paintPiece(ctx, grid, path, piece, picture);
 			ctx.restore();
 
 			const shadowAt = this.shadowOrigin(piece);

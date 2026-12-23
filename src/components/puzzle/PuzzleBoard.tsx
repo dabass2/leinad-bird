@@ -37,6 +37,7 @@ import {
 	type TPuzzle,
 } from "#/lib/puzzle/game";
 import {
+	puzzleDetailUrl,
 	puzzleImageUrl,
 	puzzleThumbUrl,
 	type TPuzzleImage,
@@ -190,27 +191,33 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 				if (isComplete(current)) setCompletedMs(current.elapsedMs);
 			};
 
-			sceneRef.current = new PuzzleScene(canvas, img, current, {
-				onChange: (snapped) => {
-					dirty = true;
-					if (snapped) navigator.vibrate?.(12);
-					save();
-					report();
-					if (isComplete(current) && !wasComplete) {
-						wasComplete = true;
-						confetti({
-							particleCount: 160,
-							spread: 90,
-							origin: { y: 0.7 },
-							disableForReducedMotion: true,
-						});
-					}
+			sceneRef.current = new PuzzleScene(
+				canvas,
+				img,
+				puzzleDetailUrl(image.id),
+				current,
+				{
+					onChange: (snapped) => {
+						dirty = true;
+						if (snapped) navigator.vibrate?.(12);
+						save();
+						report();
+						if (isComplete(current) && !wasComplete) {
+							wasComplete = true;
+							confetti({
+								particleCount: 160,
+								spread: 90,
+								origin: { y: 0.7 },
+								disableForReducedMotion: true,
+							});
+						}
+					},
+					onPenDetected: () => {
+						setPenSeen(true);
+						setFingersMove(false);
+					},
 				},
-				onPenDetected: () => {
-					setPenSeen(true);
-					setFingersMove(false);
-				},
-			});
+			);
 			clock = setInterval(() => {
 				if (!document.hidden && !isComplete(current)) current.elapsedMs += 1000;
 			}, 1000);
@@ -219,7 +226,7 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 		};
 
 		const img = new Image();
-		img.src = puzzleImageUrl(image.id, saved ? pieceTotal(saved) : pieces);
+		img.src = puzzleImageUrl(image.id);
 		img
 			.decode()
 			.then(() => {
