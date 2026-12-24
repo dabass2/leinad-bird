@@ -23,6 +23,16 @@ export interface TGroup {
 	pieces: number[];
 }
 
+/** A box on the table for sorting pieces into. Gathering leaves it alone. */
+export interface TTray extends TRect {
+	id: number;
+	name: string;
+	/** Index in TRAY_COLORS */
+	color: number;
+	/** Takes up two places instead of one */
+	wide: boolean;
+}
+
 export interface TPuzzle {
 	seed: number;
 	grid: TGrid;
@@ -30,6 +40,8 @@ export interface TPuzzle {
 	table: TRect;
 	/** In paint order, topmost last */
 	groups: TGroup[];
+	/** In the order they were added */
+	trays: TTray[];
 	elapsedMs: number;
 }
 
@@ -77,6 +89,22 @@ interface TPile {
 	radiusY: number;
 }
 
+export const tableMargin = ({ width, height }: TGrid) =>
+	TABLE_MARGIN * Math.max(width, height);
+
+/** Grows an area to the shape of the screen, keeping it in the middle. */
+export function fitTable(area: TRect, viewAspect: number): TRect {
+	const aspect = Math.min(3.2, Math.max(0.45, viewAspect));
+	const height = Math.max(area.height, area.width / aspect);
+	const width = height * aspect;
+	return {
+		x: area.x + (area.width - width) / 2,
+		y: area.y + (area.height - height) / 2,
+		width,
+		height,
+	};
+}
+
 /**
  * Puts the pile beside or below the board, whichever lets both show larger on
  * the given screen shape, with a table around them that fills that shape.
@@ -84,7 +112,6 @@ interface TPile {
 function layOutTable(grid: TGrid, viewAspect: number) {
 	const { width, height } = grid;
 	const { w, h } = cellSize(grid);
-	const aspect = Math.min(3.2, Math.max(0.45, viewAspect));
 	// Ellipse area is pi/4 of its box; one axis spans 90% of the board's side
 	const depth = (PILE_SPREAD * 4) / Math.PI / 0.9;
 
@@ -98,19 +125,15 @@ function layOutTable(grid: TGrid, viewAspect: number) {
 			radiusX,
 			radiusY,
 		};
-		const margin = TABLE_MARGIN * Math.max(width, height);
+		const margin = tableMargin(grid);
 		const left = Math.min(0, pile.x - radiusX - w) - margin;
 		const top = Math.min(0, pile.y - radiusY - h) - margin;
 		const right = Math.max(width, pile.x + radiusX + w) + margin;
 		const bottom = Math.max(height, pile.y + radiusY + h) + margin;
-		const tableHeight = Math.max(bottom - top, (right - left) / aspect);
-		const tableWidth = tableHeight * aspect;
-		const table: TRect = {
-			x: (left + right - tableWidth) / 2,
-			y: (top + bottom - tableHeight) / 2,
-			width: tableWidth,
-			height: tableHeight,
-		};
+		const table = fitTable(
+			{ x: left, y: top, width: right - left, height: bottom - top },
+			viewAspect,
+		);
 		return { pile, table };
 	});
 	return options[0].table.height <= options[1].table.height
@@ -190,6 +213,7 @@ export function createPuzzle(
 			y: 1,
 			pieces: [piece],
 		})),
+		trays: [],
 		elapsedMs: 0,
 	};
 	heapLoose(puzzle, pile, random);

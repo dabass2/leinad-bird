@@ -1,4 +1,5 @@
-import type { TPuzzle } from "./game";
+import type { TPuzzle, TTray } from "./game";
+import { MAX_TRAY_NAME, MAX_TRAYS, TRAY_COLORS } from "./trays";
 
 const PROGRESS_KEY_PREFIX = "puzzle-progress-";
 const VERSION = 1;
@@ -9,14 +10,52 @@ const isNumber = (value: unknown): value is number =>
 const round = (value: number) => Math.round(value * 100) / 100;
 
 export function serializePuzzle(puzzle: TPuzzle): string {
-	const { seed, grid, table, groups, elapsedMs } = puzzle;
+	const { seed, grid, table, groups, trays, elapsedMs } = puzzle;
 	return JSON.stringify({
 		version: VERSION,
 		seed,
 		grid,
 		table,
 		groups: groups.map((g) => [round(g.x), round(g.y), g.pieces]),
+		trays: trays.map((tray) => ({
+			...tray,
+			x: round(tray.x),
+			y: round(tray.y),
+			width: round(tray.width),
+			height: round(tray.height),
+		})),
 		elapsedMs: Math.round(elapsedMs),
+	});
+}
+
+/**
+ * Damaged trays are dropped, not worth losing the puzzle over: their pieces
+ * are just loose then. Saves from before there were trays have none.
+ */
+function parseTrays(saved: unknown): TTray[] {
+	if (!Array.isArray(saved)) return [];
+	const ids = new Set<number>();
+	return saved.slice(0, MAX_TRAYS).flatMap((tray) => {
+		const { id, name, color, wide, x, y, width, height } = tray ?? {};
+		if (
+			![id, x, y, width, height].every(isNumber) ||
+			typeof name !== "string" ||
+			!TRAY_COLORS[color] ||
+			ids.has(id)
+		) {
+			return [];
+		}
+		ids.add(id);
+		return {
+			id,
+			name: name.slice(0, MAX_TRAY_NAME),
+			color,
+			wide: wide === true,
+			x,
+			y,
+			width,
+			height,
+		};
 	});
 }
 
@@ -26,7 +65,8 @@ export function parsePuzzle(
 	size: { width: number; height: number },
 ): TPuzzle | null {
 	try {
-		const { version, seed, grid, table, groups, elapsedMs } = JSON.parse(raw);
+		const { version, seed, grid, table, groups, trays, elapsedMs } =
+			JSON.parse(raw);
 		const { cols, rows, width, height } = grid;
 		if (
 			version !== VERSION ||
@@ -76,6 +116,7 @@ export function parsePuzzle(
 				height: table.height,
 			},
 			groups: parsed,
+			trays: parseTrays(trays),
 			elapsedMs,
 		};
 	} catch {

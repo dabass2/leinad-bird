@@ -16,7 +16,13 @@ import {
 	RotateCcw,
 	SquareDashed,
 } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+	useSyncExternalStore,
+} from "react";
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -51,14 +57,19 @@ import {
 } from "#/lib/puzzle/images";
 import { loadShapes } from "#/lib/puzzle/loadShapes";
 import type { TShapes } from "#/lib/puzzle/mesh";
-import { PuzzleScene, viewAspect } from "#/lib/puzzle/scene";
+import type { TCamera } from "#/lib/puzzle/renderer";
+import { PuzzleScene, VIEW_INSETS, viewAspect } from "#/lib/puzzle/scene";
 import {
 	clearProgress,
 	loadProgress,
 	saveProgress,
 } from "#/lib/puzzle/storage";
+import { countInTrays } from "#/lib/puzzle/trays";
 import { cn } from "#/lib/utils";
 import { PictureMap } from "./PictureMap";
+import { AddTrayButton, TrayBar } from "./TrayBar";
+import { TrayEditor } from "./TrayEditor";
+import { placeTrayLabels, TrayLabels, type TTrayInfo } from "./TrayLabels";
 
 /** Writing thousands of pieces takes a while, so quick moves share one save */
 const SAVE_DELAY_MS = 400;
@@ -155,6 +166,13 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 	const [confirmRestart, setConfirmRestart] = useState(false);
 	const [penSeen, setPenSeen] = useState(false);
 	const [fingersMove, setFingersMove] = useState(true);
+	const [trays, setTrays] = useState<TTrayInfo[]>([]);
+	const [shownTray, setShownTray] = useState<number | null>(null);
+	const [hoveredTray, setHoveredTray] = useState<number | null>(null);
+	const [editedTray, setEditedTray] = useState<number | null>(null);
+	const trayBarRef = useRef<HTMLDivElement>(null);
+	const trayLabelsRef = useRef<HTMLDivElement>(null);
+	const cameraRef = useRef<TCamera>({ x: 0, y: 0, scale: 1 });
 	const frameRef = useRef<HTMLSpanElement>(null);
 	const { well } = useArtTheme(image.color);
 	const fullscreen = useFullscreen();
@@ -207,6 +225,14 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 					joined: countJoined(current),
 					total: pieceTotal(current),
 				});
+				const counts = countInTrays(current);
+				// Copies, as the scene changes its own
+				setTrays(
+					current.trays.map((tray) => ({
+						...tray,
+						count: counts.get(tray.id) ?? 0,
+					})),
+				);
 				if (isComplete(current)) setCompletedMs(current.elapsedMs);
 			};
 
@@ -237,7 +263,9 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 						setFingersMove(false);
 					},
 					// Changes with every frame of a pan, so it skips React
-					onViewChange: ({ x, y, width, height }, zoomedIn) => {
+					onViewChange: ({ x, y, width, height }, zoomedIn, camera) => {
+						cameraRef.current = { ...camera };
+						placeTrayLabels(trayLabelsRef.current, camera);
 						setIsZoomedIn(zoomedIn);
 						const frame = frameRef.current;
 						if (!frame) return;
@@ -250,6 +278,13 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 						frame.style.width = `${Math.max(0, right - left) * 100}%`;
 						frame.style.height = `${Math.max(0, bottom - top) * 100}%`;
 					},
+					findTrayButton: (x, y) => {
+						const button = document
+							.elementFromPoint(x, y)
+							?.closest<HTMLElement>("[data-tray-button]");
+						return button ? Number(button.dataset.trayButton) : null;
+					},
+					onTrayButtonHover: setHoveredTray,
 				},
 			);
 			clock = setInterval(() => {
@@ -294,12 +329,38 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 		});
 	}, [status, well]);
 
+	// Labels follow the camera outside React, so new or moved ones need placing
+	useLayoutEffect(() => {
+		if (trays.length) placeTrayLabels(trayLabelsRef.current, cameraRef.current);
+	}, [trays]);
+
+	// The tray buttons may wrap to more rows, which the table then stays clear of
+	const hasTrays = trays.length > 0;
+	useEffect(() => {
+		const bar = trayBarRef.current;
+		if (!hasTrays || !bar) return;
+		const observer = new ResizeObserver(() => {
+			const { bottom } = bar.getBoundingClientRect();
+			sceneRef.current?.setTopInset(Math.max(VIEW_INSETS.top, bottom + 12));
+		});
+		observer.observe(bar);
+		return () => {
+			observer.disconnect();
+			sceneRef.current?.setTopInset(VIEW_INSETS.top);
+		};
+	}, [hasTrays]);
+
 	useEffect(() => {
 		const handleKeyDown = (e: KeyboardEvent) => {
+			// Typing a tray's name
+			if (e.target instanceof HTMLInputElement) return;
 			if (e.ctrlKey || e.metaKey || e.altKey) return;
 			if (e.key === "+" || e.key === "=") sceneRef.current?.zoomBy(1.25);
 			else if (e.key === "-") sceneRef.current?.zoomBy(0.8);
-			else if (e.key === "0") sceneRef.current?.fitView();
+			else if (e.key === "0") {
+				sceneRef.current?.fitView();
+				setShownTray(null);
+			}
 		};
 		window.addEventListener("keydown", handleKeyDown);
 		return () => window.removeEventListener("keydown", handleKeyDown);
@@ -321,6 +382,8 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 				className="absolute inset-0 h-full w-full touch-none [-webkit-touch-callout:none]"
 			/>
 
+			<TrayLabels ref={trayLabelsRef} trays={trays} />
+
 			{status === "loading" && (
 				<div className="absolute inset-0 flex items-center justify-center">
 					<Spinner className="size-12" />
@@ -338,7 +401,7 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 			)}
 
 			<div className="pointer-events-none absolute inset-0 flex flex-col justify-between pt-[max(0.75rem,env(safe-area-inset-top))] pr-[max(0.75rem,env(safe-area-inset-right))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))]">
-				<div className="flex items-start justify-between gap-3">
+				<div className="flex flex-wrap items-start gap-3">
 					<Link
 						to="/puzzle"
 						search={{ art: image.id }}
@@ -350,7 +413,27 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 					>
 						<ArrowLeft className="size-5" aria-hidden />
 					</Link>
-					<div className="flex flex-col items-end gap-2">
+					{status === "ready" && (
+						<AddTrayButton
+							count={trays.length}
+							onAdd={() => sceneRef.current?.addTray()}
+						/>
+					)}
+					{hasTrays && (
+						<TrayBar
+							ref={trayBarRef}
+							trays={trays}
+							shownId={shownTray}
+							hoveredId={hoveredTray}
+							onToggle={(id) => {
+								if (id === shownTray) sceneRef.current?.leaveTray();
+								else sceneRef.current?.showTray(id);
+								setShownTray(id === shownTray ? null : id);
+							}}
+							onEdit={setEditedTray}
+						/>
+					)}
+					<div className="ml-auto flex flex-col items-end gap-2 lg:order-last">
 						<div className="flex gap-2">
 							<p
 								className={cn(
@@ -477,7 +560,10 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 								image={image}
 								frameRef={frameRef}
 								isZoomedIn={isZoomedIn}
-								onMoveTo={(u, v) => sceneRef.current?.centerOn(u, v)}
+								onMoveTo={(u, v) => {
+									sceneRef.current?.centerOn(u, v);
+									setShownTray(null);
+								}}
 							/>
 						</div>
 						<div
@@ -512,26 +598,53 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 							<ToolButton
 								icon={Layers}
 								label="Gather"
-								description="Gather loose pieces into the pile"
-								onClick={() => sceneRef.current?.gather()}
+								description={
+									hasTrays
+										? "Gather loose pieces into the pile, except those in trays"
+										: "Gather loose pieces into the pile"
+								}
+								onClick={() => {
+									sceneRef.current?.gather();
+									setShownTray(null);
+								}}
 							/>
 							<ToolButton
 								icon={Expand}
 								label="Fit"
 								description="Fit to screen"
-								onClick={() => sceneRef.current?.fitView()}
+								onClick={() => {
+									sceneRef.current?.fitView();
+									setShownTray(null);
+								}}
 							/>
 						</div>
 					</div>
 				</div>
 			</div>
 
+			<TrayEditor
+				tray={trays.find(({ id }) => id === editedTray) ?? null}
+				onClose={() => setEditedTray(null)}
+				onChange={(id, change) => sceneRef.current?.updateTray(id, change)}
+				onWideChange={(id, wide) => {
+					sceneRef.current?.setTrayWide(id, wide);
+					if (id === shownTray) sceneRef.current?.showTray(id);
+				}}
+				onRemove={(id) => {
+					sceneRef.current?.removeTray(id);
+					sceneRef.current?.leaveTray();
+					setShownTray(null);
+					setEditedTray(null);
+				}}
+			/>
+
 			<AlertDialog open={confirmRestart} onOpenChange={setConfirmRestart}>
 				<AlertDialogContent size="sm">
 					<AlertDialogHeader>
 						<AlertDialogTitle>Start this puzzle over?</AlertDialogTitle>
 						<AlertDialogDescription>
-							All {progress.total} pieces will go back in the pile.
+							All {progress.total} pieces will go back in the pile
+							{hasTrays && ", and your trays will be cleared away"}.
 						</AlertDialogDescription>
 					</AlertDialogHeader>
 					<AlertDialogFooter>
