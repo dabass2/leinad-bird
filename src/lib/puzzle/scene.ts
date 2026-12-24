@@ -1,4 +1,3 @@
-import { DetailLayer, type TPaintStep } from "./detail";
 import {
 	gatherPile,
 	isEdgePiece,
@@ -7,8 +6,8 @@ import {
 	settleGroup,
 	type TGroup,
 	type TPuzzle,
-	type TRect,
 } from "./game";
+import { PuzzleRenderer, type TCamera, type TColor } from "./renderer";
 import {
 	cellSize,
 	cutPieces,
@@ -16,14 +15,6 @@ import {
 	type TCuts,
 	tracePiece,
 } from "./shapes";
-import {
-	createCanvas,
-	maxSpriteScale,
-	paintPiece,
-	SpriteAtlas,
-	type TPicture,
-} from "./sprites";
-
 export interface TSceneColors {
 	board: string;
 	line: string;
@@ -55,19 +46,8 @@ const EDGE_PAN_ZONE = 40;
 const EDGE_PAN_SPEED = 9;
 const FLASH_MS = 450;
 const MAX_DPR = 2;
-/**
- * Pieces are pre-rendered at these scales as needed. Zoomed in further than
- * that, they're painted straight from the picture at screen resolution.
- */
-const SPRITE_SCALES = [0.25, 0.5, 1];
-/** The view counts as still once it hasn't moved for this long */
-const SETTLE_MS = 50;
-/** Pause between preparing things the player will need after zooming in */
-const WARM_UP_MS = 150;
-/** Up to this many pieces can be painted at full resolution in one frame */
-const MAX_LIVE_SHARP_PIECES = 30;
-/** Same, for repairing the area around a piece that was picked up or dropped */
-const MAX_PATCH_STEPS = 160;
+/** Wait this long after opening before loading the detailed picture */
+const DETAIL_DELAY_MS = 150;
 
 type TPoint = { x: number; y: number };
 type TGesture =
@@ -92,45 +72,27 @@ const clamp = (value: number, min: number, max: number) =>
 
 /** Draws a puzzle to a canvas and handles all pointer input on it. */
 export class PuzzleScene {
-	private readonly ctx: CanvasRenderingContext2D;
+	private readonly renderer: PuzzleRenderer;
 	private readonly hitCtx: CanvasRenderingContext2D;
 	private readonly cuts: TCuts;
 	private readonly paths: Path2D[];
-	/** Ascending; loses any that turn out too big for this device */
-	private spriteScales: number[];
-	private readonly atlases = new Map<number, SpriteAtlas>();
-	private warmUpTimer: ReturnType<typeof setTimeout> | undefined;
-	/** Best copy of the picture so far; upgraded once the detailed one loads */
-	private picture: TPicture;
-	private detailRequested = false;
-	/** False while panning or zooming, when speed matters more than sharpness */
-	private isSettled = true;
-	private settleTimer: ReturnType<typeof setTimeout> | undefined;
-	/** Full-resolution rendering of everything except the held group */
-	private readonly detail = new DetailLayer((ctx, camera) =>
-		this.applyCamera(ctx, camera),
-	);
-	/** Everything except the held group, reused between frames of a drag */
-	private readonly backdrop = createCanvas(1, 1);
-	private backdropIsCurrent = false;
+	private detailTimer: ReturnType<typeof setTimeout>;
 	private flashes: { group: TGroup; pieces: number[]; startedAt: number }[] =
 		[];
 	private readonly pointers = new Map<number, TPoint>();
 	private readonly abort = new AbortController();
 	private readonly resizeObserver: ResizeObserver;
 
-	private colors: TSceneColors = {
-		board: "#fff",
-		line: "#ccc",
-		accent: "#000",
+	private colors: Record<keyof TSceneColors, TColor> = {
+		board: [1, 1, 1, 1],
+		line: [0.8, 0.8, 0.8, 1],
+		accent: [0, 0, 0, 1],
 	};
-	private camera = { x: 0, y: 0, scale: 1 };
+	private camera: TCamera = { x: 0, y: 0, scale: 1 };
 	private view = { width: 0, height: 0, dpr: 1 };
 	private isFitted = true;
 	private gesture: TGesture | null = null;
 	private frame = 0;
-	/** Whether the screen is out of date, rather than just being sharpened */
-	private isDirty = true;
 	private penSeen = false;
 	private penIsDown = false;
 	private lastPenAt = Number.NEGATIVE_INFINITY;
@@ -140,16 +102,15 @@ export class PuzzleScene {
 
 	constructor(
 		private readonly canvas: HTMLCanvasElement,
-		private readonly image: HTMLImageElement,
-		private readonly detailUrl: string | null,
+		image: HTMLImageElement,
+		detailUrl: string | null,
 		private readonly puzzle: TPuzzle,
 		private readonly events: TSceneEvents,
 	) {
-		const ctx = canvas.getContext("2d");
-		// Separate context so hit tests aren't affected by the camera transform
-		const hitCtx = document.createElement("canvas").getContext("2d");
-		if (!ctx || !hitCtx) throw new Error("Canvas isn't supported here");
-		this.ctx = ctx;
+		const hitCtx = document
+			.createElement("canvas")
+			.getContext("2d", { willReadFrequently: true });
+		if (!hitCtx) throw new Error("Canvas isn't supported here");
 		this.hitCtx = hitCtx;
 
 		this.cuts = cutPieces(puzzle.grid, puzzle.seed);
@@ -162,16 +123,12 @@ export class PuzzleScene {
 			},
 		);
 
-		this.picture = {
-			source: image,
-			width: image.naturalWidth,
-			height: image.naturalHeight,
-		};
-		const sharpest = maxSpriteScale(puzzle.grid, image.naturalWidth);
-		this.spriteScales = [
-			...SPRITE_SCALES.filter((scale) => scale < sharpest * 0.95),
-			sharpest,
-		];
+		this.renderer = new PuzzleRenderer(canvas, this.cuts, image, () =>
+			this.requestDraw(),
+		);
+		this.detailTimer = setTimeout(() => {
+			if (detailUrl) this.loadDetail(detailUrl);
+		}, DETAIL_DELAY_MS);
 
 		const { signal } = this.abort;
 		const active = { signal, passive: false };
@@ -190,26 +147,24 @@ export class PuzzleScene {
 		this.resizeObserver = new ResizeObserver(() => this.resize());
 		this.resizeObserver.observe(canvas);
 		this.resize();
-		this.warmUp();
 	}
 
 	destroy() {
 		this.abort.abort();
 		this.resizeObserver.disconnect();
 		cancelAnimationFrame(this.frame);
-		clearTimeout(this.warmUpTimer);
-		clearTimeout(this.settleTimer);
-		// iOS holds on to canvas memory until it's resized away
-		for (const atlas of this.atlases.values()) atlas.dispose();
-		this.backdrop.canvas.width = 0;
-		this.detail.dispose();
-		if (this.picture.source instanceof ImageBitmap) this.picture.source.close();
+		clearTimeout(this.detailTimer);
+		this.renderer.dispose();
 		this.frame = 0;
 	}
 
 	setColors(colors: TSceneColors) {
-		this.colors = colors;
-		this.invalidate();
+		this.colors = {
+			board: this.parseColor(colors.board),
+			line: this.parseColor(colors.line),
+			accent: this.parseColor(colors.accent),
+		};
+		this.requestDraw();
 	}
 
 	setEdgesOnly(edgesOnly: boolean) {
@@ -222,6 +177,7 @@ export class PuzzleScene {
 		this.cancelDrag();
 		gatherPile(this.puzzle, viewAspect(this.view), seededRandom(Date.now()));
 		this.events.onChange(false);
+		this.invalidate();
 		this.fitView();
 	}
 
@@ -238,7 +194,7 @@ export class PuzzleScene {
 			y: (top + height - bottom) / 2 - (table.y + table.height / 2) * scale,
 		};
 		this.isFitted = true;
-		this.cameraMoved();
+		this.requestDraw();
 	}
 
 	zoomBy(factor: number) {
@@ -267,7 +223,6 @@ export class PuzzleScene {
 		this.view = { width, height, dpr };
 		this.canvas.width = Math.round(width * dpr);
 		this.canvas.height = Math.round(height * dpr);
-		this.detail.reset();
 		if (this.isFitted) {
 			this.fitView();
 		} else {
@@ -301,18 +256,6 @@ export class PuzzleScene {
 			view.height / 2 - table.y * scale,
 		);
 		this.isFitted = false;
-		this.cameraMoved();
-	}
-
-	/** The view moved but nothing in it did, so sharp parts can be kept. */
-	private cameraMoved() {
-		this.backdropIsCurrent = false;
-		this.isSettled = false;
-		clearTimeout(this.settleTimer);
-		this.settleTimer = setTimeout(() => {
-			this.isSettled = true;
-			this.requestDraw();
-		}, SETTLE_MS);
 		this.requestDraw();
 	}
 
@@ -448,7 +391,7 @@ export class PuzzleScene {
 		groups.splice(groups.indexOf(group), 1);
 		groups.push(group);
 		this.canvas.style.cursor = "grabbing";
-		this.invalidatePieces(group, group.pieces);
+		this.invalidate();
 	};
 
 	private handleMove = (e: PointerEvent) => {
@@ -553,21 +496,13 @@ export class PuzzleScene {
 		// Zoomed out, a finger can't hit a fraction of a piece, so allow more
 		const tolerance = clamp(12 / this.camera.scale, min * 0.18, min * 0.35);
 		const pieces = [...group.pieces];
-		const before = this.puzzle.groups.map((g) => ({ g, x: g.x, y: g.y }));
 		const snapped = settleGroup(this.puzzle, group, tolerance);
 		if (snapped) {
 			this.flashes.push({ group, pieces, startedAt: performance.now() });
 		}
 		this.events.onChange(snapped);
 
-		// Pieces it joined normally stay put; if they were pulled along, start over
-		const remaining = new Set(this.puzzle.groups);
-		const othersMoved = before.some(
-			({ g, x, y }) =>
-				g !== group && !remaining.has(g) && (x !== group.x || y !== group.y),
-		);
-		if (othersMoved) this.invalidate();
-		else this.invalidatePieces(group, isPlaced(group) ? pieces : group.pieces);
+		this.invalidate();
 	}
 
 	/** Scrolls the view while a piece is held against the edge of the screen. */
@@ -593,65 +528,14 @@ export class PuzzleScene {
 
 	// --- Drawing --------------------------------------------------------------
 
-	/** Repaints everything; use requestDraw when only the held group moved. */
+	/** Repaints after groups were hidden, joined or changed order. */
 	private invalidate() {
-		this.backdropIsCurrent = false;
-		this.detail.reset();
+		this.renderer.invalidateOrder();
 		this.requestDraw();
 	}
 
-	/**
-	 * Repaints after only the given pieces of one group appeared, disappeared or
-	 * changed order, so the rest of a sharp view doesn't have to be rebuilt.
-	 */
-	private invalidatePieces(group: TGroup, pieces: number[]) {
-		const { detail } = this;
-		this.backdropIsCurrent = false;
-		this.requestDraw();
-		if (!detail.camera || !this.needsDetail()) {
-			detail.reset();
-			return;
-		}
-		// The sharp picture may still be of an earlier view
-		const shownArea = this.viewArea(detail.camera);
-		const visible = this.visiblePieces({ ...group, pieces }, shownArea);
-		if (!visible.length) {
-			detail.markStale();
-			return;
-		}
-
-		const { grid } = this.puzzle;
-		const { w, h } = cellSize(grid);
-		const xs = visible.map((piece) => pieceCenter(grid, piece).x + group.x);
-		const ys = visible.map((piece) => pieceCenter(grid, piece).y + group.y);
-		// A full cell each way covers tabs, shadows and any snapping movement
-		const x = Math.min(...xs) - w;
-		const y = Math.min(...ys) - h;
-		const area = {
-			x,
-			y,
-			width: Math.max(...xs) + w - x,
-			height: Math.max(...ys) + h - y,
-		};
-		const { gesture } = this;
-		const held = gesture?.kind === "drag" ? gesture.group : null;
-		const atlas = this.currentAtlas();
-		const steps = this.paintSteps(atlas, held, true, area);
-		if (steps.length <= MAX_PATCH_STEPS) {
-			detail.patch(area, steps);
-			return;
-		}
-		// Too much to repaint at once: correct it from sprites, then sharpen
-		detail.patch(area, this.paintSteps(atlas, held, false, area));
-		detail.markStale();
-	}
-
+	/** Repaints after something moved, or the view did. */
 	private requestDraw() {
-		this.isDirty = true;
-		this.requestFrame();
-	}
-
-	private requestFrame() {
 		if (this.frame || this.abort.signal.aborted) return;
 		this.frame = requestAnimationFrame((now) => {
 			this.frame = 0;
@@ -660,338 +544,57 @@ export class PuzzleScene {
 		});
 	}
 
-	/** Returns null if the device has no room for sprites this large. */
-	private buildAtlas(scale: number): SpriteAtlas | null {
-		const atlas = new SpriteAtlas(
-			this.puzzle.grid,
-			this.paths,
-			this.image,
-			scale,
-		);
-		if (atlas.isBlank && scale > this.spriteScales[0]) {
-			atlas.dispose();
-			this.spriteScales = this.spriteScales.filter((s) => s < scale);
-			return null;
-		}
-		this.atlases.set(scale, atlas);
-		return atlas;
-	}
-
-	/** Sprites suited to the current zoom, or the closest that are ready. */
-	private currentAtlas(): SpriteAtlas {
-		const { atlases } = this;
-		const wanted = this.wantedScale();
-		const exact = atlases.get(wanted);
-		if (exact) return exact;
-
-		if (atlases.size) {
-			const distance = (scale: number) => Math.abs(Math.log(scale / wanted));
-			return [...atlases].reduce((best, entry) =>
-				distance(entry[0]) < distance(best[0]) ? entry : best,
-			)[1];
-		}
-
-		// Nothing to fall back on yet, so step down until one fits
-		for (;;) {
-			const atlas = this.buildAtlas(this.wantedScale());
-			if (atlas) return atlas;
-		}
-	}
-
-	/**
-	 * Once the puzzle is on screen, gets everything ready that zooming needs: the
-	 * detailed picture, then the remaining sprites, one set at a time while
-	 * nothing is happening and the current zoom's first.
-	 */
-	private warmUp() {
-		this.warmUpTimer = setTimeout(() => {
-			this.loadDetail();
-			const missing = this.spriteScales.filter((s) => !this.atlases.has(s));
-			if (!missing.length) return;
-			if (this.isSettled && !this.gesture && this.view.width) {
-				const wanted = this.wantedScale();
-				const next =
-					missing.find((scale) => scale >= wanted) ??
-					missing[missing.length - 1];
-				this.buildAtlas(next);
-				this.backdropIsCurrent = false;
-				this.requestDraw();
-			}
-			this.warmUp();
-		}, WARM_UP_MS);
-	}
-
-	private wantedScale() {
-		const pixelScale = this.camera.scale * this.view.dpr;
-		return (
-			this.spriteScales.find((scale) => scale >= pixelScale) ??
-			this.spriteScales[this.spriteScales.length - 1]
-		);
-	}
-
-	private applyCamera(ctx: CanvasRenderingContext2D, camera = this.camera) {
-		const { view } = this;
-		const scale = camera.scale * view.dpr;
-		ctx.setTransform(
-			scale,
-			0,
-			0,
-			scale,
-			camera.x * view.dpr,
-			camera.y * view.dpr,
-		);
-		// Better smoothing is slow, and only shows once the view stops moving
-		ctx.imageSmoothingQuality = this.isSettled ? "medium" : "low";
-	}
-
-	/** Whether the view is zoomed in past what the sprites can show crisply. */
-	private needsDetail() {
-		const sharpest = this.spriteScales[this.spriteScales.length - 1];
-		return this.camera.scale * this.view.dpr > sharpest * 1.05;
-	}
-
 	/** Swaps in the detailed picture. Until it arrives the normal one is used. */
-	private async loadDetail() {
-		if (this.detailRequested || !this.detailUrl) return;
-		this.detailRequested = true;
+	private async loadDetail(url: string) {
 		try {
 			const image = new Image();
-			image.src = this.detailUrl;
+			image.src = url;
 			await image.decode();
-			// A bitmap stays decoded; an image may be decoded again when drawn
-			const source = await createImageBitmap(image).catch(() => image);
-			if (this.abort.signal.aborted) {
-				if (source instanceof ImageBitmap) source.close();
-				return;
-			}
-			this.picture = {
-				source,
-				width: image.naturalWidth,
-				height: image.naturalHeight,
-			};
-			this.detail.markStale();
+			await this.renderer.setPicture(image);
 			this.requestDraw();
 		} catch (err) {
 			console.error("Failed to load the detailed picture", err);
-			// Try again the next time the player zooms in
-			this.detailRequested = false;
 		}
 	}
 
-	private visiblePieces(
-		group: TGroup,
-		area = this.viewArea(),
-		covered?: TRect,
-	) {
-		const { grid } = this.puzzle;
-		const { w, h } = cellSize(grid);
-		return group.pieces.filter((piece) => {
-			const center = pieceCenter(grid, piece);
-			const x = center.x + group.x;
-			const y = center.y + group.y;
-			if (
-				covered &&
-				x - w > covered.x &&
-				x + w < covered.x + covered.width &&
-				y - h > covered.y &&
-				y + h < covered.y + covered.height
-			) {
-				return false;
-			}
-			return (
-				x + w > area.x &&
-				x - w < area.x + area.width &&
-				y + h > area.y &&
-				y - h < area.y + area.height
-			);
-		});
-	}
-
-	/** The part of the table that a camera shows. */
-	private viewArea({ x, y, scale } = this.camera): TRect {
-		return {
-			x: -x / scale,
-			y: -y / scale,
-			width: this.view.width / scale,
-			height: this.view.height / scale,
-		};
-	}
-
-	/** Steps that paint one group: its shadows, then its pieces. */
-	private groupSteps(
-		atlas: SpriteAtlas,
-		group: TGroup,
-		pieces: number[],
-		{ isHeld, isSharp }: { isHeld: boolean; isSharp: boolean },
-	): TPaintStep[] {
-		const { grid } = this.puzzle;
-		const { x, y } = group;
-		const steps: TPaintStep[] = [];
-		if (!isPlaced(group)) {
-			const lift = cellSize(grid).min * (isHeld ? 0.09 : 0.035);
-			for (const piece of pieces) {
-				steps.push((ctx) => {
-					ctx.save();
-					ctx.globalAlpha = 0.3;
-					if (isSharp) {
-						ctx.translate(x + lift * 0.6, y + lift);
-						ctx.fillStyle = "#000";
-						ctx.fill(this.paths[piece]);
-					} else {
-						atlas.drawShadow(ctx, piece, x + lift * 0.6, y + lift);
-					}
-					ctx.restore();
-				});
-			}
-		}
-		for (const piece of pieces) {
-			steps.push((ctx) => {
-				if (!isSharp) {
-					atlas.drawPiece(ctx, piece, x, y);
-					return;
-				}
-				ctx.save();
-				ctx.translate(x, y);
-				paintPiece(ctx, grid, this.paths[piece], piece, this.picture);
-				ctx.restore();
-			});
-		}
-		return steps;
-	}
-
-	/**
-	 * Steps that paint the board and every group in `area` except `held`, leaving
-	 * out pieces that are entirely in the `covered` part.
-	 */
-	private paintSteps(
-		atlas: SpriteAtlas,
-		held: TGroup | null,
-		isSharp: boolean,
-		area = this.viewArea(),
-		covered?: TRect,
-	): TPaintStep[] {
-		const { grid, groups } = this.puzzle;
-		const steps: TPaintStep[] = [
-			(ctx) => {
-				const px = this.view.dpr / ctx.getTransform().a;
-				ctx.fillStyle = this.colors.board;
-				ctx.fillRect(0, 0, grid.width, grid.height);
-				ctx.strokeStyle = this.colors.line;
-				ctx.lineWidth = 2 * px;
-				ctx.strokeRect(-px, -px, grid.width + 2 * px, grid.height + 2 * px);
-			},
-		];
-		for (const group of groups) {
-			if (group === held || this.isHidden(group)) continue;
-			const pieces = this.visiblePieces(group, area, covered);
-			steps.push(
-				...this.groupSteps(atlas, group, pieces, { isHeld: false, isSharp }),
-			);
-		}
-		return steps;
-	}
-
-	/** Paints everything except `held` from sprites, which is quick. */
-	private drawScene(
-		ctx: CanvasRenderingContext2D,
-		atlas: SpriteAtlas,
-		held: TGroup | null,
-		covered?: TRect,
-	) {
-		ctx.setTransform(1, 0, 0, 1, 0, 0);
-		ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-		this.applyCamera(ctx);
-		for (const step of this.paintSteps(
-			atlas,
-			held,
-			false,
-			this.viewArea(),
-			covered,
-		))
-			step(ctx);
+	/** Has the browser work out any CSS colour. */
+	private parseColor(color: string): TColor {
+		const { hitCtx } = this;
+		hitCtx.clearRect(0, 0, 1, 1);
+		hitCtx.fillStyle = color;
+		hitCtx.fillRect(0, 0, 1, 1);
+		const [r, g, b, a] = hitCtx.getImageData(0, 0, 1, 1).data;
+		return [r / 255, g / 255, b / 255, a / 255];
 	}
 
 	private draw(now: number) {
-		const { ctx, canvas, camera, detail, gesture, view } = this;
-		const backdrop = this.backdrop;
+		const { gesture, puzzle } = this;
 		const held = gesture?.kind === "drag" ? gesture.group : null;
-		const atlas = this.currentAtlas();
-		const needsDetail = this.needsDetail();
-		if (needsDetail) {
-			this.loadDetail();
-			if (!detail.isFinished(camera)) {
-				detail.build(camera, canvas, !this.isSettled, () =>
-					this.paintSteps(atlas, held, true),
-				);
-			}
-		}
-		const isSharpening = needsDetail && !detail.isFinished(camera);
-		if (isSharpening && !this.isDirty) {
-			// Nothing to show for it yet, so leave the time for sharpening
-			this.requestFrame();
-			return;
-		}
-		this.isDirty = false;
+		const { min } = cellSize(puzzle.grid);
 		this.flashes = this.flashes.filter(
 			({ startedAt }) => now - startedAt < FLASH_MS,
 		);
-
-		// Anything the sharp picture doesn't reach is filled in with sprites
-		const sharp = needsDetail ? detail.place(camera, view.dpr) : null;
-		if (!sharp && this.isSettled) {
-			// What moves is always on top, so the rest only needs painting once
-			if (!this.backdropIsCurrent) {
-				if (
-					backdrop.canvas.width !== canvas.width ||
-					backdrop.canvas.height !== canvas.height
-				) {
-					backdrop.canvas.width = canvas.width;
-					backdrop.canvas.height = canvas.height;
-				}
-				this.drawScene(backdrop.ctx, atlas, held);
-				this.backdropIsCurrent = true;
-			}
-			ctx.setTransform(1, 0, 0, 1, 0, 0);
-			ctx.clearRect(0, 0, canvas.width, canvas.height);
-			ctx.drawImage(backdrop.canvas, 0, 0);
-		} else if (!sharp?.fills) {
-			ctx.save();
-			if (sharp) detail.clipOutside(ctx, camera, view.dpr);
-			const covered = sharp && detail.camera;
-			this.drawScene(
-				ctx,
-				atlas,
-				held,
-				covered ? this.viewArea(covered) : undefined,
-			);
-			ctx.restore();
-		}
-		if (sharp) detail.drawTo(ctx, camera, view.dpr);
-
-		this.applyCamera(ctx);
-		if (held) {
-			const pieces = this.visiblePieces(held);
-			const isSharp = needsDetail && pieces.length <= MAX_LIVE_SHARP_PIECES;
-			const steps = this.groupSteps(atlas, held, pieces, {
-				isHeld: true,
-				isSharp,
-			});
-			for (const step of steps) step(ctx);
-		}
-
-		// A brief outline confirms a connection
-		for (const { group, pieces, startedAt } of this.flashes) {
-			ctx.save();
-			ctx.translate(group.x, group.y);
-			ctx.globalAlpha = clamp(1 - (now - startedAt) / FLASH_MS, 0, 1);
-			ctx.strokeStyle = this.colors.accent;
-			ctx.lineWidth = 3 / camera.scale;
-			for (const piece of pieces) ctx.stroke(this.paths[piece]);
-			ctx.restore();
-		}
-
+		this.renderer.render(
+			puzzle.groups
+				.filter((group) => !this.isHidden(group))
+				.map((group) => ({
+					pieces: group.pieces,
+					x: group.x,
+					y: group.y,
+					lift: isPlaced(group) ? 0 : min * (group === held ? 0.09 : 0.035),
+				})),
+			{
+				...this.colors,
+				camera: this.camera,
+				dpr: this.view.dpr,
+				// A brief outline confirms a connection
+				flashes: this.flashes.map(({ pieces, startedAt }) => ({
+					pieces,
+					alpha: clamp(1 - (now - startedAt) / FLASH_MS, 0, 1),
+				})),
+			},
+		);
 		// Keep going while something is animating or a held piece may edge-pan
 		if (this.flashes.length || held) this.requestDraw();
-		else if (isSharpening) this.requestFrame();
 	}
 }

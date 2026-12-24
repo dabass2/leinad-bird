@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { placeLayer } from "./detail";
 import {
 	countJoined,
 	createPuzzle,
@@ -13,6 +12,13 @@ import {
 } from "./game";
 import { PUZZLE_IMAGES } from "./images";
 import {
+	buildMesh,
+	curveSteps,
+	flattenPiece,
+	type TPuzzleMesh,
+	VERTEX_STRIDE,
+} from "./mesh";
+import {
 	cellSize,
 	cutPieces,
 	gridFor,
@@ -20,12 +26,6 @@ import {
 	TAB_REACH,
 	tracePiece,
 } from "./shapes";
-import {
-	atlasLayout,
-	MAX_ATLAS_PIXELS,
-	maxSpriteScale,
-	pictureArea,
-} from "./sprites";
 import { parsePuzzle, serializePuzzle } from "./storage";
 
 const SIZE = { width: 1600, height: 1200 };
@@ -78,7 +78,7 @@ describe("cutting", () => {
 		expect(cutPieces(grid, 3)).not.toEqual(cutPieces(grid, 4));
 	});
 
-	it("keeps tabs within the reach the sprites allow for", () => {
+	it("keeps tabs within their stated reach", () => {
 		const grid = gridFor(180, 1600, 1200);
 		const cuts = cutPieces(grid, 11);
 		const { w, h, min } = cellSize(grid);
@@ -101,36 +101,61 @@ describe("cutting", () => {
 	});
 });
 
-describe("sprites", () => {
-	it("fit the canvas size limit for every painting and piece count", () => {
-		for (const image of PUZZLE_IMAGES) {
-			for (const count of PIECE_COUNTS) {
-				const grid = gridFor(count, image.width, image.height);
-				const scale = maxSpriteScale(grid, image.width);
-				const { width, height } = atlasLayout(grid, scale);
-				expect(width * height).toBeLessThanOrEqual(MAX_ATLAS_PIXELS);
-				expect(scale).toBe(1);
-			}
+describe("mesh", () => {
+	/** Total area of a run of triangles */
+	const areaOf = (
+		{ vertices, indices }: TPuzzleMesh,
+		from: number,
+		to: number,
+	) => {
+		const view = new DataView(vertices);
+		const at = (i: number) => ({
+			x: view.getFloat32(indices[i] * VERTEX_STRIDE, true),
+			y: view.getFloat32(indices[i] * VERTEX_STRIDE + 4, true),
+		});
+		let area = 0;
+		for (let i = from; i < to; i += 3) {
+			const [a, b, c] = [at(i), at(i + 1), at(i + 2)];
+			area += Math.abs(
+				((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)) / 2,
+			);
 		}
+		return area;
+	};
+
+	it.each([12, 300, 1000])("covers the picture exactly with %i pieces", (n) => {
+		const cuts = cutPieces(gridFor(n, 1600, 1064), 7);
+		const mesh = buildMesh(cuts);
+		expect(mesh.ranges).toHaveLength(n);
+		// Each piece's face matches its outline, so tabs aren't lost or doubled
+		let total = 0;
+		mesh.ranges.forEach(({ shadow, face, bevel }, piece) => {
+			const points = flattenPiece(cuts, piece, curveSteps(cuts));
+			let outline = 0;
+			for (let i = 0; i < points.length; i += 2) {
+				const j = (i + 2) % points.length;
+				outline += (points[i] * points[j + 1] - points[j] * points[i + 1]) / 2;
+			}
+			const area = areaOf(mesh, face, bevel);
+			expect(area / outline).toBeCloseTo(1, 3);
+			expect(areaOf(mesh, shadow, face)).toBeCloseTo(area, 3);
+			total += area;
+		});
+		expect(total / (1600 * 1064)).toBeCloseTo(1, 4);
 	});
 
-	it("never read from outside the picture, but cover the whole piece", () => {
-		for (const count of PIECE_COUNTS) {
-			const grid = gridFor(count, SIZE.width, SIZE.height);
-			const { w, h } = cellSize(grid);
-			for (let piece = 0; piece < count; piece++) {
-				const { x, y, width, height } = pictureArea(grid, piece);
-				const center = pieceCenter(grid, piece);
-				expect(x).toBeGreaterThanOrEqual(0);
-				expect(y).toBeGreaterThanOrEqual(0);
-				expect(x + width).toBeLessThanOrEqual(grid.width + 1e-6);
-				expect(y + height).toBeLessThanOrEqual(grid.height + 1e-6);
-				expect(x).toBeLessThanOrEqual(center.x - w / 2 + 1e-6);
-				expect(y).toBeLessThanOrEqual(center.y - h / 2 + 1e-6);
-				expect(x + width).toBeGreaterThanOrEqual(center.x + w / 2 - 1e-6);
-				expect(y + height).toBeGreaterThanOrEqual(center.y + h / 2 - 1e-6);
-			}
-		}
+	it("lights the top left of a piece and shades the bottom right", () => {
+		const { vertices, indices, ranges } = buildMesh(
+			cutPieces({ cols: 1, rows: 1, width: 100, height: 100 }, 1),
+		);
+		const view = new DataView(vertices);
+		const { bevel, end } = ranges[0];
+		// Six indices per side, clockwise from the top
+		const shades = [0, 1, 2, 3].map((side) =>
+			Math.sign(view.getInt8(indices[bevel + side * 6] * VERTEX_STRIDE + 10)),
+		);
+		expect(end - bevel).toBe(24);
+		expect(shades).toEqual([1, -1, -1, 1]);
 	});
 });
 
@@ -280,36 +305,5 @@ describe("saved progress", () => {
 		expect(parsePuzzle(raw, { width: 10, height: 10 })).toBeNull();
 		expect(parsePuzzle(JSON.stringify(without), SIZE)).toBeNull();
 		expect(parsePuzzle(JSON.stringify(doubled), SIZE)).toBeNull();
-	});
-});
-
-describe("placeLayer", () => {
-	const size = { width: 200, height: 100 };
-	const camera = { x: 10, y: 20, scale: 2 };
-
-	it("leaves an unmoved view alone", () => {
-		expect(placeLayer(camera, camera, size, 2)).toEqual({
-			x: 0,
-			y: 0,
-			width: 200,
-			height: 100,
-			fills: true,
-		});
-	});
-
-	it("keeps world points in place while zooming", () => {
-		const zoomed = { x: -30, y: 5, scale: 3 };
-		const at = placeLayer(camera, zoomed, size, 2);
-		// World point (15, 10) as painted, then moved along with the layer
-		const painted = { x: (15 * 2 + 10) * 2, y: (10 * 2 + 20) * 2 };
-		expect(at.x + painted.x * 1.5).toBeCloseTo((15 * 3 - 30) * 2);
-		expect(at.y + painted.y * 1.5).toBeCloseTo((10 * 3 + 5) * 2);
-	});
-
-	it("knows when it leaves part of the screen uncovered", () => {
-		const zoomedOut = { ...camera, scale: 1 };
-		expect(placeLayer(camera, zoomedOut, size).fills).toBe(false);
-		const panned = { ...camera, x: 11 };
-		expect(placeLayer(camera, panned, size).fills).toBe(false);
 	});
 });
