@@ -1,6 +1,8 @@
 import { cellSize, gridFor, seededRandom, type TGrid } from "./shapes";
 
-export const PIECE_COUNTS = [12, 24, 48, 96, 180, 300, 500, 1000] as const;
+export const PIECE_COUNTS = [
+	12, 24, 48, 96, 180, 300, 500, 1000, 2000, 3000, 5000,
+] as const;
 export const DEFAULT_PIECE_COUNT = 24;
 
 export interface TRect {
@@ -183,7 +185,7 @@ export function createPuzzle(
 		grid,
 		table,
 		// Any non-zero offset marks them loose; heapLoose positions them for real
-		groups: Array.from({ length: count }, (_, piece) => ({
+		groups: Array.from({ length: grid.cols * grid.rows }, (_, piece) => ({
 			x: 1,
 			y: 1,
 			pieces: [piece],

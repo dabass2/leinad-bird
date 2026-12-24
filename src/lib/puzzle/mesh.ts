@@ -1,28 +1,29 @@
 import earcut from "earcut";
 import { cellSize, type TCuts, tracePiece } from "./shapes";
 
-/** Bytes per vertex; see `writeVertex` for what's in them */
-export const VERTEX_STRIDE = 16;
-/** Insets are stored as signed bytes, scaled so that corners fit in too */
-export const INSET_RANGE = 2;
-/** Turns sharper than this get a crisp crease instead of rounded shading */
-const CREASE = Math.cos(Math.PI / 6);
+/** Steps per cell that outlines are rounded to. Whole numbers, so neighbours match exactly. */
+export const OUTLINE_UNITS = 8192;
+/** Curves per piece: three for each of its four sides */
+const CURVES = 12;
+/** Data textures are at most this wide, which effectively every device allows */
+const MAX_WIDTH = 4096;
 
-/** Where a piece's triangles are in the index list, in index positions. */
-export interface TPieceRange {
-	/** The flat face, which doubles as the shape of the shadow */
-	face: { from: number; to: number };
-	/** The strip just inside the outline, on top of the face */
-	bevel: { from: number; to: number };
-}
-
-export interface TPuzzleMesh {
-	vertices: ArrayBuffer;
-	/** The faces of all pieces, then all their bevels */
-	indices: Uint32Array;
-	/** How many of the indices are for faces */
-	faceCount: number;
-	ranges: TPieceRange[];
+/**
+ * The shapes of all pieces at one level of detail, laid out as two textures.
+ * Every piece takes up the same amount of room, `perRow` of them to a row, so
+ * the GPU can find any piece from its number alone.
+ */
+export interface TShapes {
+	/** Outline points per piece. Straight sides need fewer, so those repeat the last */
+	points: number;
+	/** Corners of the triangles that fill a piece, three for each */
+	corners: number;
+	perRow: number;
+	rows: number;
+	/** x and y of each outline point, from the top left of the piece's cell */
+	outlines: Int16Array<ArrayBuffer>;
+	/** Which outline point each corner is at */
+	faces: Uint8Array<ArrayBuffer>;
 }
 
 /** Flattens a piece's outline to [x0, y0, x1, y1, ...], clockwise. */
@@ -60,94 +61,37 @@ export function flattenPiece(cuts: TCuts, piece: number, steps: number) {
 }
 
 /**
- * Turns every piece into triangles, positioned where it sits when solved. This
- * is done once; the GPU can then draw them anywhere, at any size. More `steps`
- * per curve makes them smoother.
+ * Works out the triangles of every piece. This is done once; the GPU can then
+ * draw them anywhere, at any size. More `steps` per curve makes them smoother,
+ * up to 21, where point numbers stop fitting in a byte.
  */
-export function buildMesh(cuts: TCuts, steps: number): TPuzzleMesh {
-	const count = cuts.grid.cols * cuts.grid.rows;
-	const outlines = Array.from({ length: count }, (_, piece) =>
-		flattenPiece(cuts, piece, steps),
-	);
-	const total = outlines.reduce((sum, points) => sum + points.length / 2, 0);
-
-	// Per outline point: one for the face, four for the bevel
-	const vertices = new ArrayBuffer(total * 5 * VERTEX_STRIDE);
-	const view = new DataView(vertices);
-	let vertex = 0;
-	const writeVertex = (
-		piece: number,
-		x: number,
-		y: number,
-		{ insetX = 0, insetY = 0, shade = 0 } = {},
-	) => {
-		const at = vertex * VERTEX_STRIDE;
-		const byte = (value: number) =>
-			Math.round(Math.max(-1, Math.min(1, value)) * 127);
-		view.setFloat32(at, x, true);
-		view.setFloat32(at + 4, y, true);
-		view.setInt8(at + 8, byte(insetX / INSET_RANGE));
-		view.setInt8(at + 9, byte(insetY / INSET_RANGE));
-		view.setInt8(at + 10, byte(shade));
-		view.setUint32(at + 12, piece, true);
-		return vertex++;
-	};
-
-	const faces = outlines.map((points) => earcut(points));
-	const faceCount = faces.reduce((sum, face) => sum + face.length, 0);
-	const indices = new Uint32Array(faceCount + total * 6);
-	let faceEnd = 0;
-	let bevelEnd = faceCount;
-	const ranges = outlines.map((points, piece): TPieceRange => {
-		const size = points.length / 2;
-		const face = { from: faceEnd, to: faceEnd + faces[piece].length };
-		const bevel = { from: bevelEnd, to: bevelEnd + size * 6 };
-		const first = vertex;
-		for (let i = 0; i < size; i++) {
-			writeVertex(piece, points[i * 2], points[i * 2 + 1]);
-		}
-		for (const i of faces[piece]) indices[faceEnd++] = first + i;
-
-		// Unit vectors pointing into the piece from each side of the outline
-		const inward = Array.from({ length: size }, (_, i) => {
-			const j = (i + 1) % size;
-			const dx = points[j * 2] - points[i * 2];
-			const dy = points[j * 2 + 1] - points[i * 2 + 1];
-			const long = Math.hypot(dx, dy) || 1;
-			return { x: -dy / long, y: dx / long };
-		});
-		for (let i = 0; i < size; i++) {
-			const own = inward[i];
-			const [a, b] = [i, (i + 1) % size].map((point, end) => {
-				const other = inward[end ? point : (i + size - 1) % size];
-				const dot = own.x * other.x + own.y * other.y;
-				// Meets the neighbouring strip halfway, so there's no gap or overlap
-				const reach = 1 / Math.max(0.5, 1 + dot);
-				const insetX = (own.x + other.x) * reach;
-				const insetY = (own.y + other.y) * reach;
-				// Lit from the top left
-				const facing =
-					dot < CREASE
-						? own.x + own.y
-						: (own.x + own.y + other.x + other.y) / 2;
-				const shade = facing * Math.SQRT1_2;
-				const x = points[point * 2];
-				const y = points[point * 2 + 1];
-				const outer = writeVertex(piece, x, y, { shade });
-				return {
-					outer,
-					inner: writeVertex(piece, x, y, { insetX, insetY, shade }),
-				};
-			});
-			indices.set(
-				[a.outer, b.outer, b.inner, a.outer, b.inner, a.inner],
-				bevelEnd,
+export function buildShapes(cuts: TCuts, steps: number): TShapes {
+	const { cols, rows: gridRows } = cuts.grid;
+	const { w, h } = cellSize(cuts.grid);
+	const count = cols * gridRows;
+	const points = CURVES * steps;
+	const corners = (points - 2) * 3;
+	const perRow = Math.min(count, Math.floor(MAX_WIDTH / corners));
+	const rows = Math.ceil(count / perRow);
+	const outlines = new Int16Array(rows * perRow * points * 2);
+	// Unused corners stay 0, making triangles with no area that draw nothing
+	const faces = new Uint8Array(rows * perRow * corners);
+	for (let piece = 0; piece < count; piece++) {
+		const flat = flattenPiece(cuts, piece, steps);
+		const left = (piece % cols) * w;
+		const top = Math.floor(piece / cols) * h;
+		const last = flat.length / 2 - 1;
+		for (let i = 0; i < points; i++) {
+			const from = Math.min(i, last) * 2;
+			const to = (piece * points + i) * 2;
+			outlines[to] = Math.round(((flat[from] - left) / w) * OUTLINE_UNITS);
+			outlines[to + 1] = Math.round(
+				((flat[from + 1] - top) / h) * OUTLINE_UNITS,
 			);
-			bevelEnd += 6;
 		}
-		return { face, bevel };
-	});
-	return { vertices, indices, faceCount, ranges };
+		faces.set(earcut(flat), piece * corners);
+	}
+	return { points, corners, perRow, rows, outlines, faces };
 }
 
 /** How far the bevel reaches into a piece, in world units. */

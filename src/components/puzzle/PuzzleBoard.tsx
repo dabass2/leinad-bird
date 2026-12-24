@@ -42,6 +42,8 @@ import {
 	puzzleThumbUrl,
 	type TPuzzleImage,
 } from "#/lib/puzzle/images";
+import { loadShapes } from "#/lib/puzzle/loadShapes";
+import type { TShapes } from "#/lib/puzzle/mesh";
 import { PuzzleScene, viewAspect } from "#/lib/puzzle/scene";
 import {
 	clearProgress,
@@ -49,6 +51,9 @@ import {
 	saveProgress,
 } from "#/lib/puzzle/storage";
 import { cn } from "#/lib/utils";
+
+/** Writing thousands of pieces takes a while, so quick moves share one save */
+const SAVE_DELAY_MS = 400;
 
 const FLOATING =
 	"pointer-events-auto rounded-full border border-(--line) bg-(--header-bg) shadow-(--chip-shadow) backdrop-blur-lg";
@@ -158,29 +163,31 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 		if (!canvas) return;
 		const abort = new AbortController();
 		const { signal } = abort;
-		let puzzle: TPuzzle | null = null;
 		// Untouched puzzles aren't saved, so just looking doesn't leave progress behind
 		let dirty = false;
 		let clock: ReturnType<typeof setInterval> | undefined;
 
+		let saveTimer: ReturnType<typeof setTimeout> | undefined;
+
+		const current: TPuzzle =
+			loadProgress(image) ??
+			createPuzzle(
+				pieces,
+				image,
+				viewAspect({
+					width: canvas.clientWidth,
+					height: canvas.clientHeight,
+				}),
+			);
+
 		const save = () => {
-			if (!puzzle || !dirty || discardedRef.current) return;
-			setSaveFailed(!saveProgress(image.id, puzzle));
+			clearTimeout(saveTimer);
+			saveTimer = undefined;
+			if (!dirty || discardedRef.current) return;
+			setSaveFailed(!saveProgress(image.id, current));
 		};
 
-		const saved = loadProgress(image);
-		const start = (img: HTMLImageElement) => {
-			const current =
-				saved ??
-				createPuzzle(
-					pieces,
-					image,
-					viewAspect({
-						width: canvas.clientWidth,
-						height: canvas.clientHeight,
-					}),
-				);
-			puzzle = current;
+		const start = (img: HTMLImageElement, shapes: TShapes[]) => {
 			let wasComplete = isComplete(current);
 
 			const report = () => {
@@ -194,13 +201,14 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 			sceneRef.current = new PuzzleScene(
 				canvas,
 				img,
+				shapes,
 				puzzleDetailUrl(image.id),
 				current,
 				{
 					onChange: (snapped) => {
 						dirty = true;
 						if (snapped) navigator.vibrate?.(12);
-						save();
+						saveTimer ??= setTimeout(save, SAVE_DELAY_MS);
 						report();
 						if (isComplete(current) && !wasComplete) {
 							wasComplete = true;
@@ -227,10 +235,9 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 
 		const img = new Image();
 		img.src = puzzleImageUrl(image.id);
-		img
-			.decode()
-			.then(() => {
-				if (!signal.aborted) start(img);
+		Promise.all([loadShapes(current.grid, current.seed, signal), img.decode()])
+			.then(([shapes]) => {
+				if (!signal.aborted) start(img, shapes);
 			})
 			.catch((err) => {
 				if (signal.aborted) return;
@@ -238,7 +245,7 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 				setStatus("error");
 			});
 
-		// Moves save as they happen; these catch the time spent since the last one
+		// Moves save soon after they happen; these catch the last one, and the time since
 		window.addEventListener("pagehide", save, { signal });
 		document.addEventListener("visibilitychange", save, { signal });
 

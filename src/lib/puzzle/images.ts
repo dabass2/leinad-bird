@@ -18,6 +18,20 @@ export interface TPuzzleImage {
 /** Scans too small to offer a detailed version */
 const NO_DETAIL = new Set(["oxbow", "venice", "cypresses"]);
 
+/**
+ * The most pieces each scan has enough detail for. Below about 40 pixels of
+ * painting per piece, they turn to mush when zoomed in.
+ */
+const MAX_PIECES = 5000;
+const FEWER_PIECES: Record<string, number> = {
+	andes: 3000,
+	oxbow: 1000,
+	venice: 1000,
+	cypresses: 1000,
+};
+
+export const maxPieces = (id: string) => FEWER_PIECES[id] ?? MAX_PIECES;
+
 const image = (
 	id: string,
 	title: string,

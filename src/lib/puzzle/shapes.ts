@@ -39,8 +39,19 @@ export function seededRandom(seed: number) {
 	};
 }
 
-/** Splits `count` into the cols × rows whose cells come out closest to square. */
+/** Past this many, a few pieces more or less matter less than square ones */
+const EXACT_COUNT_LIMIT = 1000;
+
+/**
+ * Splits the picture into about `count` pieces, as close to square as possible.
+ * Up to 1,000 there are exactly that many; big puzzles can be slightly off, as
+ * boxed ones are.
+ */
 export function gridFor(count: number, width: number, height: number): TGrid {
+	if (count > EXACT_COUNT_LIMIT) {
+		const cols = Math.round(Math.sqrt((count * width) / height));
+		return { cols, rows: Math.round(count / cols), width, height };
+	}
 	let best = { cols: count, rows: 1, skew: Number.POSITIVE_INFINITY };
 	for (let cols = 1; cols <= count; cols++) {
 		if (count % cols) continue;

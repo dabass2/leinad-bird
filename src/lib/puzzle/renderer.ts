@@ -1,10 +1,4 @@
-import {
-	bevelWidth,
-	buildMesh,
-	INSET_RANGE,
-	type TPuzzleMesh,
-	VERTEX_STRIDE,
-} from "./mesh";
+import { bevelWidth, OUTLINE_UNITS, type TShapes } from "./mesh";
 import { cellSize, type TCuts } from "./shapes";
 
 export interface TCamera {
@@ -33,43 +27,86 @@ export interface TRenderView {
 	line: TColor;
 	accent: TColor;
 	/** Outlines to draw on top */
-	flashes: { pieces: number[]; alpha: number }[];
+	flashes: { pieces: number[]; x: number; y: number; alpha: number }[];
 }
 
 const VERTEX_SHADER = `#version 300 es
 precision highp float;
-layout(location = 0) in vec2 aPosition;
-layout(location = 1) in vec3 aEdge; // inset x and y, shade
-layout(location = 2) in uint aPiece;
-uniform highp sampler2D uPieces; // per piece: x, y, lift, place in the pile; flash
+precision highp int;
+layout(location = 0) in uint aPiece;
+layout(location = 1) in vec4 aPlace; // x, y, lift, place in the pile
+layout(location = 2) in float aFlash;
+uniform highp isampler2D uOutlines;
+uniform highp usampler2D uFaces;
+uniform ivec4 uLayout; // points and corners per piece, pieces per texture row, grid columns
+uniform bool uRim; // draws the strip inside the outline, rather than the face
+uniform vec2 uCell;
 uniform vec2 uGrid;
 uniform float uInset;
 uniform float uShadow; // 1 to draw shadows
-uniform vec4 uFlash; // transparent unless drawing flashes
+uniform float uCount;
 uniform vec3 uCamera; // x, y, scale; in canvas pixels
 uniform vec2 uCanvas;
 out vec2 vUv;
 out float vShade;
 flat out float vFlash;
 
+const float CREASE = 0.8660254; // sharper turns than 30 degrees stay crisp
+
+ivec2 slot(int piece) {
+	return ivec2(piece % uLayout.z, piece / uLayout.z);
+}
+
+vec2 outlinePoint(int piece, int i) {
+	ivec2 at = slot(piece);
+	int point = (i + uLayout.x) % uLayout.x;
+	ivec2 inCell = texelFetch(uOutlines, ivec2(at.x * uLayout.x + point, at.y), 0).xy;
+	// Added up as whole numbers, so neighbours share exactly the same points
+	ivec2 cell = ivec2(piece % uLayout.w, piece / uLayout.w);
+	return vec2(cell * ${OUTLINE_UNITS} + inCell) * (uCell / ${OUTLINE_UNITS}.0);
+}
+
+// Unit vector pointing into the piece from one side of its outline
+vec2 inward(vec2 from, vec2 to) {
+	vec2 along = to - from;
+	float size = length(along);
+	return size > 0.0 ? vec2(-along.y, along.x) / size : vec2(0.0);
+}
+
 void main() {
-	vec4 piece = texelFetch(uPieces, ivec2(int(aPiece), 0), 0);
-	vFlash = texelFetch(uPieces, ivec2(int(aPiece), 1), 0).x;
-	bool isHidden = piece.w == 0.0
-		|| (uShadow > 0.0 && piece.z == 0.0)
-		|| (uFlash.a > 0.0 && vFlash == 0.0);
-	if (isHidden) {
-		// Off screen, so the GPU drops it
-		gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-		return;
+	int piece = int(aPiece);
+	vec2 position;
+	vShade = 0.0;
+	if (uRim) {
+		// Six corners per side of the outline, making two triangles
+		int side = gl_VertexID / 6;
+		int corner = gl_VertexID % 6;
+		bool isEnd = corner == 1 || corner == 2 || corner == 4;
+		bool isInner = corner == 2 || corner == 4 || corner == 5;
+		vec2 from = outlinePoint(piece, side);
+		vec2 to = outlinePoint(piece, side + 1);
+		vec2 own = inward(from, to);
+		vec2 other = isEnd
+			? inward(to, outlinePoint(piece, side + 2))
+			: inward(outlinePoint(piece, side - 1), from);
+		float turn = dot(own, other);
+		position = isEnd ? to : from;
+		// Meets the neighbouring strip halfway, so there's no gap or overlap
+		if (isInner) position += (own + other) / max(0.5, 1.0 + turn) * uInset;
+		// Lit from the top left
+		vec2 facing = turn < CREASE ? own : (own + other) * 0.5;
+		vShade = (facing.x + facing.y) * 0.70710678;
+	} else {
+		ivec2 at = slot(piece);
+		uint point = texelFetch(uFaces, ivec2(at.x * uLayout.y + gl_VertexID, at.y), 0).x;
+		position = outlinePoint(piece, int(point));
 	}
-	vShade = aEdge.z;
-	vUv = (aPosition + aEdge.xy * uInset) / uGrid;
-	vec2 world = aPosition + aEdge.xy * uInset + piece.xy;
-	world += uShadow * piece.z * vec2(0.6, 1.0);
+	vFlash = aFlash;
+	vUv = position / uGrid;
+	vec2 world = position + aPlace.xy + uShadow * aPlace.z * vec2(0.6, 1.0);
 	vec2 at = (world * uCamera.z + uCamera.xy) / uCanvas;
 	// Shadows go just below their own piece, but above everything under it
-	float height = (piece.w - uShadow * 0.5) / float(textureSize(uPieces, 0).x + 1);
+	float height = (aPlace.w - uShadow * 0.5) / (uCount + 1.0);
 	gl_Position = vec4(at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, 1.0 - height * 2.0, 1.0);
 }`;
 
@@ -79,70 +116,91 @@ in vec2 vUv;
 in float vShade;
 flat in float vFlash;
 uniform sampler2D uPicture;
+uniform float uBevel;
 uniform float uShadow;
-uniform vec4 uFlash;
+uniform vec4 uFlash; // transparent unless drawing flashes
 out vec4 color;
 
 void main() {
 	// Slightly sharper than the default choice of mipmap
 	vec3 picture = texture(uPicture, vUv, -0.5).rgb;
-	float bevel = min(1.0, abs(vShade) * 1.5) * 0.38;
+	float bevel = min(1.0, abs(vShade) * 1.5) * uBevel;
 	picture = mix(picture, vec3(vShade > 0.0 ? 1.0 : 0.0), bevel);
 	color = mix(vec4(picture, 1.0), vec4(0.0, 0.0, 0.0, 0.3), uShadow);
 	if (uFlash.a > 0.0) color = vec4(uFlash.rgb, 1.0) * uFlash.a * vFlash;
 }`;
 
 const UNIFORMS = [
-	"uPieces",
+	"uOutlines",
+	"uFaces",
+	"uLayout",
+	"uRim",
+	"uCell",
 	"uGrid",
 	"uInset",
+	"uShadow",
+	"uCount",
 	"uCamera",
 	"uCanvas",
 	"uPicture",
+	"uBevel",
 	"uFlash",
-	"uShadow",
 ] as const;
 
 const FLASH_WIDTH_PX = 3;
 const BORDER_PX = 2;
-/** Below this, smooth shapes are cheap enough to use at any size */
+const BEVEL_STRENGTH = 0.38;
+/** What's sent per piece each frame: its number, x, y, lift, place, flash */
+const INSTANCE_FIELDS = 6;
+const INSTANCE_BYTES = INSTANCE_FIELDS * 4;
+
+/** Below this, pieces get large on screen and are cheap to keep smooth */
 const MANY_PIECES = 200;
-/** Up to this size on screen, rough shapes look the same as smooth ones */
-const ROUGH_CELL_PX = 50;
+/**
+ * How smooth to make curves: `steps` for each, while pieces are up to `maxPx`
+ * canvas pixels across. Any more wouldn't show.
+ */
+const DETAIL = [
+	{ steps: 3, maxPx: 24 },
+	{ steps: 4, maxPx: 50 },
+	{ steps: 10, maxPx: Number.POSITIVE_INFINITY },
+];
+
+/** The levels of detail to build shapes at, from rough to smooth. */
+export const levelsFor = (count: number) =>
+	count > MANY_PIECES ? DETAIL.map(({ steps }) => steps) : [16];
 
 /** Everything that lives on the GPU, and is gone if the context is lost. */
 interface TResources {
 	program: WebGLProgram;
 	uniforms: Record<(typeof UNIFORMS)[number], WebGLUniformLocation | null>;
-	/** One per mesh */
-	shapes: {
-		vertexArray: WebGLVertexArrayObject;
-		vertices: WebGLBuffer;
-		indices: WebGLBuffer;
-	}[];
-	pieces: WebGLTexture;
+	/** One per level of detail */
+	shapes: { outlines: WebGLTexture; faces: WebGLTexture }[];
+	vertexArray: WebGLVertexArrayObject;
+	instances: WebGLBuffer;
 	picture: WebGLTexture;
 }
 
 /**
- * Draws the puzzle with WebGL. Pieces are triangles the GPU keeps, so every
- * frame is drawn from scratch at full sharpness, whatever the zoom: only the
- * position of each piece is sent again. The shapes must never be: with a
- * thousand pieces they're megabytes, and the GPU stalls if it's still using them.
+ * Draws the puzzle with WebGL. The GPU keeps the shape of every piece, so each
+ * frame is drawn from scratch at full sharpness, whatever the zoom. All that's
+ * sent again is where the pieces on screen are: a frame costs as much as what
+ * is visible, not as much as the whole puzzle.
  */
 export class PuzzleRenderer {
 	private readonly gl: WebGL2RenderingContext;
-	/** Rough shapes for when pieces are tiny on screen, and smooth ones */
-	private readonly meshes: TPuzzleMesh[];
 	private readonly bevel: number;
-	/** Two rows of four numbers per piece, matching `uPieces` */
-	private readonly pieceData: Float32Array;
+	private readonly count: number;
+	/** The same memory as two types, as piece numbers are whole */
+	private readonly instanceFloats: Float32Array;
+	private readonly instanceInts: Uint32Array;
 	private readonly abort = new AbortController();
 	private resources: TResources;
 	constructor(
 		private readonly canvas: HTMLCanvasElement,
 		private readonly cuts: TCuts,
-		/** Kept, as it has to be sent again if the context is lost */
+		/** One per level in `levelsFor`. Kept, like the picture, in case the context is lost */
+		private readonly shapes: TShapes[],
 		private picture: HTMLImageElement,
 		onRestored: () => void,
 	) {
@@ -154,11 +212,11 @@ export class PuzzleRenderer {
 		});
 		if (!gl) throw new Error("WebGL isn't supported here");
 		this.gl = gl;
-		const count = cuts.grid.cols * cuts.grid.rows;
-		const levels = count > MANY_PIECES ? [4, 10] : [16];
-		this.meshes = levels.map((steps) => buildMesh(cuts, steps));
+		this.count = cuts.grid.cols * cuts.grid.rows;
 		this.bevel = bevelWidth(cuts);
-		this.pieceData = new Float32Array(count * 8);
+		// Room for every piece, plus every piece flashing
+		this.instanceFloats = new Float32Array(this.count * 2 * INSTANCE_FIELDS);
+		this.instanceInts = new Uint32Array(this.instanceFloats.buffer);
 		this.resources = this.createResources();
 
 		// iOS drops contexts of pages left in the background
@@ -201,7 +259,10 @@ export class PuzzleRenderer {
 		const { camera, dpr } = view;
 		const scale = camera.scale * dpr;
 
-		this.updatePieces(groups, view.flashes);
+		const cell = cellSize(cuts.grid);
+		const cellPixels = cell.min * scale;
+
+		const { visible, lifted, flashing } = this.collect(groups, view);
 
 		gl.viewport(0, 0, canvas.width, canvas.height);
 		gl.clearColor(0, 0, 0, 0);
@@ -209,78 +270,143 @@ export class PuzzleRenderer {
 		this.fillBoard(view, BORDER_PX * dpr, view.line);
 		this.fillBoard(view, 0, view.board);
 
+		const wanted = DETAIL.findIndex(({ maxPx }) => cellPixels <= maxPx);
+		const level = Math.min(wanted, this.shapes.length - 1);
+		const { points, corners, perRow } = this.shapes[level];
+		const rimCorners = points * 6;
+		gl.activeTexture(gl.TEXTURE1);
+		gl.bindTexture(gl.TEXTURE_2D, this.resources.shapes[level].outlines);
+		gl.activeTexture(gl.TEXTURE2);
+		gl.bindTexture(gl.TEXTURE_2D, this.resources.shapes[level].faces);
+
+		gl.uniform4i(uniforms.uLayout, points, corners, perRow, cuts.grid.cols);
+		gl.uniform2f(uniforms.uCell, cell.w, cell.h);
+		gl.uniform2f(uniforms.uGrid, cuts.grid.width, cuts.grid.height);
+		gl.uniform1f(uniforms.uCount, this.count);
 		gl.uniform2f(uniforms.uCanvas, canvas.width, canvas.height);
 		gl.uniform3f(uniforms.uCamera, camera.x * dpr, camera.y * dpr, scale);
-		gl.uniform2f(uniforms.uGrid, cuts.grid.width, cuts.grid.height);
-		gl.uniform1f(uniforms.uInset, this.bevel * INSET_RANGE);
+		gl.uniform1f(uniforms.uInset, this.bevel);
+		gl.uniform1f(uniforms.uBevel, BEVEL_STRENGTH);
 		gl.uniform4f(uniforms.uFlash, 0, 0, 0, 0);
-		// Comparing depths sorts out what's on top, so the drawing order is fixed
-		const cellPixels = cellSize(cuts.grid).min * scale;
-		const level = cellPixels > ROUGH_CELL_PX ? this.meshes.length - 1 : 0;
-		const { indices, faceCount } = this.meshes[level];
-		gl.bindVertexArray(this.resources.shapes[level].vertexArray);
+
 		gl.uniform1f(uniforms.uShadow, 0);
 		gl.enable(gl.DEPTH_TEST);
 		gl.depthMask(true);
 		gl.disable(gl.BLEND);
-		gl.drawElements(gl.TRIANGLES, indices.length, gl.UNSIGNED_INT, 0);
+		gl.uniform1i(uniforms.uRim, 0);
+		gl.drawArraysInstanced(gl.TRIANGLES, 0, corners, visible);
+		gl.uniform1i(uniforms.uRim, 1);
+		gl.drawArraysInstanced(gl.TRIANGLES, 0, rimCorners, visible);
 		// Then darken whatever ended up visible beneath each shadow
+		gl.uniform1i(uniforms.uRim, 0);
 		gl.uniform1f(uniforms.uShadow, 1);
 		gl.depthMask(false);
 		gl.enable(gl.BLEND);
-		gl.drawElements(gl.TRIANGLES, faceCount, gl.UNSIGNED_INT, 0);
+		gl.drawArraysInstanced(gl.TRIANGLES, 0, corners, lifted);
 		gl.disable(gl.DEPTH_TEST);
 		// Clearing the depths needs this on
 		gl.depthMask(true);
 
-		if (!view.flashes.length) return;
-		const inset = (FLASH_WIDTH_PX * dpr) / scale;
+		if (!flashing) return;
+		this.pointAtInstance(visible);
+		gl.uniform1i(uniforms.uRim, 1);
 		gl.uniform1f(uniforms.uShadow, 0);
-		gl.uniform1f(uniforms.uInset, inset * INSET_RANGE);
+		gl.uniform1f(uniforms.uInset, (FLASH_WIDTH_PX * dpr) / scale);
 		gl.uniform4f(uniforms.uFlash, ...view.accent);
-		gl.drawElements(
-			gl.TRIANGLES,
-			indices.length - faceCount,
-			gl.UNSIGNED_INT,
-			faceCount * indices.BYTES_PER_ELEMENT,
-		);
+		gl.drawArraysInstanced(gl.TRIANGLES, 0, rimCorners, flashing);
+		this.pointAtInstance(0);
 	}
 
 	dispose() {
 		this.abort.abort();
-		const { gl } = this;
-		const resources = this.resources;
+		const { gl, resources } = this;
 		gl.deleteTexture(resources.picture);
-		gl.deleteTexture(resources.pieces);
-		for (const { vertexArray, vertices, indices } of resources.shapes) {
-			gl.deleteBuffer(vertices);
-			gl.deleteBuffer(indices);
-			gl.deleteVertexArray(vertexArray);
+		for (const { outlines, faces } of resources.shapes) {
+			gl.deleteTexture(outlines);
+			gl.deleteTexture(faces);
 		}
+		gl.deleteBuffer(resources.instances);
+		gl.deleteVertexArray(resources.vertexArray);
 		gl.deleteProgram(resources.program);
+		// iOS is slow to free a removed canvas, and runs out if a few pile up
+		this.canvas.width = 0;
+		this.canvas.height = 0;
 	}
 
-	/** Sends where every piece is. Pieces that aren't in a group are hidden. */
-	private updatePieces(
+	/**
+	 * Sends the pieces that are on screen, topmost first so the GPU can skip
+	 * what they cover, followed by the ones that are flashing.
+	 */
+	private collect(
 		groups: TRenderGroup[],
-		flashes: TRenderView["flashes"],
+		{ camera, dpr, flashes }: TRenderView,
 	) {
-		const { gl } = this;
-		const data = this.pieceData.fill(0);
-		const count = data.length / 8;
-		groups.forEach(({ pieces, x, y, lift }, i) => {
+		const { gl, canvas, cuts } = this;
+		const { cols } = cuts.grid;
+		const { w, h } = cellSize(cuts.grid);
+		const scale = camera.scale * dpr;
+		// A whole cell around each middle leaves room for tabs and shadows
+		const left = (-camera.x * dpr) / scale - w;
+		const top = (-camera.y * dpr) / scale - h;
+		const right = left + canvas.width / scale + w * 2;
+		const bottom = top + canvas.height / scale + h * 2;
+		const floats = this.instanceFloats;
+		const ints = this.instanceInts;
+		const capacity = floats.length / INSTANCE_FIELDS;
+
+		let total = 0;
+		const add = (
+			{ pieces, x, y, lift }: TRenderGroup,
+			place: number,
+			flash: number,
+		) => {
 			for (const piece of pieces) {
-				data[piece * 4] = x;
-				data[piece * 4 + 1] = y;
-				data[piece * 4 + 2] = lift;
-				data[piece * 4 + 3] = i + 1;
+				const middleX = ((piece % cols) + 0.5) * w + x;
+				const middleY = (Math.floor(piece / cols) + 0.5) * h + y;
+				if (middleX < left || middleX > right) continue;
+				if (middleY < top || middleY > bottom) continue;
+				if (total === capacity) return;
+				const at = total * INSTANCE_FIELDS;
+				ints[at] = piece;
+				floats[at + 1] = x;
+				floats[at + 2] = y;
+				floats[at + 3] = lift;
+				floats[at + 4] = place;
+				floats[at + 5] = flash;
+				total++;
 			}
-		});
-		for (const { pieces, alpha } of flashes) {
-			for (const piece of pieces) data[(count + piece) * 4] = alpha;
+		};
+		// Lifted ones come first, as only they have shadows
+		for (let i = groups.length - 1; i >= 0; i--) {
+			if (groups[i].lift) add(groups[i], i + 1, 0);
 		}
-		gl.activeTexture(gl.TEXTURE1);
-		gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, count, 2, gl.RGBA, gl.FLOAT, data);
+		const lifted = total;
+		for (let i = groups.length - 1; i >= 0; i--) {
+			if (!groups[i].lift) add(groups[i], i + 1, 0);
+		}
+		const visible = total;
+		for (const { pieces, x, y, alpha } of flashes) {
+			add({ pieces, x, y, lift: 0 }, 0, alpha);
+		}
+
+		// Replaces the buffer, so there's no waiting if the GPU still reads the old one
+		gl.bufferData(
+			gl.ARRAY_BUFFER,
+			floats,
+			gl.DYNAMIC_DRAW,
+			0,
+			total * INSTANCE_FIELDS,
+		);
+		return { visible, lifted, flashing: total - visible };
+	}
+
+	/** Makes the next draw begin at the given instance. */
+	private pointAtInstance(first: number) {
+		const { gl } = this;
+		const from = first * INSTANCE_BYTES;
+		gl.vertexAttribIPointer(0, 1, gl.UNSIGNED_INT, INSTANCE_BYTES, from);
+		gl.vertexAttribPointer(1, 4, gl.FLOAT, false, INSTANCE_BYTES, from + 4);
+		gl.vertexAttribPointer(2, 1, gl.FLOAT, false, INSTANCE_BYTES, from + 20);
 	}
 
 	/** Fills the board's rectangle, grown by `margin` canvas pixels. */
@@ -339,27 +465,9 @@ export class PuzzleRenderer {
 			UNIFORMS.map((name) => [name, gl.getUniformLocation(program, name)]),
 		) as TResources["uniforms"];
 		gl.uniform1i(uniforms.uPicture, 0);
-		gl.uniform1i(uniforms.uPieces, 1);
+		gl.uniform1i(uniforms.uOutlines, 1);
+		gl.uniform1i(uniforms.uFaces, 2);
 
-		const shapes = this.meshes.map((mesh) => {
-			const vertexArray = gl.createVertexArray();
-			gl.bindVertexArray(vertexArray);
-			const vertices = gl.createBuffer();
-			gl.bindBuffer(gl.ARRAY_BUFFER, vertices);
-			gl.bufferData(gl.ARRAY_BUFFER, mesh.vertices, gl.STATIC_DRAW);
-			gl.enableVertexAttribArray(0);
-			gl.vertexAttribPointer(0, 2, gl.FLOAT, false, VERTEX_STRIDE, 0);
-			gl.enableVertexAttribArray(1);
-			gl.vertexAttribPointer(1, 3, gl.BYTE, true, VERTEX_STRIDE, 8);
-			gl.enableVertexAttribArray(2);
-			gl.vertexAttribIPointer(2, 1, gl.UNSIGNED_INT, VERTEX_STRIDE, 12);
-			const indices = gl.createBuffer();
-			gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indices);
-			gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.STATIC_DRAW);
-			return { vertexArray, vertices, indices };
-		});
-
-		// These stay bound, as nothing else uses this context
 		const texture = (unit: number, min: number, mag: number) => {
 			const created = gl.createTexture();
 			gl.activeTexture(unit);
@@ -370,20 +478,56 @@ export class PuzzleRenderer {
 			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 			return created;
 		};
-		const pieces = texture(gl.TEXTURE1, gl.NEAREST, gl.NEAREST);
-		const count = this.pieceData.length / 8;
-		gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, count, 2);
+		// Rows of bytes aren't padded
+		gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+		const shapes = this.shapes.map((level) => {
+			const { rows, perRow } = level;
+			const outlines = texture(gl.TEXTURE1, gl.NEAREST, gl.NEAREST);
+			const pointsWide = perRow * level.points;
+			gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RG16I, pointsWide, rows);
+			gl.texSubImage2D(
+				gl.TEXTURE_2D,
+				0,
+				0,
+				0,
+				pointsWide,
+				rows,
+				gl.RG_INTEGER,
+				gl.SHORT,
+				level.outlines,
+			);
+			const faces = texture(gl.TEXTURE2, gl.NEAREST, gl.NEAREST);
+			const cornersWide = perRow * level.corners;
+			gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R8UI, cornersWide, rows);
+			gl.texSubImage2D(
+				gl.TEXTURE_2D,
+				0,
+				0,
+				0,
+				cornersWide,
+				rows,
+				gl.RED_INTEGER,
+				gl.UNSIGNED_BYTE,
+				level.faces,
+			);
+			return { outlines, faces };
+		});
+		// Stays bound, as nothing else uses this unit
 		const picture = texture(gl.TEXTURE0, gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR);
 		this.uploadPicture(this.picture);
 
+		const vertexArray = gl.createVertexArray();
+		gl.bindVertexArray(vertexArray);
+		const instances = gl.createBuffer();
+		gl.bindBuffer(gl.ARRAY_BUFFER, instances);
+		for (const attribute of [0, 1, 2]) {
+			gl.enableVertexAttribArray(attribute);
+			gl.vertexAttribDivisor(attribute, 1);
+		}
+		this.pointAtInstance(0);
+
 		gl.depthFunc(gl.LEQUAL);
 		gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-		return {
-			program,
-			uniforms,
-			shapes,
-			pieces,
-			picture,
-		};
+		return { program, uniforms, shapes, vertexArray, instances, picture };
 	}
 }
