@@ -136,6 +136,8 @@ export class PuzzleScene {
 		canvas.addEventListener("pointermove", this.handleMove, { signal });
 		canvas.addEventListener("pointerup", this.handleUp, { signal });
 		canvas.addEventListener("pointercancel", this.handleUp, { signal });
+		// In case neither of those arrives, or the next touches would be ignored
+		canvas.addEventListener("lostpointercapture", this.handleUp, { signal });
 		canvas.addEventListener("wheel", this.handleWheel, active);
 		// touch-action covers most browsers; iOS still needs these to keep the
 		// loupe, text selection and Scribble from grabbing the gesture.
@@ -169,7 +171,7 @@ export class PuzzleScene {
 
 	setEdgesOnly(edgesOnly: boolean) {
 		this.edgesOnly = edgesOnly;
-		this.invalidate();
+		this.requestDraw();
 	}
 
 	/** Heaps loose single pieces back into a pile. */
@@ -177,7 +179,6 @@ export class PuzzleScene {
 		this.cancelDrag();
 		gatherPile(this.puzzle, viewAspect(this.view), seededRandom(Date.now()));
 		this.events.onChange(false);
-		this.invalidate();
 		this.fitView();
 	}
 
@@ -391,7 +392,7 @@ export class PuzzleScene {
 		groups.splice(groups.indexOf(group), 1);
 		groups.push(group);
 		this.canvas.style.cursor = "grabbing";
-		this.invalidate();
+		this.requestDraw();
 	};
 
 	private handleMove = (e: PointerEvent) => {
@@ -488,7 +489,7 @@ export class PuzzleScene {
 		if (gesture?.kind !== "drag") return;
 		Object.assign(gesture.group, gesture.origin);
 		this.gesture = null;
-		this.invalidate();
+		this.requestDraw();
 	}
 
 	private drop(group: TGroup) {
@@ -502,7 +503,7 @@ export class PuzzleScene {
 		}
 		this.events.onChange(snapped);
 
-		this.invalidate();
+		this.requestDraw();
 	}
 
 	/** Scrolls the view while a piece is held against the edge of the screen. */
@@ -528,13 +529,7 @@ export class PuzzleScene {
 
 	// --- Drawing --------------------------------------------------------------
 
-	/** Repaints after groups were hidden, joined or changed order. */
-	private invalidate() {
-		this.renderer.invalidateOrder();
-		this.requestDraw();
-	}
-
-	/** Repaints after something moved, or the view did. */
+	/** Repaints on the next frame. */
 	private requestDraw() {
 		if (this.frame || this.abort.signal.aborted) return;
 		this.frame = requestAnimationFrame((now) => {
@@ -594,7 +589,7 @@ export class PuzzleScene {
 				})),
 			},
 		);
-		// Keep going while something is animating or a held piece may edge-pan
-		if (this.flashes.length || held) this.requestDraw();
+		// Edge panning keeps itself going
+		if (this.flashes.length) this.requestDraw();
 	}
 }

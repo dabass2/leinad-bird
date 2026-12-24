@@ -13,7 +13,6 @@ import {
 import { PUZZLE_IMAGES } from "./images";
 import {
 	buildMesh,
-	curveSteps,
 	flattenPiece,
 	type TPuzzleMesh,
 	VERTEX_STRIDE,
@@ -125,20 +124,20 @@ describe("mesh", () => {
 
 	it.each([12, 300, 1000])("covers the picture exactly with %i pieces", (n) => {
 		const cuts = cutPieces(gridFor(n, 1600, 1064), 7);
-		const mesh = buildMesh(cuts);
+		const steps = n > 200 ? 4 : 16;
+		const mesh = buildMesh(cuts, steps);
 		expect(mesh.ranges).toHaveLength(n);
 		// Each piece's face matches its outline, so tabs aren't lost or doubled
 		let total = 0;
-		mesh.ranges.forEach(({ shadow, face, bevel }, piece) => {
-			const points = flattenPiece(cuts, piece, curveSteps(cuts));
+		mesh.ranges.forEach(({ face }, piece) => {
+			const points = flattenPiece(cuts, piece, steps);
 			let outline = 0;
 			for (let i = 0; i < points.length; i += 2) {
 				const j = (i + 2) % points.length;
 				outline += (points[i] * points[j + 1] - points[j] * points[i + 1]) / 2;
 			}
-			const area = areaOf(mesh, face, bevel);
+			const area = areaOf(mesh, face.from, face.to);
 			expect(area / outline).toBeCloseTo(1, 3);
-			expect(areaOf(mesh, shadow, face)).toBeCloseTo(area, 3);
 			total += area;
 		});
 		expect(total / (1600 * 1064)).toBeCloseTo(1, 4);
@@ -147,14 +146,15 @@ describe("mesh", () => {
 	it("lights the top left of a piece and shades the bottom right", () => {
 		const { vertices, indices, ranges } = buildMesh(
 			cutPieces({ cols: 1, rows: 1, width: 100, height: 100 }, 1),
+			4,
 		);
 		const view = new DataView(vertices);
-		const { bevel, end } = ranges[0];
+		const { from, to } = ranges[0].bevel;
 		// Six indices per side, clockwise from the top
 		const shades = [0, 1, 2, 3].map((side) =>
-			Math.sign(view.getInt8(indices[bevel + side * 6] * VERTEX_STRIDE + 10)),
+			Math.sign(view.getInt8(indices[from + side * 6] * VERTEX_STRIDE + 10)),
 		);
-		expect(end - bevel).toBe(24);
+		expect(to - from).toBe(24);
 		expect(shades).toEqual([1, -1, -1, 1]);
 	});
 });

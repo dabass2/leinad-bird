@@ -10,18 +10,18 @@ const CREASE = Math.cos(Math.PI / 6);
 
 /** Where a piece's triangles are in the index list, in index positions. */
 export interface TPieceRange {
-	/** The outline again, for drawing its shadow */
-	shadow: number;
-	/** The flat face, directly followed by the bevel on top of it */
-	face: number;
-	/** The strip just inside the outline */
-	bevel: number;
-	end: number;
+	/** The flat face, which doubles as the shape of the shadow */
+	face: { from: number; to: number };
+	/** The strip just inside the outline, on top of the face */
+	bevel: { from: number; to: number };
 }
 
 export interface TPuzzleMesh {
 	vertices: ArrayBuffer;
+	/** The faces of all pieces, then all their bevels */
 	indices: Uint32Array;
+	/** How many of the indices are for faces */
+	faceCount: number;
 	ranges: TPieceRange[];
 }
 
@@ -59,31 +59,27 @@ export function flattenPiece(cuts: TCuts, piece: number, steps: number) {
 	return points;
 }
 
-/** Curves only need to be as smooth as pieces can get big on screen. */
-export const curveSteps = (cuts: TCuts) =>
-	cuts.grid.cols * cuts.grid.rows > 200 ? 10 : 16;
-
 /**
  * Turns every piece into triangles, positioned where it sits when solved. This
- * is done once; the GPU can then draw them anywhere, at any size.
+ * is done once; the GPU can then draw them anywhere, at any size. More `steps`
+ * per curve makes them smoother.
  */
-export function buildMesh(cuts: TCuts): TPuzzleMesh {
+export function buildMesh(cuts: TCuts, steps: number): TPuzzleMesh {
 	const count = cuts.grid.cols * cuts.grid.rows;
-	const steps = curveSteps(cuts);
 	const outlines = Array.from({ length: count }, (_, piece) =>
 		flattenPiece(cuts, piece, steps),
 	);
 	const total = outlines.reduce((sum, points) => sum + points.length / 2, 0);
 
-	// Per outline point: one for the shadow, one for the face, four for the bevel
-	const vertices = new ArrayBuffer(total * 6 * VERTEX_STRIDE);
+	// Per outline point: one for the face, four for the bevel
+	const vertices = new ArrayBuffer(total * 5 * VERTEX_STRIDE);
 	const view = new DataView(vertices);
 	let vertex = 0;
 	const writeVertex = (
 		piece: number,
 		x: number,
 		y: number,
-		{ insetX = 0, insetY = 0, shade = 0, isShadow = false } = {},
+		{ insetX = 0, insetY = 0, shade = 0 } = {},
 	) => {
 		const at = vertex * VERTEX_STRIDE;
 		const byte = (value: number) =>
@@ -93,29 +89,25 @@ export function buildMesh(cuts: TCuts): TPuzzleMesh {
 		view.setInt8(at + 8, byte(insetX / INSET_RANGE));
 		view.setInt8(at + 9, byte(insetY / INSET_RANGE));
 		view.setInt8(at + 10, byte(shade));
-		view.setUint16(at + 12, piece, true);
-		view.setUint16(at + 14, isShadow ? 1 : 0, true);
+		view.setUint32(at + 12, piece, true);
 		return vertex++;
 	};
 
-	const indices = new Uint32Array(total * 12);
-	let length = 0;
+	const faces = outlines.map((points) => earcut(points));
+	const faceCount = faces.reduce((sum, face) => sum + face.length, 0);
+	const indices = new Uint32Array(faceCount + total * 6);
+	let faceEnd = 0;
+	let bevelEnd = faceCount;
 	const ranges = outlines.map((points, piece): TPieceRange => {
 		const size = points.length / 2;
-		const triangles = earcut(points);
-		const outline = (isShadow: boolean) => {
-			const first = vertex;
-			for (let i = 0; i < size; i++) {
-				writeVertex(piece, points[i * 2], points[i * 2 + 1], { isShadow });
-			}
-			for (const i of triangles) indices[length++] = first + i;
-		};
-		const shadow = length;
-		outline(true);
-		const face = length;
-		outline(false);
+		const face = { from: faceEnd, to: faceEnd + faces[piece].length };
+		const bevel = { from: bevelEnd, to: bevelEnd + size * 6 };
+		const first = vertex;
+		for (let i = 0; i < size; i++) {
+			writeVertex(piece, points[i * 2], points[i * 2 + 1]);
+		}
+		for (const i of faces[piece]) indices[faceEnd++] = first + i;
 
-		const bevel = length;
 		// Unit vectors pointing into the piece from each side of the outline
 		const inward = Array.from({ length: size }, (_, i) => {
 			const j = (i + 1) % size;
@@ -149,13 +141,13 @@ export function buildMesh(cuts: TCuts): TPuzzleMesh {
 			});
 			indices.set(
 				[a.outer, b.outer, b.inner, a.outer, b.inner, a.inner],
-				length,
+				bevelEnd,
 			);
-			length += 6;
+			bevelEnd += 6;
 		}
-		return { shadow, face, bevel, end: length };
+		return { face, bevel };
 	});
-	return { vertices, indices: indices.subarray(0, length), ranges };
+	return { vertices, indices, faceCount, ranges };
 }
 
 /** How far the bevel reaches into a piece, in world units. */
