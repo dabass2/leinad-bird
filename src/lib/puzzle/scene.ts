@@ -6,6 +6,7 @@ import {
 	settleGroup,
 	type TGroup,
 	type TPuzzle,
+	type TRect,
 } from "./game";
 import type { TShapes } from "./mesh";
 import { PuzzleRenderer, type TCamera, type TColor } from "./renderer";
@@ -27,10 +28,12 @@ export interface TSceneEvents {
 	onChange: (snapped: boolean) => void;
 	/** First time a stylus is used, after which fingers only move the view */
 	onPenDetected: () => void;
+	/** The camera moved. `visible` is in shares of the board, so 0–1 is on it */
+	onViewChange: (visible: TRect, isZoomedIn: boolean) => void;
 }
 
 /** Room left for the floating toolbars when fitting the table, in CSS px */
-export const VIEW_INSETS = { top: 64, right: 12, bottom: 76, left: 12 };
+export const VIEW_INSETS = { top: 76, right: 12, bottom: 84, left: 12 };
 
 /** Shape of the area left between the toolbars */
 export const viewAspect = (view: { width: number; height: number }) =>
@@ -47,6 +50,10 @@ const EDGE_PAN_ZONE = 40;
 const EDGE_PAN_SPEED = 9;
 const FLASH_MS = 450;
 const MAX_DPR = 2;
+/** Past this many times the fitted size, only part of the table shows */
+const ZOOMED_IN = 1.15;
+/** How far to zoom in when jumping to a spot from the whole table */
+const JUMP_ZOOM = 2.5;
 /** Wait this long after opening before loading the detailed picture */
 const DETAIL_DELAY_MS = 150;
 
@@ -95,6 +102,8 @@ export class PuzzleScene {
 	private isFitted = true;
 	private gesture: TGesture | null = null;
 	private frame = 0;
+	/** The camera and view size last reported to `onViewChange` */
+	private reportedView = "";
 	private penSeen = false;
 	private penIsDown = false;
 	private lastPenAt = Number.NEGATIVE_INFINITY;
@@ -196,6 +205,17 @@ export class PuzzleScene {
 		this.zoomAt({ x: this.view.width / 2, y: this.view.height / 2 }, factor);
 	}
 
+	/** Puts a spot on the board, given in shares of its size, mid-screen. */
+	centerOn(u: number, v: number) {
+		const { camera, view, puzzle } = this;
+		if (!this.isZoomedIn()) {
+			camera.scale = Math.min(this.fitScale() * JUMP_ZOOM, this.maxScale());
+		}
+		camera.x = view.width / 2 - u * puzzle.grid.width * camera.scale;
+		camera.y = view.height / 2 - v * puzzle.grid.height * camera.scale;
+		this.panBy(0, 0);
+	}
+
 	// --- Camera ---------------------------------------------------------------
 
 	private fitScale() {
@@ -207,6 +227,32 @@ export class PuzzleScene {
 				(this.view.width - left - right) / table.width,
 				(this.view.height - top - bottom) / table.height,
 			),
+		);
+	}
+
+	private maxScale() {
+		return Math.max(this.fitScale() * 2, 110 / cellSize(this.puzzle.grid).min);
+	}
+
+	private isZoomedIn() {
+		return this.camera.scale > this.fitScale() * ZOOMED_IN;
+	}
+
+	private reportView() {
+		const { camera, view, puzzle } = this;
+		const key = [camera.x, camera.y, camera.scale, view.width, view.height];
+		if (this.reportedView === key.join()) return;
+		this.reportedView = key.join();
+		const width = puzzle.grid.width * camera.scale;
+		const height = puzzle.grid.height * camera.scale;
+		this.events.onViewChange(
+			{
+				x: -camera.x / width,
+				y: -camera.y / height,
+				width: view.width / width,
+				height: view.height / height,
+			},
+			this.isZoomedIn(),
 		);
 	}
 
@@ -257,8 +303,7 @@ export class PuzzleScene {
 	private zoomAt(point: TPoint, factor: number) {
 		const { camera } = this;
 		const fit = this.fitScale();
-		const max = Math.max(fit * 2, 110 / cellSize(this.puzzle.grid).min);
-		const scale = clamp(camera.scale * factor, fit * 0.8, max);
+		const scale = clamp(camera.scale * factor, fit * 0.8, this.maxScale());
 		const anchor = this.toWorld(point);
 		camera.scale = scale;
 		camera.x = point.x - anchor.x * scale;
@@ -599,6 +644,7 @@ export class PuzzleScene {
 				})),
 			},
 		);
+		this.reportView();
 		// Edge panning keeps itself going
 		if (this.flashes.length) this.requestDraw();
 	}
