@@ -22,6 +22,7 @@ import {
 	pieceTotal,
 } from "#/lib/puzzle/game";
 import {
+	maxPieces,
 	metUrl,
 	PUZZLE_IMAGES,
 	puzzleThumbUrl,
@@ -100,12 +101,13 @@ function PuzzleCard({
 	progress?: TProgress;
 	onClear: () => void;
 }) {
+	const limit = maxPieces(image.id);
 	return (
 		<article className="overflow-hidden rounded-2xl border border-(--line) bg-(--surface) transition hover:-translate-y-0.5 hover:shadow-md">
 			<Link
 				to="/puzzle/$imageId"
 				params={{ imageId: image.id }}
-				search={{ pieces: progress?.total ?? pieces }}
+				search={{ pieces: progress?.total ?? Math.min(pieces, limit) }}
 				className="relative block aspect-3/2 border-b border-(--line)"
 				aria-label={`${progress ? "Continue" : "Start"} ${image.title}`}
 			>
@@ -126,6 +128,11 @@ function PuzzleCard({
 						) : (
 							`Continue · ${progress.joined} of ${progress.total}`
 						)}
+					</span>
+				)}
+				{!progress && pieces > limit && (
+					<span className="absolute bottom-3 left-3 rounded-full bg-(--tile-solid-bg) px-3 py-1.5 text-xs font-bold text-(--tile-solid-ink) shadow-md">
+						Up to {limit.toLocaleString()} pieces
 					</span>
 				)}
 			</Link>
@@ -176,7 +183,7 @@ export function PuzzlePicker() {
 						type="single"
 						variant="outline"
 						size="lg"
-						className="w-full sm:w-fit"
+						className="grid w-full grid-cols-6 gap-1 data-[variant=outline]:shadow-none sm:flex sm:w-fit sm:flex-wrap"
 						aria-labelledby={`${id}-pieces`}
 						value={String(pieces)}
 						// Radix sends "" when the active item is pressed again
@@ -186,7 +193,7 @@ export function PuzzlePicker() {
 							<ToggleGroupItem
 								key={count}
 								value={String(count)}
-								className="px-0 text-xs whitespace-nowrap sm:min-w-12 sm:text-sm bg-(--surface) font-bold data-[state=on]:bg-(--tile-1) data-[state=on]:text-(--sea-ink)"
+								className="rounded-md px-0 text-xs whitespace-nowrap data-[variant=outline]:border-l sm:min-w-12 sm:text-sm bg-(--surface) font-bold data-[state=on]:bg-(--tile-1) data-[state=on]:text-(--sea-ink)"
 							>
 								{count}
 							</ToggleGroupItem>

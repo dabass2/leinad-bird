@@ -10,13 +10,9 @@ import {
 	settleGroup,
 	type TPuzzle,
 } from "./game";
-import { PUZZLE_IMAGES } from "./images";
-import {
-	buildMesh,
-	flattenPiece,
-	type TPuzzleMesh,
-	VERTEX_STRIDE,
-} from "./mesh";
+import { maxPieces, PUZZLE_IMAGES } from "./images";
+import { buildShapes, flattenPiece, OUTLINE_UNITS, type TShapes } from "./mesh";
+import { levelsFor } from "./renderer";
 import {
 	cellSize,
 	cutPieces,
@@ -48,12 +44,14 @@ function outline(cuts: ReturnType<typeof cutPieces>, piece: number) {
 }
 
 describe("cutting", () => {
-	it("makes exactly the requested number of roughly square pieces", () => {
+	it("makes the requested number of roughly square pieces", () => {
 		for (const image of PUZZLE_IMAGES) {
 			for (const count of PIECE_COUNTS) {
 				const grid = gridFor(count, image.width, image.height);
 				const { w, h } = cellSize(grid);
-				expect(grid.cols * grid.rows).toBe(count);
+				const total = grid.cols * grid.rows;
+				if (count <= 1000) expect(total).toBe(count);
+				else expect(Math.abs(total / count - 1)).toBeLessThan(0.02);
 				expect(Math.max(w / h, h / w)).toBeLessThan(1.5);
 			}
 		}
@@ -100,62 +98,75 @@ describe("cutting", () => {
 	});
 });
 
-describe("mesh", () => {
-	/** Total area of a run of triangles */
-	const areaOf = (
-		{ vertices, indices }: TPuzzleMesh,
-		from: number,
-		to: number,
-	) => {
-		const view = new DataView(vertices);
-		const at = (i: number) => ({
-			x: view.getFloat32(indices[i] * VERTEX_STRIDE, true),
-			y: view.getFloat32(indices[i] * VERTEX_STRIDE + 4, true),
+describe("shapes", () => {
+	/** Corners of a piece's triangles, the way the GPU looks them up */
+	const cornersOf = (shapes: TShapes, piece: number) =>
+		Array.from({ length: shapes.corners }, (_, i) => {
+			const point = shapes.faces[piece * shapes.corners + i];
+			const at = (piece * shapes.points + point) * 2;
+			return [shapes.outlines[at], shapes.outlines[at + 1]];
 		});
-		let area = 0;
-		for (let i = from; i < to; i += 3) {
-			const [a, b, c] = [at(i), at(i + 1), at(i + 2)];
-			area += Math.abs(
-				((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)) / 2,
-			);
-		}
-		return area;
-	};
 
-	it.each([12, 300, 1000])("covers the picture exactly with %i pieces", (n) => {
+	it.each([
+		[12, 16],
+		[300, 3],
+		[1000, 4],
+		[5000, 3],
+		[1000, 10],
+	])("covers the picture exactly with %i pieces at %i steps", (n, steps) => {
 		const cuts = cutPieces(gridFor(n, 1600, 1064), 7);
-		const steps = n > 200 ? 4 : 16;
-		const mesh = buildMesh(cuts, steps);
-		expect(mesh.ranges).toHaveLength(n);
-		// Each piece's face matches its outline, so tabs aren't lost or doubled
+		const { cols, rows } = cuts.grid;
+		const { w, h } = cellSize(cuts.grid);
+		const shapes = buildShapes(cuts, steps);
 		let total = 0;
-		mesh.ranges.forEach(({ face }, piece) => {
+		for (let piece = 0; piece < cols * rows; piece++) {
+			// Each piece's face matches its outline, so tabs aren't lost or doubled
 			const points = flattenPiece(cuts, piece, steps);
 			let outline = 0;
 			for (let i = 0; i < points.length; i += 2) {
 				const j = (i + 2) % points.length;
 				outline += (points[i] * points[j + 1] - points[j] * points[i + 1]) / 2;
 			}
-			const area = areaOf(mesh, face.from, face.to);
-			expect(area / outline).toBeCloseTo(1, 3);
+			const corners = cornersOf(shapes, piece);
+			let area = 0;
+			for (let i = 0; i < corners.length; i += 3) {
+				const [a, b, c] = corners.slice(i, i + 3);
+				area += Math.abs(
+					(b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]),
+				);
+			}
+			area *= (w * h) / OUTLINE_UNITS ** 2 / 2;
+			expect(Math.abs(area / outline - 1)).toBeLessThan(0.002);
 			total += area;
-		});
+		}
 		expect(total / (1600 * 1064)).toBeCloseTo(1, 4);
 	});
 
-	it("lights the top left of a piece and shades the bottom right", () => {
-		const { vertices, indices, ranges } = buildMesh(
-			cutPieces({ cols: 1, rows: 1, width: 100, height: 100 }, 1),
-			4,
-		);
-		const view = new DataView(vertices);
-		const { from, to } = ranges[0].bevel;
-		// Six indices per side, clockwise from the top
-		const shades = [0, 1, 2, 3].map((side) =>
-			Math.sign(view.getInt8(indices[from + side * 6] * VERTEX_STRIDE + 10)),
-		);
-		expect(to - from).toBe(24);
-		expect(shades).toEqual([1, -1, -1, 1]);
+	it("rounds shared edges to the same points on both sides", () => {
+		const cuts = cutPieces(gridFor(5000, 1600, 1064), 7);
+		const { points, outlines } = buildShapes(cuts, 4);
+		const { cols } = cuts.grid;
+		const piece = cols + 1; // away from the border
+		const pointsOf = (p: number, shift: number) =>
+			Array.from({ length: points }, (_, i) => {
+				const at = (p * points + i) * 2;
+				return `${outlines[at] + shift * OUTLINE_UNITS},${outlines[at + 1]}`;
+			});
+		const next = pointsOf(piece + 1, 1);
+		// Three curves of four steps, and the point they start from
+		expect(pointsOf(piece, 0).filter((p) => next.includes(p))).toHaveLength(13);
+	});
+
+	it("fits in textures that every device allows", () => {
+		for (const n of [12, 200, 300, 5000, 20_000]) {
+			const cuts = cutPieces(gridFor(n, 1600, 1064), 7);
+			for (const steps of levelsFor(n)) {
+				const { points, corners, perRow, rows } = buildShapes(cuts, steps);
+				expect(Math.max(points, corners) * perRow).toBeLessThanOrEqual(4096);
+				expect(rows).toBeLessThanOrEqual(4096);
+				expect(points).toBeLessThanOrEqual(256);
+			}
+		}
 	});
 });
 
@@ -282,6 +293,15 @@ describe("snapping", () => {
 });
 
 describe("saved progress", () => {
+	it("leaves room for the biggest puzzle of every painting", () => {
+		const size = PUZZLE_IMAGES.reduce((sum, image) => {
+			const puzzle = createPuzzle(maxPieces(image.id), image, 1.3, 5);
+			return sum + serializePuzzle(puzzle).length;
+		}, 0);
+		// Browsers allow 5 MiB per site, and some count two bytes per character
+		expect(size * 2).toBeLessThan(5 * 2 ** 20);
+	});
+
 	it("round-trips", () => {
 		const puzzle = createPuzzle(24, SIZE, 1, 5);
 		Object.assign(groupOf(puzzle, 3), { x: 4, y: 4 });

@@ -2,7 +2,7 @@ import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useState } from "react";
 import { PuzzleBoard } from "#/components/puzzle/PuzzleBoard";
 import { DEFAULT_PIECE_COUNT, PIECE_COUNTS } from "#/lib/puzzle/game";
-import { getPuzzleImage } from "#/lib/puzzle/images";
+import { getPuzzleImage, maxPieces } from "#/lib/puzzle/images";
 
 export const Route = createFileRoute("/puzzle/$imageId")({
 	component: RouteComponent,
@@ -35,7 +35,10 @@ function RouteComponent() {
 			// Remount so another image or a restart begins from a clean scene
 			key={`${image.id}-${restart.attempt}`}
 			image={image}
-			pieces={restart.pieces ?? DEFAULT_PIECE_COUNT}
+			pieces={Math.min(
+				restart.pieces ?? DEFAULT_PIECE_COUNT,
+				maxPieces(image.id),
+			)}
 			onRestart={(count) =>
 				setRestart((prev) => ({ attempt: prev.attempt + 1, pieces: count }))
 			}

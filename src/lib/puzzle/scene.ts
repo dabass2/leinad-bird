@@ -7,6 +7,7 @@ import {
 	type TGroup,
 	type TPuzzle,
 } from "./game";
+import type { TShapes } from "./mesh";
 import { PuzzleRenderer, type TCamera, type TColor } from "./renderer";
 import {
 	cellSize,
@@ -75,7 +76,8 @@ export class PuzzleScene {
 	private readonly renderer: PuzzleRenderer;
 	private readonly hitCtx: CanvasRenderingContext2D;
 	private readonly cuts: TCuts;
-	private readonly paths: Path2D[];
+	/** Outlines for hit testing, made as they're needed */
+	private readonly paths = new Map<number, Path2D>();
 	private detailTimer: ReturnType<typeof setTimeout>;
 	private flashes: { group: TGroup; pieces: number[]; startedAt: number }[] =
 		[];
@@ -103,6 +105,7 @@ export class PuzzleScene {
 	constructor(
 		private readonly canvas: HTMLCanvasElement,
 		image: HTMLImageElement,
+		shapes: TShapes[],
 		detailUrl: string | null,
 		private readonly puzzle: TPuzzle,
 		private readonly events: TSceneEvents,
@@ -114,16 +117,7 @@ export class PuzzleScene {
 		this.hitCtx = hitCtx;
 
 		this.cuts = cutPieces(puzzle.grid, puzzle.seed);
-		this.paths = Array.from(
-			{ length: puzzle.grid.cols * puzzle.grid.rows },
-			(_, piece) => {
-				const path = new Path2D();
-				tracePiece(this.cuts, piece, path);
-				return path;
-			},
-		);
-
-		this.renderer = new PuzzleRenderer(canvas, this.cuts, image, () =>
+		this.renderer = new PuzzleRenderer(canvas, this.cuts, shapes, image, () =>
 			this.requestDraw(),
 		);
 		this.detailTimer = setTimeout(() => {
@@ -289,36 +283,50 @@ export class PuzzleScene {
 		);
 	}
 
-	private groupAt(point: TPoint): TGroup | null {
+	private pathOf(piece: number) {
+		let path = this.paths.get(piece);
+		if (!path) {
+			path = new Path2D();
+			tracePiece(this.cuts, piece, path);
+			this.paths.set(piece, path);
+		}
+		return path;
+	}
+
+	/** Topmost piece at a screen point, then anything within `slop` px of it. */
+	private pick(screen: TPoint, slop: number): TGroup | null {
 		const { groups, grid } = this.puzzle;
 		const { w, h } = cellSize(grid);
+		const point = this.toWorld(screen);
+		const reach = slop / this.camera.scale;
+
+		// One pass finds the few pieces nearby; outlines are slow to test by the thousand
+		const nearby: { group: TGroup; piece: number }[] = [];
 		for (let i = groups.length - 1; i >= 0; i--) {
 			const group = groups[i];
 			if (isPlaced(group) || this.isHidden(group)) continue;
 			const x = point.x - group.x;
 			const y = point.y - group.y;
 			for (const piece of group.pieces) {
-				// Cheap distance check first; outlines are slow to test by the thousand
 				const center = pieceCenter(grid, piece);
-				if (Math.abs(x - center.x) > w || Math.abs(y - center.y) > h) continue;
-				if (this.hitCtx.isPointInPath(this.paths[piece], x, y)) return group;
+				if (Math.abs(x - center.x) > w + reach) continue;
+				if (Math.abs(y - center.y) > h + reach) continue;
+				nearby.push({ group, piece });
 			}
 		}
-		return null;
-	}
+		const topAt = (x: number, y: number) =>
+			nearby.find(({ group, piece }) =>
+				this.hitCtx.isPointInPath(this.pathOf(piece), x - group.x, y - group.y),
+			)?.group ?? null;
 
-	/** Topmost piece at a screen point, then anything within `slop` px of it. */
-	private pick(point: TPoint, slop: number): TGroup | null {
-		const direct = this.groupAt(this.toWorld(point));
+		const direct = topAt(point.x, point.y);
 		if (direct || !slop) return direct;
-		for (const radius of [slop / 2, slop]) {
+		for (const radius of [reach / 2, reach]) {
 			for (let i = 0; i < 8; i++) {
 				const angle = (i * Math.PI) / 4;
-				const near = this.groupAt(
-					this.toWorld({
-						x: point.x + Math.cos(angle) * radius,
-						y: point.y + Math.sin(angle) * radius,
-					}),
+				const near = topAt(
+					point.x + Math.cos(angle) * radius,
+					point.y + Math.sin(angle) * radius,
 				);
 				if (near) return near;
 			}
@@ -583,8 +591,10 @@ export class PuzzleScene {
 				camera: this.camera,
 				dpr: this.view.dpr,
 				// A brief outline confirms a connection
-				flashes: this.flashes.map(({ pieces, startedAt }) => ({
+				flashes: this.flashes.map(({ group, pieces, startedAt }) => ({
 					pieces,
+					x: group.x,
+					y: group.y,
 					alpha: clamp(1 - (now - startedAt) / FLASH_MS, 0, 1),
 				})),
 			},
