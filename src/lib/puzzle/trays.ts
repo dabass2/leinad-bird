@@ -10,8 +10,6 @@ import {
 } from "./game";
 import { cellSize, type TGrid } from "./shapes";
 
-/** As many as fit on the table and in the toolbar without crowding either */
-export const MAX_TRAYS = 8;
 export const MAX_TRAY_NAME = 24;
 
 export const TRAY_COLORS = [
@@ -256,10 +254,9 @@ function arrangeTrays(
 	puzzle.table = table;
 }
 
-/** Adds an empty tray, or returns null when there are already plenty. */
-export function addTray(puzzle: TPuzzle, viewAspect: number): TTray | null {
+/** Adds an empty tray. */
+export function addTray(puzzle: TPuzzle, viewAspect: number): TTray {
 	const { trays } = puzzle;
-	if (trays.length >= MAX_TRAYS) return null;
 	const contents = trayContents(puzzle);
 	const lowestUnused = (isUsed: (n: number) => boolean) => {
 		let n = 1;
@@ -267,13 +264,15 @@ export function addTray(puzzle: TPuzzle, viewAspect: number): TTray | null {
 		return n;
 	};
 	const number = lowestUnused((n) => trays.some((t) => t.name === `Tray ${n}`));
-	const color = TRAY_COLORS.findIndex((_, i) =>
-		trays.every((t) => t.color !== i),
+	// The first of the least used ones
+	const uses = TRAY_COLORS.map(
+		(_, i) => trays.filter((t) => t.color === i).length,
 	);
+	const color = uses.indexOf(Math.min(...uses));
 	const tray: TTray = {
 		id: Math.max(0, ...trays.map((t) => t.id)) + 1,
 		name: `Tray ${number}`,
-		color: Math.max(0, color),
+		color,
 		wide: false,
 		// Most likely wanted the same as last time
 		linedUp: trays.at(-1)?.linedUp ?? false,
