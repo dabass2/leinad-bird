@@ -1,11 +1,12 @@
 import {
-	gatherPile,
 	isEdgePiece,
 	isPlaced,
 	pieceCenter,
 	settleGroup,
 	type TGroup,
 	type TPuzzle,
+	type TRect,
+	type TTray,
 } from "./game";
 import type { TShapes } from "./mesh";
 import { PuzzleRenderer, type TCamera, type TColor } from "./renderer";
@@ -16,6 +17,19 @@ import {
 	type TCuts,
 	tracePiece,
 } from "./shapes";
+import {
+	addTray,
+	gatherAroundTrays,
+	nudgeIntoTray,
+	putInTray,
+	removeTray,
+	setTrayLinedUp,
+	setTrayWide,
+	TRAY_COLORS,
+	trayMetrics,
+	trayOf,
+} from "./trays";
+
 export interface TSceneColors {
 	board: string;
 	line: string;
@@ -27,15 +41,22 @@ export interface TSceneEvents {
 	onChange: (snapped: boolean) => void;
 	/** First time a stylus is used, after which fingers only move the view */
 	onPenDetected: () => void;
+	/** The camera moved. `visible` is in shares of the board, so 0–1 is on it */
+	onViewChange: (visible: TRect, isZoomedIn: boolean, camera: TCamera) => void;
+	/** Finds the tray whose button is at a spot in the window, if any */
+	findTrayButton: (clientX: number, clientY: number) => number | null;
+	/** A held piece came over a tray's button, or left it */
+	onTrayButtonHover: (trayId: number | null) => void;
 }
 
 /** Room left for the floating toolbars when fitting the table, in CSS px */
-export const VIEW_INSETS = { top: 64, right: 12, bottom: 76, left: 12 };
+export const VIEW_INSETS = { top: 76, right: 12, bottom: 84, left: 12 };
 
 /** Shape of the area left between the toolbars */
-export const viewAspect = (view: { width: number; height: number }) =>
-	(view.width - VIEW_INSETS.left - VIEW_INSETS.right) /
-	Math.max(1, view.height - VIEW_INSETS.top - VIEW_INSETS.bottom);
+export const viewAspect = (
+	view: { width: number; height: number },
+	{ top, right, bottom, left } = VIEW_INSETS,
+) => (view.width - left - right) / Math.max(1, view.height - top - bottom);
 
 /** Extra reach around a finger/pen when nothing is directly under it, in CSS px */
 const TOUCH_SLOP = { touch: 16, pen: 6, mouse: 0 } as Record<string, number>;
@@ -47,6 +68,10 @@ const EDGE_PAN_ZONE = 40;
 const EDGE_PAN_SPEED = 9;
 const FLASH_MS = 450;
 const MAX_DPR = 2;
+/** Past this many times the fitted size, only part of the table shows */
+const ZOOMED_IN = 1.15;
+/** How far to zoom in when jumping to a spot from the whole table */
+const JUMP_ZOOM = 2.5;
 /** Wait this long after opening before loading the detailed picture */
 const DETAIL_DELAY_MS = 150;
 
@@ -90,11 +115,19 @@ export class PuzzleScene {
 		line: [0.8, 0.8, 0.8, 1],
 		accent: [0, 0, 0, 1],
 	};
+	private readonly trayColors: TColor[];
 	private camera: TCamera = { x: 0, y: 0, scale: 1 };
 	private view = { width: 0, height: 0, dpr: 1 };
+	private insets = VIEW_INSETS;
 	private isFitted = true;
+	/** Where the view was before looking at a tray */
+	private returnTo: { camera: TCamera; isFitted: boolean } | null = null;
+	/** The tray whose button a held piece is over */
+	private buttonTray: TTray | null = null;
 	private gesture: TGesture | null = null;
 	private frame = 0;
+	/** The camera and view size last reported to `onViewChange` */
+	private reportedView = "";
 	private penSeen = false;
 	private penIsDown = false;
 	private lastPenAt = Number.NEGATIVE_INFINITY;
@@ -115,6 +148,7 @@ export class PuzzleScene {
 			.getContext("2d", { willReadFrequently: true });
 		if (!hitCtx) throw new Error("Canvas isn't supported here");
 		this.hitCtx = hitCtx;
+		this.trayColors = TRAY_COLORS.map(({ hex }) => this.parseColor(hex));
 
 		this.cuts = cutPieces(puzzle.grid, puzzle.seed);
 		this.renderer = new PuzzleRenderer(canvas, this.cuts, shapes, image, () =>
@@ -168,12 +202,109 @@ export class PuzzleScene {
 		this.requestDraw();
 	}
 
-	/** Heaps loose single pieces back into a pile. */
+	/** Heaps loose single pieces back into a pile, except for those in trays. */
 	gather() {
 		this.cancelDrag();
-		gatherPile(this.puzzle, viewAspect(this.view), seededRandom(Date.now()));
+		gatherAroundTrays(this.puzzle, this.aspect(), seededRandom(Date.now()));
 		this.events.onChange(false);
 		this.fitView();
+	}
+
+	addTray() {
+		this.cancelDrag();
+		addTray(this.puzzle, this.aspect());
+		this.handleTraysChanged();
+	}
+
+	updateTray(id: number, change: Partial<Pick<TTray, "name" | "color">>) {
+		const tray = this.findTray(id);
+		if (!tray) return;
+		Object.assign(tray, change);
+		this.events.onChange(false);
+		this.requestDraw();
+	}
+
+	setTrayWide(id: number, wide: boolean) {
+		const tray = this.findTray(id);
+		if (!tray) return;
+		this.cancelDrag();
+		setTrayWide(this.puzzle, tray, wide, this.aspect());
+		this.handleTraysChanged();
+	}
+
+	setTrayLinedUp(id: number, linedUp: boolean) {
+		const tray = this.findTray(id);
+		if (!tray) return;
+		this.cancelDrag();
+		setTrayLinedUp(this.puzzle, tray, linedUp);
+		this.events.onChange(false);
+		this.requestDraw();
+	}
+
+	/** Takes a tray away; its loose pieces go back in the pile. */
+	removeTray(id: number) {
+		const tray = this.findTray(id);
+		if (!tray) return;
+		this.cancelDrag();
+		removeTray(this.puzzle, tray, this.aspect(), seededRandom(Date.now()));
+		this.handleTraysChanged();
+	}
+
+	/** Fills the screen with a tray. */
+	showTray(id: number) {
+		const tray = this.findTray(id);
+		if (!tray) return;
+		if (!this.returnTo)
+			this.returnTo = { camera: { ...this.camera }, isFitted: this.isFitted };
+		const { top, right, bottom, left } = this.insets;
+		const { gap, label } = trayMetrics(this.puzzle.grid);
+		const width = this.view.width - left - right;
+		const height = this.view.height - top - bottom;
+		const scale = clamp(
+			Math.min(
+				width / (tray.width + gap),
+				height / (tray.height + label + gap),
+			),
+			this.fitScale(),
+			this.maxScale(),
+		);
+		this.camera = {
+			scale,
+			x: left + width / 2 - (tray.x + tray.width / 2) * scale,
+			y: top + height / 2 - (tray.y + (tray.height - label) / 2) * scale,
+		};
+		this.panBy(0, 0);
+		this.moveDragged();
+	}
+
+	/** Goes back to where the view was before `showTray`. */
+	leaveTray() {
+		const { returnTo } = this;
+		this.returnTo = null;
+		if (!returnTo || returnTo.isFitted) {
+			this.fitView();
+			return;
+		}
+		this.camera = returnTo.camera;
+		this.panBy(0, 0);
+		this.moveDragged();
+	}
+
+	/** Sets how much of the top of the screen the toolbars take up. */
+	setTopInset(top: number) {
+		if (top === this.insets.top) return;
+		this.insets = { ...VIEW_INSETS, top };
+		if (this.isFitted) this.fitView();
+	}
+
+	private findTray(id: number | null) {
+		return this.puzzle.trays.find((tray) => tray.id === id) ?? null;
+	}
+
+	private handleTraysChanged() {
+		this.events.onChange(false);
+		if (this.isFitted) this.fitView();
+		else this.panBy(0, 0);
 	}
 
 	/** Zooms so the whole table is visible. */
@@ -182,13 +313,15 @@ export class PuzzleScene {
 		const { width, height } = this.view;
 		if (!width || !height) return;
 		const scale = this.fitScale();
-		const { top, right, bottom, left } = VIEW_INSETS;
+		const { top, right, bottom, left } = this.insets;
 		this.camera = {
 			scale,
 			x: (left + width - right) / 2 - (table.x + table.width / 2) * scale,
 			y: (top + height - bottom) / 2 - (table.y + table.height / 2) * scale,
 		};
 		this.isFitted = true;
+		this.returnTo = null;
+		this.moveDragged();
 		this.requestDraw();
 	}
 
@@ -196,17 +329,59 @@ export class PuzzleScene {
 		this.zoomAt({ x: this.view.width / 2, y: this.view.height / 2 }, factor);
 	}
 
+	/** Puts a spot on the board, given in shares of its size, mid-screen. */
+	centerOn(u: number, v: number) {
+		const { camera, view, puzzle } = this;
+		if (!this.isZoomedIn()) {
+			camera.scale = Math.min(this.fitScale() * JUMP_ZOOM, this.maxScale());
+		}
+		camera.x = view.width / 2 - u * puzzle.grid.width * camera.scale;
+		camera.y = view.height / 2 - v * puzzle.grid.height * camera.scale;
+		this.panBy(0, 0);
+	}
+
 	// --- Camera ---------------------------------------------------------------
+
+	private aspect() {
+		return viewAspect(this.view, this.insets);
+	}
 
 	private fitScale() {
 		const { table } = this.puzzle;
-		const { top, right, bottom, left } = VIEW_INSETS;
+		const { top, right, bottom, left } = this.insets;
 		return Math.max(
 			0.01,
 			Math.min(
 				(this.view.width - left - right) / table.width,
 				(this.view.height - top - bottom) / table.height,
 			),
+		);
+	}
+
+	private maxScale() {
+		return Math.max(this.fitScale() * 2, 110 / cellSize(this.puzzle.grid).min);
+	}
+
+	private isZoomedIn() {
+		return this.camera.scale > this.fitScale() * ZOOMED_IN;
+	}
+
+	private reportView() {
+		const { camera, view, puzzle } = this;
+		const key = [camera.x, camera.y, camera.scale, view.width, view.height];
+		if (this.reportedView === key.join()) return;
+		this.reportedView = key.join();
+		const width = puzzle.grid.width * camera.scale;
+		const height = puzzle.grid.height * camera.scale;
+		this.events.onViewChange(
+			{
+				x: -camera.x / width,
+				y: -camera.y / height,
+				width: view.width / width,
+				height: view.height / height,
+			},
+			this.isZoomedIn(),
+			camera,
 		);
 	}
 
@@ -257,8 +432,7 @@ export class PuzzleScene {
 	private zoomAt(point: TPoint, factor: number) {
 		const { camera } = this;
 		const fit = this.fitScale();
-		const max = Math.max(fit * 2, 110 / cellSize(this.puzzle.grid).min);
-		const scale = clamp(camera.scale * factor, fit * 0.8, max);
+		const scale = clamp(camera.scale * factor, fit * 0.8, this.maxScale());
 		const anchor = this.toWorld(point);
 		camera.scale = scale;
 		camera.x = point.x - anchor.x * scale;
@@ -433,6 +607,9 @@ export class PuzzleScene {
 		} else {
 			gesture.point = point;
 			this.moveDragged();
+			this.setButtonTray(
+				this.findTray(this.events.findTrayButton(e.clientX, e.clientY)),
+			);
 		}
 	};
 
@@ -454,7 +631,12 @@ export class PuzzleScene {
 		if (gesture?.pointerId !== e.pointerId) return;
 		this.gesture = null;
 		this.canvas.style.cursor = "default";
-		if (gesture.kind === "drag") this.drop(gesture.group);
+		if (gesture.kind === "drag") {
+			const tray = this.buttonTray;
+			this.setButtonTray(null);
+			if (tray) this.dropOnButton(gesture.group, tray);
+			else this.drop(gesture.group);
+		}
 	};
 
 	private handleWheel = (e: WheelEvent) => {
@@ -497,6 +679,20 @@ export class PuzzleScene {
 		if (gesture?.kind !== "drag") return;
 		Object.assign(gesture.group, gesture.origin);
 		this.gesture = null;
+		this.setButtonTray(null);
+		this.requestDraw();
+	}
+
+	private setButtonTray(tray: TTray | null) {
+		if (tray === this.buttonTray) return;
+		this.buttonTray = tray;
+		this.events.onTrayButtonHover(tray?.id ?? null);
+	}
+
+	/** Puts a group in a tray that may well be off screen. */
+	private dropOnButton(group: TGroup, tray: TTray) {
+		putInTray(this.puzzle, group, tray);
+		this.events.onChange(false);
 		this.requestDraw();
 	}
 
@@ -508,6 +704,8 @@ export class PuzzleScene {
 		const snapped = settleGroup(this.puzzle, group, tolerance);
 		if (snapped) {
 			this.flashes.push({ group, pieces, startedAt: performance.now() });
+		} else {
+			nudgeIntoTray(this.puzzle, group);
 		}
 		this.events.onChange(snapped);
 
@@ -517,7 +715,8 @@ export class PuzzleScene {
 	/** Scrolls the view while a piece is held against the edge of the screen. */
 	private edgePan() {
 		const { gesture, view } = this;
-		if (gesture?.kind !== "drag") return;
+		// Buttons sit along the edge, so aiming for one mustn't scroll
+		if (gesture?.kind !== "drag" || this.buttonTray) return;
 		const { x, y } = gesture.point;
 		const push = (value: number, size: number) =>
 			clamp((EDGE_PAN_ZONE - value) / EDGE_PAN_ZONE, 0, 1) -
@@ -574,6 +773,7 @@ export class PuzzleScene {
 		const { gesture, puzzle } = this;
 		const held = gesture?.kind === "drag" ? gesture.group : null;
 		const { min } = cellSize(puzzle.grid);
+		const target = this.buttonTray ?? (held && trayOf(puzzle, held));
 		this.flashes = this.flashes.filter(
 			({ startedAt }) => now - startedAt < FLASH_MS,
 		);
@@ -590,6 +790,11 @@ export class PuzzleScene {
 				...this.colors,
 				camera: this.camera,
 				dpr: this.view.dpr,
+				trays: puzzle.trays.map((tray) => ({
+					rect: tray,
+					color: this.trayColors[tray.color],
+					isTarget: tray === target,
+				})),
 				// A brief outline confirms a connection
 				flashes: this.flashes.map(({ group, pieces, startedAt }) => ({
 					pieces,
@@ -599,6 +804,7 @@ export class PuzzleScene {
 				})),
 			},
 		);
+		this.reportView();
 		// Edge panning keeps itself going
 		if (this.flashes.length) this.requestDraw();
 	}

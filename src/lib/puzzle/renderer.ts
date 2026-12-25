@@ -1,3 +1,4 @@
+import type { TRect } from "./game";
 import { bevelWidth, OUTLINE_UNITS, type TShapes } from "./mesh";
 import { cellSize, type TCuts } from "./shapes";
 
@@ -26,6 +27,8 @@ export interface TRenderView {
 	board: TColor;
 	line: TColor;
 	accent: TColor;
+	/** Boxes on the table, beneath the pieces */
+	trays: { rect: TRect; color: TColor; isTarget: boolean }[];
 	/** Outlines to draw on top */
 	flashes: { pieces: number[]; x: number; y: number; alpha: number }[];
 }
@@ -149,6 +152,8 @@ const UNIFORMS = [
 
 const FLASH_WIDTH_PX = 3;
 const BORDER_PX = 2;
+/** For the tray a held piece would go in */
+const TARGET_BORDER_PX = 4;
 const BEVEL_STRENGTH = 0.38;
 /** What's sent per piece each frame: its number, x, y, lift, place, flash */
 const INSTANCE_FIELDS = 6;
@@ -267,8 +272,15 @@ export class PuzzleRenderer {
 		gl.viewport(0, 0, canvas.width, canvas.height);
 		gl.clearColor(0, 0, 0, 0);
 		gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-		this.fillBoard(view, BORDER_PX * dpr, view.line);
-		this.fillBoard(view, 0, view.board);
+		for (const { rect, color, isTarget } of view.trays) {
+			const [r, g, b] = color;
+			const border = (isTarget ? TARGET_BORDER_PX : BORDER_PX) * dpr;
+			this.fillRect(view, rect, border, [r, g, b, isTarget ? 1 : 0.7]);
+			this.fillRect(view, rect, 0, [r, g, b, isTarget ? 0.4 : 0.2]);
+		}
+		const board = { x: 0, y: 0, ...cuts.grid };
+		this.fillRect(view, board, BORDER_PX * dpr, view.line);
+		this.fillRect(view, board, 0, view.board);
 
 		const wanted = DETAIL.findIndex(({ maxPx }) => cellPixels <= maxPx);
 		const level = Math.min(wanted, this.shapes.length - 1);
@@ -409,21 +421,22 @@ export class PuzzleRenderer {
 		gl.vertexAttribPointer(2, 1, gl.FLOAT, false, INSTANCE_BYTES, from + 20);
 	}
 
-	/** Fills the board's rectangle, grown by `margin` canvas pixels. */
-	private fillBoard(
+	/** Fills an area of the table, grown by `margin` canvas pixels. */
+	private fillRect(
 		{ camera, dpr }: TRenderView,
+		{ x, y, width, height }: TRect,
 		margin: number,
 		[r, g, b, a]: TColor,
 	) {
 		const { gl } = this;
 		const canvas = this.canvas;
-		const cuts = this.cuts;
-		const { width, height } = cuts.grid;
-		const left = Math.round(camera.x * dpr - margin);
-		const top = Math.round(camera.y * dpr - margin);
 		const scale = camera.scale * dpr;
-		const right = Math.round(camera.x * dpr + width * scale + margin);
-		const bottom = Math.round(camera.y * dpr + height * scale + margin);
+		const fromLeft = camera.x * dpr + x * scale;
+		const fromTop = camera.y * dpr + y * scale;
+		const left = Math.round(fromLeft - margin);
+		const top = Math.round(fromTop - margin);
+		const right = Math.round(fromLeft + width * scale + margin);
+		const bottom = Math.round(fromTop + height * scale + margin);
 		gl.enable(gl.SCISSOR_TEST);
 		gl.scissor(left, canvas.height - bottom, right - left, bottom - top);
 		gl.clearColor(r * a, g * a, b * a, a);
