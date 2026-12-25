@@ -275,8 +275,9 @@ export class PuzzleRenderer {
 		for (const { rect, color, isTarget } of view.trays) {
 			const [r, g, b] = color;
 			const border = (isTarget ? TARGET_BORDER_PX : BORDER_PX) * dpr;
-			this.fillRect(view, rect, border, [r, g, b, isTarget ? 1 : 0.7]);
-			this.fillRect(view, rect, 0, [r, g, b, isTarget ? 0.4 : 0.2]);
+			this.fillRect(view, rect, border, color);
+			this.fillRect(view, rect, 0, view.board);
+			this.fillRect(view, rect, 0, [r, g, b, isTarget ? 0.4 : 0.12]);
 		}
 		const board = { x: 0, y: 0, ...cuts.grid };
 		this.fillRect(view, board, BORDER_PX * dpr, view.line);

@@ -42,7 +42,8 @@ import {
 	DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu";
 import { Spinner } from "#/components/ui/spinner";
-import { useArtTheme } from "#/hooks/useArtTheme";
+import { usePuzzleTheme } from "#/hooks/usePuzzleTheme";
+import { useTheme } from "#/hooks/useTheme";
 import {
 	countJoined,
 	createPuzzle,
@@ -74,8 +75,8 @@ import { placeTrayLabels, TrayLabels, type TTrayInfo } from "./TrayLabels";
 /** Writing thousands of pieces takes a while, so quick moves share one save */
 const SAVE_DELAY_MS = 400;
 
-const FLOATING =
-	"pointer-events-auto rounded-full bg-(--art-well)/90 text-(--sea-ink) shadow-md";
+const CONTROL =
+	"pointer-events-auto flex h-11 min-w-11 cursor-pointer items-center justify-center gap-2 rounded-lg border border-(--puzzle-line) bg-(--puzzle-control) text-sm font-semibold text-(--sea-ink) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--ring)";
 
 function formatDuration(ms: number) {
 	const seconds = Math.floor(ms / 1000);
@@ -131,12 +132,13 @@ function ToolButton({
 			aria-label={`${label}: ${description}`}
 			title={description}
 			className={cn(
-				FLOATING,
-				"flex h-13 min-w-13 cursor-pointer items-center justify-center gap-2.5 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--ring) md:pr-5 md:pl-4",
-				pressed && "bg-(--primary) text-(--primary-foreground)",
+				CONTROL,
+				"md:px-3.5",
+				pressed &&
+					"border-(--tile-solid-bg) bg-(--tile-solid-bg) text-(--tile-solid-ink)",
 			)}
 		>
-			<Icon className="size-5" aria-hidden />
+			<Icon className="size-4.5" aria-hidden />
 			<span className="hidden md:inline">{label}</span>
 		</button>
 	);
@@ -174,7 +176,8 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 	const trayLabelsRef = useRef<HTMLDivElement>(null);
 	const cameraRef = useRef<TCamera>({ x: 0, y: 0, scale: 1 });
 	const frameRef = useRef<HTMLSpanElement>(null);
-	const { well } = useArtTheme(image.color);
+	const { theme } = useTheme();
+	usePuzzleTheme();
 	const fullscreen = useFullscreen();
 
 	useEffect(() => {
@@ -320,14 +323,17 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 		};
 	}, []);
 
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the colours depend on the theme
 	useEffect(() => {
-		if (status !== "ready") return;
+		const canvas = canvasRef.current;
+		if (status !== "ready" || !canvas) return;
+		const styles = getComputedStyle(canvas);
 		sceneRef.current?.setColors({
-			board: well,
-			line: "rgba(255, 252, 239, 0.35)",
-			accent: "#faedcd",
+			board: styles.getPropertyValue("--puzzle-board"),
+			line: styles.getPropertyValue("--puzzle-line"),
+			accent: styles.getPropertyValue("--puzzle-flash"),
 		});
-	}, [status, well]);
+	}, [status, theme]);
 
 	// Labels follow the camera outside React, so new or moved ones need placing
 	useLayoutEffect(() => {
@@ -340,8 +346,14 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 		const bar = trayBarRef.current;
 		if (!hasTrays || !bar) return;
 		const observer = new ResizeObserver(() => {
-			const { bottom } = bar.getBoundingClientRect();
-			sceneRef.current?.setTopInset(Math.max(VIEW_INSETS.top, bottom + 4));
+			// Beside the picture where there's room, and otherwise in rows above it
+			const isBeside = matchMedia("(min-width: 48rem)").matches;
+			const { bottom } = VIEW_INSETS;
+			sceneRef.current?.setBottomInset(
+				isBeside
+					? Math.max(bottom, bar.offsetHeight + 16)
+					: bottom + bar.offsetHeight,
+			);
 			// Only takes touches between its buttons when it needs them to scroll
 			const scrolls = bar.scrollHeight > bar.clientHeight;
 			bar.style.pointerEvents = scrolls ? "auto" : "";
@@ -349,7 +361,7 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 		observer.observe(bar);
 		return () => {
 			observer.disconnect();
-			sceneRef.current?.setTopInset(VIEW_INSETS.top);
+			sceneRef.current?.setBottomInset(VIEW_INSETS.bottom);
 		};
 	}, [hasTrays]);
 
@@ -376,7 +388,7 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 	};
 
 	return (
-		<main className="fixed inset-0 z-40 h-dvh touch-none overflow-hidden bg-(--art-ground) text-(--sea-ink) select-none">
+		<main className="fixed inset-0 z-40 h-dvh touch-none overflow-hidden bg-(--puzzle-table) text-(--sea-ink) select-none">
 			<h1 className="sr-only">{image.title} puzzle</h1>
 			<canvas
 				ref={canvasRef}
@@ -404,67 +416,79 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 			)}
 
 			<div className="pointer-events-none absolute inset-0 flex flex-col justify-between pt-[max(0.75rem,env(safe-area-inset-top))] pr-[max(0.75rem,env(safe-area-inset-right))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))]">
-				<div className="flex flex-wrap items-start gap-3">
-					<Link
-						to="/puzzle"
-						search={{ art: image.id }}
-						aria-label="Back to puzzles"
-						className={cn(
-							FLOATING,
-							"grid size-13 place-items-center text-(--sea-ink)! focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--ring)",
-						)}
-					>
-						<ArrowLeft className="size-5" aria-hidden />
-					</Link>
-					{status === "ready" && (
-						<AddTrayButton onAdd={() => sceneRef.current?.addTray()} />
-					)}
-					{hasTrays && (
-						<TrayBar
-							ref={trayBarRef}
-							trays={trays}
-							shownId={shownTray}
-							hoveredId={hoveredTray}
-							onToggle={(id) => {
-								if (id === shownTray) sceneRef.current?.leaveTray();
-								else sceneRef.current?.showTray(id);
-								setShownTray(id === shownTray ? null : id);
-							}}
-							onEdit={setEditedTray}
-						/>
-					)}
-					<div className="ml-auto flex flex-col items-end gap-2 lg:order-last">
-						<div className="flex gap-2">
-							<p
-								className={cn(
-									FLOATING,
-									"m-0 flex h-13 items-center gap-3 px-5 text-sm font-semibold whitespace-nowrap tabular-nums",
-								)}
-							>
-								<span
-									aria-hidden
-									className="hidden h-1.5 w-24 overflow-hidden rounded-full bg-white/25 sm:block"
-								>
-									<span
-										className="block h-full rounded-full bg-(--primary)"
-										style={{
-											width: `${(progress.joined / progress.total) * 100}%`,
-										}}
-									/>
-								</span>
-								{progress.joined.toLocaleString()} of{" "}
-								{progress.total.toLocaleString()}
-								<span className="sr-only"> pieces joined</span>
-							</p>
+				<div className="flex flex-col gap-2">
+					<div className="flex flex-wrap items-center gap-1.5 md:gap-2">
+						<Link
+							to="/puzzle"
+							search={{ art: image.id }}
+							aria-label="All puzzles"
+							className={cn(
+								CONTROL,
+								"text-(--sea-ink)! no-underline md:px-3.5",
+							)}
+						>
+							<ArrowLeft className="size-4.5" aria-hidden />
+							<span className="hidden md:inline">All puzzles</span>
+						</Link>
+						<p className="m-0 mx-auto rounded-lg bg-(--puzzle-table)/85 px-1.5 py-1 text-sm font-bold whitespace-nowrap tabular-nums md:px-3 md:text-base">
+							{progress.joined.toLocaleString()} of{" "}
+							{progress.total.toLocaleString()}
+							<span className="sr-only md:not-sr-only"> pieces</span>
+						</p>
+						<div
+							role="toolbar"
+							aria-label="Puzzle tools"
+							className="flex gap-1.5 md:gap-2"
+						>
+							{penSeen && (
+								<ToolButton
+									icon={Hand}
+									label="Fingers"
+									description="Move pieces with fingers"
+									pressed={fingersMove}
+									onClick={() => {
+										if (sceneRef.current) {
+											sceneRef.current.fingersMovePieces = !fingersMove;
+										}
+										setFingersMove(!fingersMove);
+									}}
+								/>
+							)}
+							<ToolButton
+								icon={SquareDashed}
+								label="Edges"
+								description="Edge pieces only"
+								pressed={edgesOnly}
+								onClick={() => {
+									sceneRef.current?.setEdgesOnly(!edgesOnly);
+									setEdgesOnly(!edgesOnly);
+								}}
+							/>
+							<ToolButton
+								icon={Layers}
+								label="Gather"
+								description={
+									hasTrays
+										? "Gather loose pieces into the pile, except those in trays"
+										: "Gather loose pieces into the pile"
+								}
+								onClick={() => {
+									sceneRef.current?.gather();
+									setShownTray(null);
+								}}
+							/>
+							<ToolButton
+								icon={Expand}
+								label="Fit"
+								description="Fit to screen"
+								onClick={() => {
+									sceneRef.current?.fitView();
+									setShownTray(null);
+								}}
+							/>
 							<DropdownMenu>
-								<DropdownMenuTrigger
-									aria-label="More"
-									className={cn(
-										FLOATING,
-										"grid size-13 cursor-pointer place-items-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--ring)",
-									)}
-								>
-									<Ellipsis className="size-5" aria-hidden />
+								<DropdownMenuTrigger aria-label="More" className={CONTROL}>
+									<Ellipsis className="size-4.5" aria-hidden />
 								</DropdownMenuTrigger>
 								<DropdownMenuContent align="end">
 									<DropdownMenuItem
@@ -510,16 +534,16 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 								</DropdownMenuContent>
 							</DropdownMenu>
 						</div>
-						{saveFailed && (
-							<p
-								role="alert"
-								className="pointer-events-auto m-0 max-w-60 rounded-lg border border-(--danger-line) bg-(--background) px-3 py-2 text-xs"
-							>
-								This browser won't store your progress, so it'll be lost when
-								you leave.
-							</p>
-						)}
 					</div>
+					{saveFailed && (
+						<p
+							role="alert"
+							className="pointer-events-auto m-0 ml-auto max-w-60 rounded-lg border border-(--danger-line) bg-(--background) px-3 py-2 text-xs"
+						>
+							This browser won't store your progress, so it'll be lost when you
+							leave.
+						</p>
+					)}
 				</div>
 
 				<div className="flex flex-col items-center gap-3">
@@ -532,7 +556,8 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 								Solved!
 							</p>
 							<p className="mt-1 mb-3 text-sm text-(--sea-ink-soft)">
-								{progress.total} pieces in {formatDuration(completedMs)}
+								{progress.total.toLocaleString()} pieces in{" "}
+								{formatDuration(completedMs)}
 							</p>
 							<div className="flex justify-center gap-2">
 								<Button
@@ -553,67 +578,32 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 							</div>
 						</div>
 					)}
-					<div className="flex w-full flex-wrap items-end gap-3">
+					<div className="flex w-full flex-wrap items-end gap-3 md:flex-nowrap">
+						{hasTrays && (
+							<TrayBar
+								ref={trayBarRef}
+								trays={trays}
+								shownId={shownTray}
+								hoveredId={hoveredTray}
+								onToggle={(id) => {
+									if (id === shownTray) sceneRef.current?.leaveTray();
+									else sceneRef.current?.showTray(id);
+									setShownTray(id === shownTray ? null : id);
+								}}
+								onEdit={setEditedTray}
+							/>
+						)}
+						{status === "ready" && (
+							<AddTrayButton onAdd={() => sceneRef.current?.addTray()} />
+						)}
 						{/* Hidden rather than removed, so its outline stays up to date */}
-						<div className={cn("p-1", !showPicture && "hidden")}>
+						<div className={cn("ml-auto", !showPicture && "hidden")}>
 							<PictureMap
 								image={image}
 								frameRef={frameRef}
 								isZoomedIn={isZoomedIn}
 								onMoveTo={(u, v) => {
 									sceneRef.current?.centerOn(u, v);
-									setShownTray(null);
-								}}
-							/>
-						</div>
-						<div
-							role="toolbar"
-							aria-label="Puzzle tools"
-							className="ml-auto flex gap-2"
-						>
-							{penSeen && (
-								<ToolButton
-									icon={Hand}
-									label="Fingers"
-									description="Move pieces with fingers"
-									pressed={fingersMove}
-									onClick={() => {
-										if (sceneRef.current) {
-											sceneRef.current.fingersMovePieces = !fingersMove;
-										}
-										setFingersMove(!fingersMove);
-									}}
-								/>
-							)}
-							<ToolButton
-								icon={SquareDashed}
-								label="Edges"
-								description="Edge pieces only"
-								pressed={edgesOnly}
-								onClick={() => {
-									sceneRef.current?.setEdgesOnly(!edgesOnly);
-									setEdgesOnly(!edgesOnly);
-								}}
-							/>
-							<ToolButton
-								icon={Layers}
-								label="Gather"
-								description={
-									hasTrays
-										? "Gather loose pieces into the pile, except those in trays"
-										: "Gather loose pieces into the pile"
-								}
-								onClick={() => {
-									sceneRef.current?.gather();
-									setShownTray(null);
-								}}
-							/>
-							<ToolButton
-								icon={Expand}
-								label="Fit"
-								description="Fit to screen"
-								onClick={() => {
-									sceneRef.current?.fitView();
 									setShownTray(null);
 								}}
 							/>
