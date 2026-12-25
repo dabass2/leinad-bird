@@ -57,7 +57,7 @@ export interface TSceneEvents {
 }
 
 /** Room left for the floating toolbars when fitting the table, in CSS px */
-export const VIEW_INSETS = { top: 76, right: 12, bottom: 84, left: 12 };
+export const VIEW_INSETS = { top: 68, right: 12, bottom: 84, left: 12 };
 
 /** Shape of the area left between the toolbars */
 export const viewAspect = (
@@ -299,10 +299,10 @@ export class PuzzleScene {
 		this.moveDragged();
 	}
 
-	/** Sets how much of the top of the screen the toolbars take up. */
-	setTopInset(top: number) {
-		if (top === this.insets.top) return;
-		this.insets = { ...VIEW_INSETS, top };
+	/** Sets how much of the bottom of the screen the toolbars take up. */
+	setBottomInset(bottom: number) {
+		if (bottom === this.insets.bottom) return;
+		this.insets = { ...VIEW_INSETS, bottom };
 		if (this.isFitted) this.fitView();
 	}
 

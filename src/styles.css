@@ -625,45 +625,38 @@ a {
   display: none;
 }
 
-/* Puzzle pages take their colour from the painting, in both themes. Set on
-   <body> by useArtTheme, along with the --art-* colours, so that the site
-   header and portaled dialogs pick it up too. */
-.puzzle-art {
-  --sea-ink: #fffcef;
-  --sea-ink-soft: #ece7d3;
-  --bg-base: var(--art-ground);
-  --header-bg: var(--art-ground);
-  --surface: var(--art-well);
-  --surface-strong: var(--art-well);
-  --line: rgba(255, 252, 239, 0.22);
-  --chip-bg: rgba(255, 252, 239, 0.12);
-  --chip-line: rgba(255, 252, 239, 0.28);
-  --chip-shadow: none;
-  --inset-glint: transparent;
-  --link-bg-hover: rgba(255, 252, 239, 0.12);
-  --link-hover: #faedcd;
-  --lagoon-deep: #faedcd;
-  --game-p1: #faedcd;
-
-  --background: var(--art-well);
-  --foreground: #fffcef;
-  --popover: var(--art-well);
-  --popover-foreground: #fffcef;
-  --primary: #faedcd;
+/* Puzzle pages are plain, so that the paintings stand out. Set on <body> by
+   usePuzzleTheme. */
+.puzzle-page {
+  --bg-base: #ffffff;
+  --header-bg: rgba(255, 255, 255, 0.88);
+  --muted-foreground: #5d5c55;
   --primary-foreground: #20201d;
-  --accent: rgba(255, 252, 239, 0.14);
-  --accent-foreground: #fffcef;
-  --muted: rgba(255, 252, 239, 0.14);
-  --muted-foreground: #ece7d3;
-  --border: rgba(255, 252, 239, 0.28);
-  --input: rgba(255, 252, 239, 0.4);
-  --ring: #faedcd;
+  --input: #c9cac1;
+  --ring: #20201d;
+
+  --puzzle-panel: #f2f2ef;
+  --puzzle-table: #ecece8;
+  --puzzle-board: #f9f9f7;
+  --puzzle-line: #c6c6be;
+  --puzzle-control: #ffffff;
+  --puzzle-flash: #20201d;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .puzzle-art-fades {
-    transition: background-color 400ms ease;
-  }
+.dark .puzzle-page {
+  --bg-base: #191812;
+  --header-bg: rgba(25, 24, 18, 0.84);
+  --muted-foreground: #b5af9b;
+  --primary-foreground: #1f1e18;
+  --input: #46423a;
+  --ring: #faedcd;
+
+  --puzzle-panel: #24231c;
+  --puzzle-table: #191812;
+  --puzzle-board: #2c2a22;
+  --puzzle-line: #4a463a;
+  --puzzle-control: #2a2820;
+  --puzzle-flash: #faedcd;
 }
 
 /* A puzzle takes over the whole screen, so the site chrome goes away and the

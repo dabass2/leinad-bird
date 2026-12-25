@@ -1,9 +1,11 @@
 import { cellSize, gridFor, seededRandom, type TGrid } from "./shapes";
 
 export const PIECE_COUNTS = [
-	12, 24, 48, 96, 180, 300, 500, 1000, 2000, 3000, 5000,
+	12, 24, 48, 100, 180, 300, 500, 1000, 2000, 3000, 5000,
 ] as const;
-export const DEFAULT_PIECE_COUNT = 24;
+/** Offered up front; the rest are in a dropdown */
+export const MAIN_PIECE_COUNTS: readonly number[] = [100, 500, 1000];
+export const DEFAULT_PIECE_COUNT = 100;
 
 export interface TRect {
 	x: number;

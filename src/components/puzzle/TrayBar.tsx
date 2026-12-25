@@ -1,11 +1,11 @@
-import { Inbox, Pencil } from "lucide-react";
+import { Pencil, Plus } from "lucide-react";
 import { type RefObject, useEffect } from "react";
 import { TRAY_COLORS } from "#/lib/puzzle/trays";
 import { cn } from "#/lib/utils";
 import type { TTrayInfo } from "./TrayLabels";
 
 const BUTTON =
-	"pointer-events-auto cursor-pointer rounded-full bg-(--art-well)/90 text-(--sea-ink) shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--ring)";
+	"pointer-events-auto cursor-pointer rounded-lg border border-(--puzzle-line) bg-(--puzzle-control) text-(--sea-ink) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--ring)";
 
 export function AddTrayButton({ onAdd }: { onAdd: () => void }) {
 	const description = "Add a tray to sort pieces into";
@@ -13,15 +13,15 @@ export function AddTrayButton({ onAdd }: { onAdd: () => void }) {
 		<button
 			type="button"
 			onClick={onAdd}
-			aria-label={`Add tray: ${description}`}
+			aria-label={`Tray: ${description}`}
 			title={description}
 			className={cn(
 				BUTTON,
-				"flex h-13 min-w-13 items-center justify-center gap-2.5 text-sm font-semibold md:pr-5 md:pl-4",
+				"flex h-11 items-center gap-2 border-dashed border-muted-foreground bg-(--puzzle-table) pr-3.5 pl-3 text-sm font-semibold",
 			)}
 		>
-			<Inbox className="size-5" aria-hidden />
-			<span className="hidden md:inline">Add tray</span>
+			<Plus className="size-4.5" aria-hidden />
+			Tray
 		</button>
 	);
 }
@@ -64,7 +64,7 @@ export function TrayBar({
 			ref={ref}
 			role="toolbar"
 			aria-label="Trays"
-			className="order-last -m-2 flex max-h-34 w-[calc(100%+1rem)] touch-pan-y scroll-py-5 flex-wrap gap-2 overflow-y-auto overscroll-contain p-2 [scrollbar-width:none] md:max-h-39 lg:order-none lg:w-auto lg:flex-1"
+			className="-m-2 flex max-h-34 w-[calc(100%+1rem)] touch-pan-y scroll-py-5 flex-wrap gap-2 overflow-y-auto overscroll-contain p-2 [scrollbar-width:none] md:w-auto md:min-w-0 md:shrink"
 		>
 			{trays.map(({ id, name, color, count }) => {
 				const isShown = id === shownId;
@@ -73,7 +73,7 @@ export function TrayBar({
 						key={id}
 						data-tray-button={id}
 						className={cn(
-							"pointer-events-auto flex rounded-full motion-safe:transition-transform",
+							"pointer-events-auto flex rounded-lg motion-safe:transition-transform",
 							id === hoveredId && "scale-110 ring-4 ring-(--primary)",
 						)}
 					>
@@ -85,9 +85,9 @@ export function TrayBar({
 							onClick={() => onToggle(id)}
 							className={cn(
 								BUTTON,
-								"flex h-11 items-center gap-2 px-3.5 text-sm font-semibold md:h-13 md:px-4",
+								"flex h-11 items-center gap-2 px-3.5 text-sm font-semibold",
 								isShown &&
-									"rounded-r-none bg-(--primary) text-(--primary-foreground)",
+									"rounded-r-none border-(--tile-solid-bg) bg-(--tile-solid-bg) text-(--tile-solid-ink)",
 							)}
 						>
 							<span
@@ -108,7 +108,7 @@ export function TrayBar({
 								onClick={() => onEdit(id)}
 								className={cn(
 									BUTTON,
-									"grid h-11 w-12 place-items-center rounded-l-none md:h-13",
+									"grid h-11 w-12 place-items-center rounded-l-none border-l-0",
 								)}
 							>
 								<Pencil className="size-4" aria-hidden />

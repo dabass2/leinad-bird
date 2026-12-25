@@ -50,11 +50,20 @@ describe("cutting", () => {
 				const grid = gridFor(count, image.width, image.height);
 				const { w, h } = cellSize(grid);
 				const total = grid.cols * grid.rows;
-				if (count <= 1000) expect(total).toBe(count);
-				else expect(Math.abs(total / count - 1)).toBeLessThan(0.02);
+				expect(Math.abs(total / count - 1)).toBeLessThan(0.05);
 				expect(Math.max(w / h, h / w)).toBeLessThan(1.5);
 			}
 		}
+	});
+
+	it("only strays from the requested number to avoid stretched pieces", () => {
+		const totalFor = (count: number, width: number, height: number) => {
+			const { cols, rows } = gridFor(count, width, height);
+			return cols * rows;
+		};
+		expect(totalFor(100, 1600, 1200)).toBe(100);
+		expect(totalFor(1000, 1600, 1200)).toBe(1000);
+		expect(totalFor(100, 1600, 872)).toBe(98);
 	});
 
 	it("gives neighbours the same shared edge, and closes every outline", () => {

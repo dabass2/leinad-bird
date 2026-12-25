@@ -45,7 +45,7 @@ export function PictureMap({
 				width: `min(var(--map-w), calc(var(--map-h) * ${ratio}))`,
 			}}
 			className={cn(
-				"pointer-events-auto relative shrink-0 overflow-hidden bg-(--art-well) shadow-lg ring-4 ring-(--art-well) motion-safe:transition-[width] motion-safe:duration-200",
+				"pointer-events-auto relative shrink-0 overflow-hidden rounded-lg border border-(--puzzle-line) bg-(--puzzle-control) shadow-sm motion-safe:transition-[width] motion-safe:duration-200",
 				isLarge
 					? "[--map-h:min(50dvh,440px)] [--map-w:min(calc(100vw-2.5rem),560px)]"
 					: isMap
@@ -88,7 +88,7 @@ export function PictureMap({
 				)}
 			>
 				{(isMap || isLarge) && (
-					<span className="m-1 grid size-7 place-items-center rounded-full bg-(--art-well)">
+					<span className="m-1 grid size-7 place-items-center rounded-full bg-(--puzzle-control)">
 						<Icon className="size-3.5" aria-hidden />
 					</span>
 				)}

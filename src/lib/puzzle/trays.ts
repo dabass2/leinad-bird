@@ -20,7 +20,7 @@ export const TRAY_COLORS = [
 	{ name: "Violet", hex: "#b9a2f0" },
 	{ name: "Pink", hex: "#f2a0c4" },
 	{ name: "Teal", hex: "#6fd0c0" },
-	{ name: "White", hex: "#f1ede2" },
+	{ name: "Grey", hex: "#a3a39a" },
 ] as const;
 
 /** Space between laid out pieces, in cells. Tabs need about 0.3 on each side */

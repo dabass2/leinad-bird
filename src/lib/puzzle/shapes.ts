@@ -41,25 +41,27 @@ export function seededRandom(seed: number) {
 
 /** Past this many, a few pieces more or less matter less than square ones */
 const EXACT_COUNT_LIMIT = 1000;
+/** Pieces longer than this look stretched, so then the count gives way too */
+const MAX_STRETCH = 1.5;
 
 /**
  * Splits the picture into about `count` pieces, as close to square as possible.
- * Up to 1,000 there are exactly that many; big puzzles can be slightly off, as
- * boxed ones are.
+ * Up to 1,000 there are exactly that many if it suits the picture. Otherwise it
+ * can be slightly off, as with boxed puzzles.
  */
 export function gridFor(count: number, width: number, height: number): TGrid {
-	if (count > EXACT_COUNT_LIMIT) {
-		const cols = Math.round(Math.sqrt((count * width) / height));
-		return { cols, rows: Math.round(count / cols), width, height };
-	}
 	let best = { cols: count, rows: 1, skew: Number.POSITIVE_INFINITY };
-	for (let cols = 1; cols <= count; cols++) {
+	for (let cols = 1; cols <= count && count <= EXACT_COUNT_LIMIT; cols++) {
 		if (count % cols) continue;
 		const rows = count / cols;
 		const skew = Math.abs(Math.log(width / cols / (height / rows)));
 		if (skew < best.skew) best = { cols, rows, skew };
 	}
-	return { cols: best.cols, rows: best.rows, width, height };
+	if (best.skew < Math.log(MAX_STRETCH)) {
+		return { cols: best.cols, rows: best.rows, width, height };
+	}
+	const cols = Math.round(Math.sqrt((count * width) / height));
+	return { cols, rows: Math.round(count / cols), width, height };
 }
 
 export function cellSize({ cols, rows, width, height }: TGrid) {
