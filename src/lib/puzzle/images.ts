@@ -13,8 +13,6 @@ export interface TPuzzleImage {
 	/** Pixel size of the full image; saved progress is in these units */
 	width: number;
 	height: number;
-	/** Deep colour from the painting that the page and table take on */
-	color: string;
 }
 
 /** Scans too small to offer a detailed version */
@@ -42,7 +40,6 @@ const image = (
 	metId: number,
 	width: number,
 	height: number,
-	color: string,
 ): TPuzzleImage => ({
 	id,
 	title,
@@ -51,7 +48,6 @@ const image = (
 	metId,
 	width,
 	height,
-	color,
 });
 
 export const PUZZLE_IMAGES: TPuzzleImage[] = [
@@ -63,7 +59,6 @@ export const PUZZLE_IMAGES: TPuzzleImage[] = [
 		45434,
 		1600,
 		1064,
-		"#1b3a5c",
 	),
 	image(
 		"wheat-field",
@@ -73,7 +68,6 @@ export const PUZZLE_IMAGES: TPuzzleImage[] = [
 		436535,
 		1600,
 		1266,
-		"#3f4a24",
 	),
 	image(
 		"sainte-adresse",
@@ -83,7 +77,6 @@ export const PUZZLE_IMAGES: TPuzzleImage[] = [
 		437133,
 		1600,
 		1208,
-		"#1d4a5a",
 	),
 	image(
 		"harvesters",
@@ -93,7 +86,6 @@ export const PUZZLE_IMAGES: TPuzzleImage[] = [
 		435809,
 		1600,
 		1179,
-		"#5c3d14",
 	),
 	image(
 		"venice",
@@ -103,18 +95,8 @@ export const PUZZLE_IMAGES: TPuzzleImage[] = [
 		437853,
 		1600,
 		1193,
-		"#2a5273",
 	),
-	image(
-		"irises",
-		"Irises",
-		"Vincent van Gogh",
-		"1890",
-		436528,
-		1600,
-		1269,
-		"#24503e",
-	),
+	image("irises", "Irises", "Vincent van Gogh", "1890", 436528, 1600, 1269),
 	image(
 		"matterhorn",
 		"Sunrise on the Matterhorn",
@@ -123,18 +105,8 @@ export const PUZZLE_IMAGES: TPuzzleImage[] = [
 		10158,
 		1170,
 		1600,
-		"#613039",
 	),
-	image(
-		"oxbow",
-		"The Oxbow",
-		"Thomas Cole",
-		"1836",
-		10497,
-		1600,
-		1087,
-		"#3b4a26",
-	),
+	image("oxbow", "The Oxbow", "Thomas Cole", "1836", 10497, 1600, 1087),
 	image(
 		"unicorn",
 		"The Unicorn Rests in a Garden",
@@ -143,18 +115,8 @@ export const PUZZLE_IMAGES: TPuzzleImage[] = [
 		467642,
 		1093,
 		1600,
-		"#2f3520",
 	),
-	image(
-		"boating",
-		"Boating",
-		"Édouard Manet",
-		"1874",
-		436947,
-		1600,
-		1208,
-		"#29487a",
-	),
+	image("boating", "Boating", "Édouard Manet", "1874", 436947, 1600, 1208),
 	image(
 		"andes",
 		"Heart of the Andes",
@@ -163,7 +125,6 @@ export const PUZZLE_IMAGES: TPuzzleImage[] = [
 		10481,
 		1600,
 		872,
-		"#4a4218",
 	),
 	image(
 		"cypresses",
@@ -173,7 +134,6 @@ export const PUZZLE_IMAGES: TPuzzleImage[] = [
 		437980,
 		1255,
 		1600,
-		"#1c4c3d",
 	),
 ];
 

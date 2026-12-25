@@ -198,7 +198,7 @@ export function PictureViewer({ image }: { image: TPuzzleImage }) {
 						onClick={() => move(CENTER, CENTER, factor)}
 						className="group grid size-11 cursor-pointer touch-manipulation place-items-center focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-(--ring) aria-disabled:cursor-default"
 					>
-						<span className="grid size-8 place-items-center rounded-full bg-(--art-well) group-aria-disabled:text-(--sea-ink)/40">
+						<span className="grid size-8 place-items-center rounded-full bg-(--puzzle-control) group-aria-disabled:text-(--sea-ink)/40">
 							<Icon className="size-4" aria-hidden />
 						</span>
 					</button>
