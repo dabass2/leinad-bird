@@ -688,6 +688,9 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 				tray={trays.find(({ id }) => id === editedTray) ?? null}
 				onClose={() => setEditedTray(null)}
 				onChange={(id, change) => sceneRef.current?.updateTray(id, change)}
+				onLinedUpChange={(id, linedUp) =>
+					sceneRef.current?.setTrayLinedUp(id, linedUp)
+				}
 				onWideChange={(id, wide) => {
 					sceneRef.current?.setTrayWide(id, wide);
 					if (id === shownTray) sceneRef.current?.showTray(id);

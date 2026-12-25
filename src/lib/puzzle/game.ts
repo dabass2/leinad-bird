@@ -31,6 +31,8 @@ export interface TTray extends TRect {
 	color: number;
 	/** Takes up two places instead of one */
 	wide: boolean;
+	/** Puts pieces side by side, rather than anywhere in the tray */
+	linedUp: boolean;
 }
 
 export interface TPuzzle {

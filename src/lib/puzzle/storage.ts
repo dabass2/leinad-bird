@@ -36,7 +36,7 @@ function parseTrays(saved: unknown): TTray[] {
 	if (!Array.isArray(saved)) return [];
 	const ids = new Set<number>();
 	return saved.slice(0, MAX_TRAYS).flatMap((tray) => {
-		const { id, name, color, wide, x, y, width, height } = tray ?? {};
+		const { id, name, color, wide, linedUp, x, y, width, height } = tray ?? {};
 		if (
 			![id, x, y, width, height].every(isNumber) ||
 			typeof name !== "string" ||
@@ -51,6 +51,7 @@ function parseTrays(saved: unknown): TTray[] {
 			name: name.slice(0, MAX_TRAY_NAME),
 			color,
 			wide: wide === true,
+			linedUp: linedUp === true,
 			x,
 			y,
 			width,

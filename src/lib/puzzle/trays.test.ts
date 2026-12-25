@@ -10,6 +10,7 @@ import {
 	nudgeIntoTray,
 	putInTray,
 	removeTray,
+	setTrayLinedUp,
 	setTrayWide,
 	trayOf,
 } from "./trays";
@@ -89,13 +90,19 @@ describe("arranging trays", () => {
 });
 
 describe("putting pieces in trays", () => {
-	it("lays them out side by side until the tray is full", () => {
+	it.each([
+		"as they go in",
+		"when turned on later",
+	])("lines them up until the tray is full, %s", (when) => {
 		const puzzle = newPuzzle(500);
 		const tray = newTray(puzzle);
+		const isLater = when === "when turned on later";
+		tray.linedUp = !isLater;
 		const { w, h } = cellSize(puzzle.grid);
 		for (let piece = 0; piece < 20; piece++) {
 			putInTray(puzzle, groupOf(puzzle, piece), tray);
 		}
+		if (isLater) setTrayLinedUp(puzzle, tray, true);
 		const centers = Array.from({ length: 20 }, (_, piece) => {
 			const { x, y } = pieceCenter(puzzle.grid, piece);
 			const group = groupOf(puzzle, piece);
@@ -113,6 +120,48 @@ describe("putting pieces in trays", () => {
 			putInTray(puzzle, groupOf(puzzle, piece), tray);
 		}
 		expect(countInTrays(puzzle).get(tray.id)).toBe(300);
+	});
+
+	it("drops them anywhere inside when not lined up", () => {
+		const puzzle = newPuzzle(500);
+		const tray = newTray(puzzle);
+		expect(tray.linedUp).toBe(false);
+		for (let piece = 0; piece < 100; piece++) {
+			putInTray(puzzle, groupOf(puzzle, piece), tray);
+		}
+		expect(countInTrays(puzzle).get(tray.id)).toBe(100);
+
+		// Turning lines on when overfull, or off, loses none either
+		for (const linedUp of [true, false]) {
+			setTrayLinedUp(puzzle, tray, linedUp);
+			expect(countInTrays(puzzle).get(tray.id)).toBe(100);
+		}
+	});
+
+	it("keeps every lined up piece in view when a tray is full", () => {
+		const puzzle = newPuzzle(300);
+		const tray = newTray(puzzle);
+		for (let piece = 0; piece < 30; piece++) {
+			putInTray(puzzle, groupOf(puzzle, piece), tray);
+		}
+		setTrayLinedUp(puzzle, tray, true);
+		const spots = Array.from({ length: 30 }, (_, piece) => {
+			const { x, y } = groupOf(puzzle, piece);
+			const center = pieceCenter(puzzle.grid, piece);
+			return { x: x + center.x, y: y + center.y };
+		});
+		const { min } = cellSize(puzzle.grid);
+		for (const [i, a] of spots.entries()) {
+			for (const b of spots.slice(i + 1)) {
+				expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(min * 0.6);
+			}
+		}
+	});
+
+	it("gives a new tray the last one's way of placing pieces", () => {
+		const puzzle = newPuzzle();
+		setTrayLinedUp(puzzle, newTray(puzzle), true);
+		expect(newTray(puzzle).linedUp).toBe(true);
 	});
 
 	it("holds a joined group that's bigger than the tray", () => {
