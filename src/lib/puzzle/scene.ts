@@ -23,6 +23,7 @@ import {
 	nudgeIntoTray,
 	putInTray,
 	removeTray,
+	setTrayLinedUp,
 	setTrayWide,
 	TRAY_COLORS,
 	trayMetrics,
@@ -229,6 +230,15 @@ export class PuzzleScene {
 		this.cancelDrag();
 		setTrayWide(this.puzzle, tray, wide, this.aspect());
 		this.handleTraysChanged();
+	}
+
+	setTrayLinedUp(id: number, linedUp: boolean) {
+		const tray = this.findTray(id);
+		if (!tray) return;
+		this.cancelDrag();
+		setTrayLinedUp(this.puzzle, tray, linedUp);
+		this.events.onChange(false);
+		this.requestDraw();
 	}
 
 	/** Takes a tray away; its loose pieces go back in the pile. */

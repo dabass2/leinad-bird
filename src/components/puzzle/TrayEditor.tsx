@@ -24,6 +24,7 @@ interface TrayEditorProps {
 		change: Partial<Pick<TTray, "name" | "color">>,
 	) => void;
 	onWideChange: (id: number, wide: boolean) => void;
+	onLinedUpChange: (id: number, linedUp: boolean) => void;
 	onRemove: (id: number) => void;
 }
 
@@ -33,6 +34,7 @@ export function TrayEditor({
 	onClose,
 	onChange,
 	onWideChange,
+	onLinedUpChange,
 	onRemove,
 }: TrayEditorProps) {
 	return (
@@ -93,6 +95,14 @@ export function TrayEditor({
 								))}
 							</div>
 						</fieldset>
+						<div className="flex items-center justify-between gap-3">
+							<Label htmlFor="tray-lined-up">Line pieces up</Label>
+							<Switch
+								id="tray-lined-up"
+								checked={tray.linedUp}
+								onCheckedChange={(linedUp) => onLinedUpChange(tray.id, linedUp)}
+							/>
+						</div>
 						<div className="flex items-center justify-between gap-3">
 							<Label htmlFor="tray-wide">Double width</Label>
 							<Switch

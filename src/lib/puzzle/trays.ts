@@ -275,6 +275,8 @@ export function addTray(puzzle: TPuzzle, viewAspect: number): TTray | null {
 		name: `Tray ${number}`,
 		color: Math.max(0, color),
 		wide: false,
+		// Most likely wanted the same as last time
+		linedUp: trays.at(-1)?.linedUp ?? false,
 		x: 0,
 		y: 0,
 		width: 0,
@@ -334,7 +336,56 @@ export function gatherAroundTrays(
 	arrangeTrays(puzzle, contents, viewAspect);
 }
 
-/** Lays a group in the first free spot of a tray, or anywhere in a full one. */
+/** Where rows start once the ones before are full, in shares of a place */
+const LAYERS = [
+	[0, 0],
+	[0.5, 0.5],
+	[0.5, 0],
+	[0, 0.5],
+];
+
+/**
+ * The next spot for a group when lining up pieces, going row by row. When a
+ * tray is full, more rows go on top, shifted so that all pieces still show.
+ */
+function nextSpot(grid: TGrid, box: TRect, tray: TRect, taken: TRect[]) {
+	const { w, h } = cellSize(grid);
+	const gapX = w * PIECE_GAP;
+	const gapY = h * PIECE_GAP;
+	const stepX = w + gapX;
+	const stepY = h + gapY;
+	const right = tray.x + tray.width - gapX - box.width;
+	const bottom = tray.y + tray.height - gapY - box.height;
+	// Both are a little lenient, as sums of fractions are never exact
+	const isClear = (x: number, y: number) =>
+		taken.every(
+			(other) =>
+				x + box.width + gapX * 0.9 <= other.x ||
+				other.x + other.width + gapX * 0.9 <= x ||
+				y + box.height + gapY * 0.9 <= other.y ||
+				other.y + other.height + gapY * 0.9 <= y,
+		);
+	const isOffset = (x: number, y: number) =>
+		taken.every(
+			(other) =>
+				Math.abs(other.x - x) > stepX * 0.45 ||
+				Math.abs(other.y - y) > stepY * 0.45,
+		);
+	for (const [layer, [shiftX, shiftY]] of LAYERS.entries()) {
+		const isFree = layer ? isOffset : isClear;
+		for (let y = tray.y + gapY + shiftY * stepY; y <= bottom; y += stepY) {
+			for (let x = tray.x + gapX + shiftX * stepX; x <= right; x += stepX) {
+				if (isFree(x, y)) return { x, y };
+			}
+		}
+	}
+	return null;
+}
+
+/**
+ * Drops a group anywhere in a tray, or in the next spot if its pieces are to be
+ * lined up. Once there are no spots left, they land anywhere too.
+ */
 export function putInTray(
 	puzzle: TPuzzle,
 	group: TGroup,
@@ -342,41 +393,59 @@ export function putInTray(
 	random: () => number = Math.random,
 ) {
 	const { grid } = puzzle;
-	const { w, h } = cellSize(grid);
-	const taken = puzzle.groups
-		.filter((g) => g !== group && trayOf(puzzle, g) === tray)
-		.map((g) => groupBox(grid, g));
 	const box = groupBox(grid, group);
-	const gapX = w * PIECE_GAP;
-	const gapY = h * PIECE_GAP;
-	const right = tray.x + tray.width - gapX - box.width;
-	const bottom = tray.y + tray.height - gapY - box.height;
-
-	const moveTo = (x: number, y: number) => {
-		group.x += x - box.x;
-		group.y += y - box.y;
-	};
-	for (let y = tray.y + gapY; y <= bottom; y += h + gapY) {
-		for (let x = tray.x + gapX; x <= right; x += w + gapX) {
-			// A little less than the gap, as sums of fractions are never exact
-			const isFree = taken.every(
-				(other) =>
-					x + box.width + gapX * 0.9 <= other.x ||
-					other.x + other.width + gapX * 0.9 <= x ||
-					y + box.height + gapY * 0.9 <= other.y ||
-					other.y + other.height + gapY * 0.9 <= y,
-			);
-			if (isFree) {
-				moveTo(x, y);
-				return;
-			}
-		}
-	}
-	moveTo(
-		tray.x + random() * (tray.width - box.width),
-		tray.y + random() * (tray.height - box.height),
-	);
+	const spot = tray.linedUp
+		? nextSpot(
+				grid,
+				box,
+				tray,
+				puzzle.groups
+					.filter((g) => g !== group && trayOf(puzzle, g) === tray)
+					.map((g) => groupBox(grid, g)),
+			)
+		: null;
+	const x = spot?.x ?? tray.x + random() * (tray.width - box.width);
+	const y = spot?.y ?? tray.y + random() * (tray.height - box.height);
+	group.x += x - box.x;
+	group.y += y - box.y;
 	keepInside(grid, group, tray);
+}
+
+/**
+ * Sets whether a tray lines its pieces up. Turning it on tidies the ones it
+ * has; turning it off leaves them where they are.
+ */
+export function setTrayLinedUp(puzzle: TPuzzle, tray: TTray, linedUp: boolean) {
+	tray.linedUp = linedUp;
+	if (!linedUp) return;
+	const { grid } = puzzle;
+	const { h } = cellSize(grid);
+	const rowOf = (box: TRect) => Math.floor((box.y - tray.y) / h);
+	// Biggest first, as they're hardest to fit, then roughly as they lay
+	const contents = puzzle.groups
+		.filter((group) => trayOf(puzzle, group) === tray)
+		.map((group) => ({ group, box: groupBox(grid, group) }))
+		.sort(
+			(a, b) =>
+				b.group.pieces.length - a.group.pieces.length ||
+				rowOf(a.box) - rowOf(b.box) ||
+				a.box.x - b.box.x,
+		);
+	// Stacked in the same order, so rows on top cover the ones below evenly
+	const moved = new Set(contents.map(({ group }) => group));
+	puzzle.groups = [...puzzle.groups.filter((g) => !moved.has(g)), ...moved];
+	const taken: TRect[] = [];
+	for (const { group, box } of contents) {
+		const spot = nextSpot(grid, box, tray, taken);
+		if (!spot) {
+			// The rest are single pieces too, so they won't fit either
+			if (group.pieces.length === 1) break;
+			continue;
+		}
+		group.x += spot.x - box.x;
+		group.y += spot.y - box.y;
+		taken.push({ ...box, ...spot });
+	}
 }
 
 /**
