@@ -1,5 +1,7 @@
 import {
+	isComplete,
 	isEdgePiece,
+	isInHeap,
 	isPlaced,
 	pieceCenter,
 	settleGroup,
@@ -17,6 +19,7 @@ import {
 	type TCuts,
 	tracePiece,
 } from "./shapes";
+import type { TSoundCue } from "./soundCues";
 import {
 	addTray,
 	gatherAroundTrays,
@@ -46,6 +49,10 @@ export interface TSceneEvents {
 	findTrayButton: (clientX: number, clientY: number) => number | null;
 	/** A held piece came over a tray's button, or left it */
 	onTrayButtonHover: (trayId: number | null) => void;
+	/** Something audible happened, to this many joined pieces */
+	onSound: (cue: Exclude<TSoundCue, "slide">, pieces: number) => void;
+	/** A held piece is moving, in CSS px per ms. Null once it's let go */
+	onSlide: (speed: number | null) => void;
 }
 
 /** Room left for the floating toolbars when fitting the table, in CSS px */
@@ -86,6 +93,7 @@ type TGesture =
 			origin: TPoint;
 			start: TPoint;
 			point: TPoint;
+			movedAt: number;
 			/** Set once the pointer has been away from the screen edge */
 			canEdgePan: boolean;
 	  }
@@ -205,6 +213,7 @@ export class PuzzleScene {
 	gather() {
 		this.cancelDrag();
 		gatherAroundTrays(this.puzzle, this.aspect(), seededRandom(Date.now()));
+		this.events.onSound("gather", 1);
 		this.events.onChange(false);
 		this.fitView();
 	}
@@ -548,6 +557,8 @@ export class PuzzleScene {
 			return;
 		}
 
+		const isAlone = group.pieces.length > 1 || !isInHeap(this.puzzle, group);
+		this.events.onSound(isAlone ? "lift" : "take", group.pieces.length);
 		const world = this.toWorld(point);
 		this.gesture = {
 			kind: "drag",
@@ -558,6 +569,7 @@ export class PuzzleScene {
 			origin: { x: group.x, y: group.y },
 			start: point,
 			point,
+			movedAt: e.timeStamp,
 			canEdgePan: false,
 		};
 		const { groups } = this.puzzle;
@@ -595,6 +607,9 @@ export class PuzzleScene {
 		if (gesture.kind === "pan") {
 			this.panBy(point.x - last.x, point.y - last.y);
 		} else {
+			const ms = Math.max(4, e.timeStamp - gesture.movedAt);
+			gesture.movedAt = e.timeStamp;
+			this.events.onSlide(Math.hypot(point.x - last.x, point.y - last.y) / ms);
 			gesture.point = point;
 			this.moveDragged();
 			this.setButtonTray(
@@ -622,6 +637,7 @@ export class PuzzleScene {
 		this.gesture = null;
 		this.canvas.style.cursor = "default";
 		if (gesture.kind === "drag") {
+			this.events.onSlide(null);
 			const tray = this.buttonTray;
 			this.setButtonTray(null);
 			if (tray) this.dropOnButton(gesture.group, tray);
@@ -669,6 +685,7 @@ export class PuzzleScene {
 		if (gesture?.kind !== "drag") return;
 		Object.assign(gesture.group, gesture.origin);
 		this.gesture = null;
+		this.events.onSlide(null);
 		this.setButtonTray(null);
 		this.requestDraw();
 	}
@@ -682,6 +699,7 @@ export class PuzzleScene {
 	/** Puts a group in a tray that may well be off screen. */
 	private dropOnButton(group: TGroup, tray: TTray) {
 		putInTray(this.puzzle, group, tray);
+		this.events.onSound("drop", group.pieces.length);
 		this.events.onChange(false);
 		this.requestDraw();
 	}
@@ -697,6 +715,12 @@ export class PuzzleScene {
 		} else {
 			nudgeIntoTray(this.puzzle, group);
 		}
+		const fit = isPlaced(group) ? "place" : "join";
+		const landed = snapped ? fit : "drop";
+		this.events.onSound(
+			isComplete(this.puzzle) ? "finish" : landed,
+			pieces.length,
+		);
 		this.events.onChange(snapped);
 
 		this.requestDraw();

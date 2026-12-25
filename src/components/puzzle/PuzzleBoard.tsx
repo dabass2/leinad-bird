@@ -13,8 +13,11 @@ import {
 	Minimize,
 	Minus,
 	Plus,
+	Puzzle,
 	RotateCcw,
+	Sparkles,
 	SquareDashed,
+	VolumeX,
 } from "lucide-react";
 import {
 	useEffect,
@@ -38,6 +41,8 @@ import {
 	DropdownMenu,
 	DropdownMenuContent,
 	DropdownMenuItem,
+	DropdownMenuRadioGroup,
+	DropdownMenuRadioItem,
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu";
@@ -60,6 +65,12 @@ import type { TShapes } from "#/lib/puzzle/mesh";
 import type { TCamera } from "#/lib/puzzle/renderer";
 import { PuzzleScene, VIEW_INSETS, viewAspect } from "#/lib/puzzle/scene";
 import {
+	loadSoundSetting,
+	PuzzleSounds,
+	saveSoundSetting,
+	type TSoundSetting,
+} from "#/lib/puzzle/sounds";
+import {
 	clearProgress,
 	loadProgress,
 	saveProgress,
@@ -73,6 +84,16 @@ import { placeTrayLabels, TrayLabels, type TTrayInfo } from "./TrayLabels";
 
 /** Writing thousands of pieces takes a while, so quick moves share one save */
 const SAVE_DELAY_MS = 400;
+
+const SOUND_OPTIONS: {
+	value: TSoundSetting;
+	label: string;
+	icon: LucideIcon;
+}[] = [
+	{ value: "playful", label: "Playful sounds", icon: Sparkles },
+	{ value: "realistic", label: "Realistic sounds", icon: Puzzle },
+	{ value: "off", label: "No sounds", icon: VolumeX },
+];
 
 const FLOATING =
 	"pointer-events-auto rounded-full bg-(--art-well)/90 text-(--sea-ink) shadow-md";
@@ -174,6 +195,8 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 	const trayLabelsRef = useRef<HTMLDivElement>(null);
 	const cameraRef = useRef<TCamera>({ x: 0, y: 0, scale: 1 });
 	const frameRef = useRef<HTMLSpanElement>(null);
+	const soundsRef = useRef<PuzzleSounds | null>(null);
+	const [soundSetting, setSoundSetting] = useState(loadSoundSetting);
 	const { well } = useArtTheme(image.color);
 	const fullscreen = useFullscreen();
 
@@ -184,6 +207,24 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 			if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
 		};
 	}, []);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: later changes go through changeSounds
+	useEffect(() => {
+		const sounds = new PuzzleSounds(soundSetting);
+		soundsRef.current = sounds;
+		return () => {
+			sounds.destroy();
+			soundsRef.current = null;
+		};
+	}, []);
+
+	const changeSounds = (setting: TSoundSetting) => {
+		setSoundSetting(setting);
+		saveSoundSetting(setting);
+		soundsRef.current?.setStyle(setting);
+		// A taste of what was picked
+		soundsRef.current?.play("join");
+	};
 
 	// The scene owns the puzzle and mutates it on every drag; React only hears
 	// about the summary. `pieces` is read once, since a remount starts a new one.
@@ -285,6 +326,8 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 						return button ? Number(button.dataset.trayButton) : null;
 					},
 					onTrayButtonHover: setHoveredTray,
+					onSound: (cue, count) => soundsRef.current?.play(cue, count),
+					onSlide: (speed) => soundsRef.current?.slide(speed),
 				},
 			);
 			clock = setInterval(() => {
@@ -503,6 +546,25 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 												: "Full screen"}
 										</DropdownMenuItem>
 									)}
+									<DropdownMenuSeparator />
+									<DropdownMenuRadioGroup
+										aria-label="Sounds"
+										value={soundSetting}
+										onValueChange={(value) =>
+											changeSounds(value as TSoundSetting)
+										}
+									>
+										{SOUND_OPTIONS.map(({ value, label, icon: Icon }) => (
+											<DropdownMenuRadioItem
+												key={value}
+												value={value}
+												// Stays open, to try one and then the other
+												onSelect={(e) => e.preventDefault()}
+											>
+												<Icon aria-hidden /> {label}
+											</DropdownMenuRadioItem>
+										))}
+									</DropdownMenuRadioGroup>
 									<DropdownMenuSeparator />
 									<DropdownMenuItem onSelect={() => setConfirmRestart(true)}>
 										<RotateCcw aria-hidden /> Start over

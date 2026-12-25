@@ -81,6 +81,21 @@ export function pieceCenter(grid: TGrid, piece: number) {
 	};
 }
 
+/** Whether a loose piece touches others, rather than lying on its own. */
+export function isInHeap({ grid, groups }: TPuzzle, group: TGroup) {
+	const { min } = cellSize(grid);
+	const spot = ({ x, y, pieces }: TGroup) => {
+		const center = pieceCenter(grid, pieces[0]);
+		return { x: center.x + x, y: center.y + y };
+	};
+	const { x, y } = spot(group);
+	return groups.some((other) => {
+		if (other === group || isPlaced(other)) return false;
+		const near = spot(other);
+		return Math.hypot(near.x - x, near.y - y) < min * 0.95;
+	});
+}
+
 /** The heap: an ellipse that piece centers fall within. */
 interface TPile {
 	x: number;
