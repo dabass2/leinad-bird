@@ -2,6 +2,7 @@ import { Maximize2, Minimize2 } from "lucide-react";
 import { type PointerEvent, type Ref, useState } from "react";
 import { puzzleThumbUrl, type TPuzzleImage } from "#/lib/puzzle/images";
 import { cn } from "#/lib/utils";
+import { PictureViewer } from "./PictureViewer";
 
 interface PictureMapProps {
 	image: TPuzzleImage;
@@ -15,6 +16,7 @@ interface PictureMapProps {
 /**
  * The finished picture. Small while the whole table shows; zoomed in, it's a
  * map of where you are that can be tapped or dragged on to move around.
+ * Enlarged, it can be zoomed by itself.
  */
 export function PictureMap({
 	image,
@@ -74,6 +76,7 @@ export function PictureMap({
 					className="absolute border-2 border-white shadow-[0_0_0_999px_rgba(0,0,0,0.5)]"
 				/>
 			</div>
+			{isLarge && <PictureViewer image={image} />}
 			<button
 				type="button"
 				aria-label={isLarge ? "Shrink picture" : "Enlarge picture"}
@@ -81,7 +84,7 @@ export function PictureMap({
 				onClick={() => setIsLarge(!isLarge)}
 				className={cn(
 					"absolute flex cursor-pointer items-start justify-end focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-(--ring)",
-					isMap ? "top-0 right-0 size-11" : "inset-0",
+					isMap || isLarge ? "top-0 right-0 size-11" : "inset-0",
 				)}
 			>
 				{(isMap || isLarge) && (
