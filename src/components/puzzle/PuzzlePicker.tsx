@@ -1,4 +1,5 @@
 import { getRouteApi, Link } from "@tanstack/react-router";
+import { ChevronDown } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import {
 	AlertDialog,
@@ -20,6 +21,7 @@ import {
 	countJoined,
 	DEFAULT_PIECE_COUNT,
 	isComplete,
+	MAIN_PIECE_COUNTS,
 	PIECE_COUNTS,
 	pieceTotal,
 	type TPuzzle,
@@ -194,6 +196,84 @@ function MorePuzzles({
 	);
 }
 
+const CHOSEN =
+	"border-(--tile-solid-bg)! bg-(--tile-solid-bg)! text-(--tile-solid-ink)!";
+
+function PieceCounts({
+	labelId,
+	value,
+	limit,
+	onChange,
+}: {
+	labelId: string;
+	value: number;
+	limit: number;
+	onChange: (count: number) => void;
+}) {
+	const isOther = !MAIN_PIECE_COUNTS.includes(value);
+	return (
+		<div className="grid gap-2">
+			<ToggleGroup
+				type="single"
+				variant="outline"
+				className="grid w-full grid-cols-3 gap-2 data-[variant=outline]:shadow-none"
+				aria-labelledby={labelId}
+				value={String(value)}
+				// Radix sends "" when the active item is pressed again
+				onValueChange={(next) => next && onChange(Number(next))}
+			>
+				{MAIN_PIECE_COUNTS.map((count) => (
+					<ToggleGroupItem
+						key={count}
+						value={String(count)}
+						className={cn(
+							"h-12 rounded-lg! px-0 text-base font-bold data-[variant=outline]:border-l",
+							count === value && CHOSEN,
+						)}
+					>
+						{count.toLocaleString()}
+					</ToggleGroupItem>
+				))}
+			</ToggleGroup>
+			{/* The browser's own list, which is easiest to use on touch screens */}
+			<div className="relative">
+				<select
+					aria-label="Other number of pieces"
+					value={isOther ? value : ""}
+					onChange={(e) => onChange(Number(e.target.value))}
+					className={cn(
+						// iOS zooms the page in on any smaller text
+						"h-12 w-full cursor-pointer appearance-none rounded-lg border border-input bg-background pr-10 pl-4 text-base font-bold outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--ring)",
+						isOther && CHOSEN,
+					)}
+				>
+					<option value="" disabled hidden>
+						Other sizes
+					</option>
+					{PIECE_COUNTS.filter(
+						(count) => count <= limit && !MAIN_PIECE_COUNTS.includes(count),
+					).map((count) => (
+						<option
+							key={count}
+							value={count}
+							className="bg-background text-foreground"
+						>
+							{count.toLocaleString()} pieces
+						</option>
+					))}
+				</select>
+				<ChevronDown
+					aria-hidden
+					className={cn(
+						"pointer-events-none absolute top-3.5 right-3.5 size-5",
+						isOther && "text-(--tile-solid-ink)",
+					)}
+				/>
+			</div>
+		</div>
+	);
+}
+
 function StartOver({ onClear }: { onClear: () => void }) {
 	return (
 		<AlertDialog>
@@ -305,27 +385,12 @@ export function PuzzlePicker() {
 								>
 									Number of pieces
 								</p>
-								<ToggleGroup
-									type="single"
-									variant="outline"
-									className="grid w-full grid-cols-4 gap-2 data-[variant=outline]:shadow-none"
-									aria-labelledby={`${id}-pieces`}
-									value={String(pieces)}
-									// Radix sends "" when the active item is pressed again
-									onValueChange={(value) => value && setWanted(Number(value))}
-								>
-									{PIECE_COUNTS.filter((count) => count <= limit).map(
-										(count) => (
-											<ToggleGroupItem
-												key={count}
-												value={String(count)}
-												className="h-11 rounded-lg! px-0 font-bold data-[state=on]:border-(--tile-solid-bg) data-[state=on]:bg-(--tile-solid-bg) data-[state=on]:text-(--tile-solid-ink) data-[state=on]:hover:bg-(--tile-solid-bg) data-[variant=outline]:border-l"
-											>
-												{count.toLocaleString()}
-											</ToggleGroupItem>
-										),
-									)}
-								</ToggleGroup>
+								<PieceCounts
+									labelId={`${id}-pieces`}
+									value={pieces}
+									limit={limit}
+									onChange={setWanted}
+								/>
 							</div>
 							<Button asChild className={START}>
 								<Link
