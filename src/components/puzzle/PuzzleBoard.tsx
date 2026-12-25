@@ -341,7 +341,10 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 		if (!hasTrays || !bar) return;
 		const observer = new ResizeObserver(() => {
 			const { bottom } = bar.getBoundingClientRect();
-			sceneRef.current?.setTopInset(Math.max(VIEW_INSETS.top, bottom + 12));
+			sceneRef.current?.setTopInset(Math.max(VIEW_INSETS.top, bottom + 4));
+			// Only takes touches between its buttons when it needs them to scroll
+			const scrolls = bar.scrollHeight > bar.clientHeight;
+			bar.style.pointerEvents = scrolls ? "auto" : "";
 		});
 		observer.observe(bar);
 		return () => {
@@ -414,10 +417,7 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 						<ArrowLeft className="size-5" aria-hidden />
 					</Link>
 					{status === "ready" && (
-						<AddTrayButton
-							count={trays.length}
-							onAdd={() => sceneRef.current?.addTray()}
-						/>
+						<AddTrayButton onAdd={() => sceneRef.current?.addTray()} />
 					)}
 					{hasTrays && (
 						<TrayBar

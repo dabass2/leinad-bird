@@ -7,8 +7,13 @@ export interface TTrayInfo extends TTray {
 	count: number;
 }
 
-/** Screen height above a tray that its name may take up, at most */
-const MAX_LABEL_PX = 28;
+/** Screen height above a tray that its name may take up */
+const LABEL_PX = 28;
+/** Names shrink with small trays, so as not to cover the ones above */
+const LABEL_SHARE = 0.25;
+const TEXT_SHARE = 0.6;
+/** Below this, names can't be read and are left out */
+const MIN_TEXT_PX = 6;
 
 /** Moves the names along with the camera, without rendering again. */
 export function placeTrayLabels(
@@ -18,10 +23,15 @@ export function placeTrayLabels(
 	if (!container) return;
 	for (const label of container.children) {
 		if (!(label instanceof HTMLElement)) continue;
-		const { trayX, trayY, trayWidth } = label.dataset;
+		const { trayX, trayY, trayWidth, trayHeight } = label.dataset;
+		const height = Math.min(LABEL_PX, Number(trayHeight) * scale * LABEL_SHARE);
+		const textSize = height * TEXT_SHARE;
+		label.style.visibility = textSize < MIN_TEXT_PX ? "hidden" : "visible";
+		label.style.height = `${height}px`;
+		label.style.fontSize = `min(1em, ${textSize}px)`;
 		label.style.width = `${Number(trayWidth) * scale}px`;
 		label.style.transform = `translate(${x + Number(trayX) * scale}px, ${
-			y + Number(trayY) * scale - MAX_LABEL_PX
+			y + Number(trayY) * scale - height
 		}px)`;
 	}
 }
@@ -41,14 +51,14 @@ export function TrayLabels({
 			aria-hidden
 			className="pointer-events-none absolute inset-0 overflow-hidden text-xs font-semibold md:text-sm"
 		>
-			{trays.map(({ id, name, x, y, width }) => (
+			{trays.map(({ id, name, x, y, width, height }) => (
 				<span
 					key={id}
 					data-tray-x={x}
 					data-tray-y={y}
 					data-tray-width={width}
-					style={{ height: MAX_LABEL_PX }}
-					className="absolute top-0 left-0 flex items-end pb-1"
+					data-tray-height={height}
+					className="absolute top-0 left-0 flex items-end pb-[0.25em]"
 				>
 					<span className="truncate leading-tight">{name}</span>
 				</span>

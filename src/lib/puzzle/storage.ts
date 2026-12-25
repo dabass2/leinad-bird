@@ -1,5 +1,5 @@
 import type { TPuzzle, TTray } from "./game";
-import { MAX_TRAY_NAME, MAX_TRAYS, TRAY_COLORS } from "./trays";
+import { MAX_TRAY_NAME, TRAY_COLORS } from "./trays";
 
 const PROGRESS_KEY_PREFIX = "puzzle-progress-";
 const VERSION = 1;
@@ -35,7 +35,7 @@ export function serializePuzzle(puzzle: TPuzzle): string {
 function parseTrays(saved: unknown): TTray[] {
 	if (!Array.isArray(saved)) return [];
 	const ids = new Set<number>();
-	return saved.slice(0, MAX_TRAYS).flatMap((tray) => {
+	return saved.flatMap((tray) => {
 		const { id, name, color, wide, linedUp, x, y, width, height } = tray ?? {};
 		if (
 			![id, x, y, width, height].every(isNumber) ||

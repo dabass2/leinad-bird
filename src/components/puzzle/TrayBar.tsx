@@ -1,33 +1,23 @@
 import { Inbox, Pencil } from "lucide-react";
-import type { Ref } from "react";
-import { MAX_TRAYS, TRAY_COLORS } from "#/lib/puzzle/trays";
+import { type RefObject, useEffect } from "react";
+import { TRAY_COLORS } from "#/lib/puzzle/trays";
 import { cn } from "#/lib/utils";
 import type { TTrayInfo } from "./TrayLabels";
 
 const BUTTON =
 	"pointer-events-auto cursor-pointer rounded-full bg-(--art-well)/90 text-(--sea-ink) shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--ring)";
 
-export function AddTrayButton({
-	count,
-	onAdd,
-}: {
-	count: number;
-	onAdd: () => void;
-}) {
-	const isFull = count >= MAX_TRAYS;
-	const description = isFull
-		? `${MAX_TRAYS} trays is the most that fit`
-		: "Add a tray to sort pieces into";
+export function AddTrayButton({ onAdd }: { onAdd: () => void }) {
+	const description = "Add a tray to sort pieces into";
 	return (
 		<button
 			type="button"
-			disabled={isFull}
 			onClick={onAdd}
 			aria-label={`Add tray: ${description}`}
 			title={description}
 			className={cn(
 				BUTTON,
-				"flex h-13 min-w-13 items-center justify-center gap-2.5 text-sm font-semibold disabled:cursor-default disabled:opacity-50 md:pr-5 md:pl-4",
+				"flex h-13 min-w-13 items-center justify-center gap-2.5 text-sm font-semibold md:pr-5 md:pl-4",
 			)}
 		>
 			<Inbox className="size-5" aria-hidden />
@@ -37,7 +27,7 @@ export function AddTrayButton({
 }
 
 interface TrayBarProps {
-	ref: Ref<HTMLDivElement>;
+	ref: RefObject<HTMLDivElement | null>;
 	trays: TTrayInfo[];
 	/** The one filling the screen */
 	shownId: number | null;
@@ -49,7 +39,8 @@ interface TrayBarProps {
 
 /**
  * A button per tray, always in reach however far the table is zoomed in. Tap
- * one to look in the tray, or drop a piece on it to put it in.
+ * one to look in the tray, or drop a piece on it to put it in. Past two rows
+ * they scroll, with part of the next row showing.
  */
 export function TrayBar({
 	ref,
@@ -59,12 +50,21 @@ export function TrayBar({
 	onToggle,
 	onEdit,
 }: TrayBarProps) {
+	const newestId = trays.at(-1)?.id;
+	// Shows a tray that was just added, and scrolls on when a held piece reaches
+	// a row that's partly out of view, as both hands may be taken
+	useEffect(() => {
+		ref.current
+			?.querySelector(`[data-tray-button="${hoveredId ?? newestId}"]`)
+			?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+	}, [ref, hoveredId, newestId]);
+
 	return (
 		<div
 			ref={ref}
 			role="toolbar"
 			aria-label="Trays"
-			className="order-last flex w-full flex-wrap gap-2 lg:order-none lg:w-auto lg:flex-1"
+			className="order-last -m-2 flex max-h-34 w-[calc(100%+1rem)] touch-pan-y scroll-py-5 flex-wrap gap-2 overflow-y-auto overscroll-contain p-2 [scrollbar-width:none] md:max-h-39 lg:order-none lg:w-auto lg:flex-1"
 		>
 			{trays.map(({ id, name, color, count }) => {
 				const isShown = id === shownId;

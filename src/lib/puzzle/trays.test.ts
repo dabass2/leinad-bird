@@ -6,7 +6,6 @@ import {
 	addTray,
 	countInTrays,
 	gatherAroundTrays,
-	MAX_TRAYS,
 	nudgeIntoTray,
 	putInTray,
 	removeTray,
@@ -28,11 +27,8 @@ const groupOf = (puzzle: TPuzzle, piece: number) => {
 	return group;
 };
 
-function newTray(puzzle: TPuzzle, aspect = LANDSCAPE) {
-	const tray = addTray(puzzle, aspect);
-	if (!tray) throw new Error("No room for a tray");
-	return tray;
-}
+const newTray = (puzzle: TPuzzle, aspect = LANDSCAPE) =>
+	addTray(puzzle, aspect);
 
 const overlaps = (a: TRect, b: TRect) =>
 	a.x < b.x + b.width &&
@@ -57,11 +53,10 @@ describe("arranging trays", () => {
 	])("keeps %i pieces, the board and trays apart at aspect %f", (n, aspect) => {
 		const puzzle = newPuzzle(n, aspect);
 		const before = positions(puzzle);
-		for (let i = 0; i < MAX_TRAYS; i++) {
+		for (let i = 0; i < 40; i++) {
 			const tray = newTray(puzzle, aspect);
 			if (i === 2) setTrayWide(puzzle, tray, true, aspect);
 		}
-		expect(addTray(puzzle, aspect)).toBeNull();
 
 		const { table, trays, grid } = puzzle;
 		expect(table.width / table.height).toBeCloseTo(aspect);
@@ -74,8 +69,10 @@ describe("arranging trays", () => {
 		}
 		expect(countInTrays(puzzle).size).toBe(0);
 		expect(positions(puzzle)).toEqual(before);
-		expect(new Set(trays.map((t) => t.name)).size).toBe(MAX_TRAYS);
-		expect(new Set(trays.map((t) => t.color)).size).toBe(MAX_TRAYS);
+		expect(new Set(trays.map((t) => t.name)).size).toBe(40);
+		// Colours only repeat once all have been used
+		expect(new Set(trays.slice(0, 8).map((t) => t.color)).size).toBe(8);
+		expect(new Set(trays.slice(8, 16).map((t) => t.color)).size).toBe(8);
 	});
 
 	it("takes pieces along when trays move", () => {
