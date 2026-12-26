@@ -1,7 +1,8 @@
 import type { TNumberArea, TNumberArt, TPoint, TRect } from "#/types/paint";
-import { context2d, createCanvas } from "./brushes";
+import { context2d, createCanvas, unionRect } from "./brushes";
 import { hexToRgb } from "./color";
-import { findLines, labelRegions } from "./raster";
+import { Coverage } from "./coverage";
+import { boundsOfLabels, findLines, labelRegions } from "./raster";
 
 /** Page pixels per pixel of the converted photo. */
 export const NUMBER_PAGE_SCALE = 2;
@@ -14,11 +15,9 @@ const WALL_WIDTH = 3;
 
 /** An area counts as painted once this much of it has the right color. */
 const DONE_SHARE = 0.85;
-/** Alpha, out of 255, from which a pixel counts as painted. */
-const PAINTED_ALPHA = 90;
 
 /** Stripes marking the areas that still need the chosen paint. */
-const HINT_COLOR = [0, 0, 0, 34];
+const HINT_ALPHA = 34;
 /** Hints are drawn at a fraction of the page size, to save memory. */
 const HINT_SHRINK = 2;
 const HINT_STRIPE = 8;
@@ -124,28 +123,6 @@ export function labelAreas(
 	return pieces.map((piece) => (winners.get(piece)?.id ?? -1) + 1);
 }
 
-/** Tells which paint, by index, a color is closest to. */
-export function closestPaint(
-	paints: number[][],
-	r: number,
-	g: number,
-	b: number,
-) {
-	let best = 0;
-	let bestDistance = Number.POSITIVE_INFINITY;
-	for (let i = 0; i < paints.length; i++) {
-		const distance =
-			(paints[i][0] - r) ** 2 +
-			(paints[i][1] - g) ** 2 +
-			(paints[i][2] - b) ** 2;
-		if (distance < bestDistance) {
-			bestDistance = distance;
-			best = i;
-		}
-	}
-	return best;
-}
-
 /**
  * The numbers on a paint-by-number page: where they are, which areas have been
  * painted, and which ones the chosen paint still has to go in.
@@ -153,16 +130,14 @@ export function closestPaint(
 export class NumberLayer {
 	/** Per page pixel, the index of its area plus one. */
 	readonly labels: Int32Array;
+	/** The rectangle around each label; see `boundsOfLabels`. */
+	readonly bounds: Int32Array;
+	/** What has been painted so far. Tell it about every change. */
+	readonly coverage: Coverage;
 	private readonly lines: Uint8Array;
 	private readonly scale: number;
-	private readonly paints: number[][];
-	/** Per page pixel, whether it has its area's paint on it. */
-	private readonly painted: Uint8Array;
-	/** Pixels per area, leaving out the borders. */
-	private readonly sizes: Int32Array;
-	private readonly paintedSizes: Int32Array;
+	private readonly done: Uint8Array;
 	private readonly hints: HTMLCanvasElement;
-	private hintsStale = true;
 	private active: number | null = null;
 
 	constructor(
@@ -177,14 +152,17 @@ export class NumberLayer {
 		);
 		walls.width = walls.height = 0;
 		this.labels = labelAreas(this.lines, width, height, art);
+		this.bounds = boundsOfLabels(this.labels, width, height);
 		this.scale = width / art.width;
-		this.paints = art.colors.map(hexToRgb);
-		this.painted = new Uint8Array(this.labels.length);
-		this.sizes = new Int32Array(art.areas.length);
-		this.paintedSizes = new Int32Array(art.areas.length);
-		for (let i = 0; i < this.labels.length; i++) {
-			if (this.labels[i] && !this.lines[i]) this.sizes[this.labels[i] - 1]++;
-		}
+		this.coverage = new Coverage(
+			this.labels,
+			this.lines,
+			width,
+			height,
+			art.areas.map(({ number }) => number - 1),
+			art.colors.map(hexToRgb),
+		);
+		this.done = new Uint8Array(art.areas.length);
 		this.hints = createCanvas(
 			Math.ceil(width / HINT_SHRINK),
 			Math.ceil(height / HINT_SHRINK),
@@ -197,57 +175,49 @@ export class NumberLayer {
 
 	dispose() {
 		this.hints.width = this.hints.height = 0;
+		this.coverage.dispose();
 	}
 
 	/** Chooses the paint, by number, whose areas are marked and aimed for. */
 	setActive(number: number | null) {
 		if (number === this.active) return;
 		this.active = number;
-		this.hintsStale = true;
+		this.drawHintsIn({ x: 0, y: 0, width: this.width, height: this.height });
 	}
 
-	private isDone(id: number) {
-		return this.paintedSizes[id] >= this.sizes[id] * DONE_SHARE;
+	private boundsOf(id: number): TRect {
+		const b = (id + 1) * 4;
+		const { bounds } = this;
+		return {
+			x: bounds[b],
+			y: bounds[b + 1],
+			width: bounds[b + 2] - bounds[b] + 1,
+			height: bounds[b + 3] - bounds[b + 1] + 1,
+		};
 	}
 
-	/** Checks the paint again where it changed. */
-	refresh(paint: CanvasRenderingContext2D, rect: TRect) {
-		const { data } = paint.getImageData(
-			rect.x,
-			rect.y,
-			rect.width,
-			rect.height,
-		);
-		for (let y = 0, p = 0; y < rect.height; y++) {
-			let i = (rect.y + y) * this.width + rect.x;
-			for (let x = 0; x < rect.width; x++, i++, p += 4) {
-				const label = this.labels[i];
-				if (!label || this.lines[i]) continue;
-				const matches =
-					data[p + 3] >= PAINTED_ALPHA &&
-					this.matches(label - 1, data[p], data[p + 1], data[p + 2])
-						? 1
-						: 0;
-				if (matches === this.painted[i]) continue;
-				this.painted[i] = matches;
-				this.paintedSizes[label - 1] += matches ? 1 : -1;
-			}
+	/**
+	 * Works out which areas are finished after the coverage changed. Returns
+	 * the part of the page where a number or its marking came or went.
+	 */
+	update(): TRect | null {
+		let changed: TRect | null = null;
+		for (let id = 0; id < this.done.length; id++) {
+			const isDone = this.coverage.shareOf(id) >= DONE_SHARE ? 1 : 0;
+			if (isDone === this.done[id]) continue;
+			this.done[id] = isDone;
+			const rect = this.boundsOf(id);
+			if (this.art.areas[id].number === this.active) this.drawHintsIn(rect);
+			changed = unionRect(changed, rect);
 		}
-		this.hintsStale = true;
-	}
-
-	private matches(id: number, r: number, g: number, b: number) {
-		const index = this.art.areas[id].number - 1;
-		const [pr, pg, pb] = this.paints[index];
-		if (r === pr && g === pg && b === pb) return true;
-		return closestPaint(this.paints, r, g, b) === index;
+		return changed;
 	}
 
 	get progress(): TNumberProgress {
 		const left = this.art.colors.map(() => 0);
 		let done = 0;
 		this.art.areas.forEach(({ number }, id) => {
-			if (this.isDone(id)) done++;
+			if (this.done[id]) done++;
 			else left[number - 1]++;
 		});
 		return { done, total: this.art.areas.length, left };
@@ -292,7 +262,7 @@ export class NumberLayer {
 		let best: TNumberArea | null = null;
 		let bestDistance = Number.POSITIVE_INFINITY;
 		this.art.areas.forEach((area, id) => {
-			if (area.number !== this.active || this.isDone(id)) return;
+			if (area.number !== this.active || this.done[id]) return;
 			const distance = Math.hypot(
 				area.x * this.scale - from.x,
 				area.y * this.scale - from.y,
@@ -313,37 +283,60 @@ export class NumberLayer {
 	/** Marks where the chosen paint goes. Meant to be drawn under the paint. */
 	drawHints(ctx: CanvasRenderingContext2D) {
 		if (this.active === null) return;
-		if (this.hintsStale) this.updateHints();
 		ctx.drawImage(this.hints, 0, 0, this.width, this.height);
 	}
 
-	private updateHints() {
-		this.hintsStale = false;
-		const { width, height } = this.hints;
-		const ctx = context2d(this.hints);
-		const image = ctx.createImageData(width, height);
-		const marked = this.art.areas.map(
-			({ number }, id) => number === this.active && !this.isDone(id),
+	/** Brings the hints up to date in one part of the page. */
+	private drawHintsIn(rect: TRect) {
+		const left = Math.floor(rect.x / HINT_SHRINK);
+		const top = Math.floor(rect.y / HINT_SHRINK);
+		const right = Math.min(
+			this.hints.width,
+			Math.ceil((rect.x + rect.width) / HINT_SHRINK),
 		);
-		for (let y = 0; y < height; y++) {
-			for (let x = 0; x < width; x++) {
-				if (Math.floor((x + y) / HINT_STRIPE) % 2) continue;
-				const label =
-					this.labels[y * HINT_SHRINK * this.width + x * HINT_SHRINK];
-				if (!label || !marked[label - 1]) continue;
-				image.data.set(HINT_COLOR, (y * width + x) * 4);
+		const bottom = Math.min(
+			this.hints.height,
+			Math.ceil((rect.y + rect.height) / HINT_SHRINK),
+		);
+		if (right <= left || bottom <= top) return;
+		const marked = Uint8Array.from([
+			0,
+			...this.art.areas.map(({ number }, id) =>
+				number === this.active && !this.done[id] ? 1 : 0,
+			),
+		]);
+		const ctx = context2d(this.hints);
+		const image = ctx.createImageData(right - left, bottom - top);
+		for (let y = top, p = 3; y < bottom; y++) {
+			let i = y * HINT_SHRINK * this.width + left * HINT_SHRINK;
+			for (let x = left; x < right; x++, i += HINT_SHRINK, p += 4) {
+				if (marked[this.labels[i]] && ((x + y) / HINT_STRIPE) & 1) {
+					image.data[p] = HINT_ALPHA;
+				}
 			}
 		}
-		ctx.putImageData(image, 0, 0);
+		ctx.putImageData(image, left, top);
 	}
 
-	/** Prints the numbers of the areas that aren't painted yet. */
-	drawNumbers(ctx: CanvasRenderingContext2D) {
+	/** Prints the numbers of the unpainted areas that reach into `visible`. */
+	drawNumbers(ctx: CanvasRenderingContext2D, visible: TRect | null) {
+		const { scale } = this;
 		ctx.save();
-		ctx.scale(this.scale, this.scale);
+		ctx.scale(scale, scale);
 		drawNumbers(
 			ctx,
-			this.art.areas.filter((_, id) => !this.isDone(id)),
+			this.art.areas.filter(({ x, y, radius }, id) => {
+				if (this.done[id]) return false;
+				if (!visible) return true;
+				// Wide numbers can stick out of the circle a little
+				const reach = radius * 1.5 * scale;
+				return (
+					x * scale + reach > visible.x &&
+					y * scale + reach > visible.y &&
+					x * scale - reach < visible.x + visible.width &&
+					y * scale - reach < visible.y + visible.height
+				);
+			}),
 		);
 		ctx.restore();
 	}

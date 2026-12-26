@@ -7,7 +7,7 @@ import {
 	upgradeLegacyState,
 	withoutClearedOps,
 } from "./document";
-import { floodFill, labelRegions } from "./raster";
+import { boundsOfLabels, floodFill, labelRegions } from "./raster";
 import { clampView, fitView, toPage, zoomView } from "./view";
 
 /** "#" is a line, "x" is red paint, "." is bare page. */
@@ -51,6 +51,15 @@ describe("labelRegions", () => {
 		const { lines, width, height } = page(["..#", ".#.", "#.."]);
 		const labels = labelRegions(lines, width, height);
 		expect(labels[0]).not.toBe(labels[8]);
+	});
+});
+
+describe("boundsOfLabels", () => {
+	it("gives the rectangle around each label, wherever its pixels are", () => {
+		const labels = Int32Array.from([1, 1, 2, 0, 1, 2]);
+		expect([...boundsOfLabels(labels, 3, 2)]).toEqual([
+			0, 1, 0, 1, 0, 0, 1, 1, 2, 0, 2, 1,
+		]);
 	});
 });
 

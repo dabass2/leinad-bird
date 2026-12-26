@@ -115,6 +115,37 @@ export function labelRegions(
 	return labels;
 }
 
+/**
+ * The smallest rectangle around the pixels of each label, as flat left, top,
+ * right, bottom (inclusive), indexed by label.
+ */
+export function boundsOfLabels(
+	labels: Int32Array,
+	width: number,
+	height: number,
+): Int32Array {
+	let count = 0;
+	for (let i = 0; i < labels.length; i++) {
+		if (labels[i] >= count) count = labels[i] + 1;
+	}
+	const bounds = new Int32Array(count * 4);
+	for (let b = 0; b < bounds.length; b += 4) {
+		bounds[b] = width;
+		bounds[b + 1] = height;
+		bounds[b + 2] = bounds[b + 3] = -1;
+	}
+	for (let i = 0, y = 0; y < height; y++) {
+		for (let x = 0; x < width; x++, i++) {
+			const b = labels[i] * 4;
+			if (x < bounds[b]) bounds[b] = x;
+			if (y < bounds[b + 1]) bounds[b + 1] = y;
+			if (x > bounds[b + 2]) bounds[b + 2] = x;
+			if (y > bounds[b + 3]) bounds[b + 3] = y;
+		}
+	}
+	return bounds;
+}
+
 /** The closest pixel to (x, y) that isn't line art, staying in its region. */
 function nearestOpenPixel(
 	x: number,
