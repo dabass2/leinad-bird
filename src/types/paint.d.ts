@@ -62,12 +62,13 @@ export type TPaintDocument = {
 	width: number;
 	height: number;
 	art: TNumberArt;
-	/** Older paint, flattened to a PNG data URL. `ops` go on top of it. */
-	base?: string;
+	/**
+	 * Older paint, flattened: a PNG data URL as stored, or the canvas with it.
+	 * `ops` go on top.
+	 */
+	base?: string | HTMLCanvasElement;
 	ops: TPaintOp[];
-	/** Small JPEG data URL shown in the gallery. */
-	thumbnail?: string;
-	/** The thumbnail is from before the latest changes. */
+	/** The stored thumbnail is from before the latest changes. */
 	thumbnailIsOld?: boolean;
 };
 
@@ -75,6 +76,7 @@ export type TSavedCanvas = {
 	id: string;
 	/** epoch ms */
 	updatedAt: number;
+	/** Small JPEG data URL. */
 	thumbnail: string | null;
 };
 

@@ -18,7 +18,6 @@ import {
 } from "./brushes";
 import type { TCoveragePatch } from "./coverage";
 import { withoutClearedOps } from "./document";
-import { encodePng } from "./encode";
 import { drawNumberLines, NumberLayer } from "./numbers";
 
 const PAGE_COLOR = "#ffffff";
@@ -105,10 +104,8 @@ export class PaintSurface {
 
 	/** Paint from before `ops`, which can no longer be undone. */
 	private base: TSnapshot | null = null;
-	/** `base` encoded for saving; null until that's done. */
-	private baseUrl: string | null = null;
-	private encoding = false;
-	private lastThumbnail: string | undefined;
+	/** `base` as it was opened, or else its canvas. */
+	private baseSource: TPaintDocument["base"];
 	private checkpoint: TCheckpoint | null = null;
 	private ops: TPaintOp[] = [];
 	private redoOps: TPaintOp[] = [];
@@ -137,7 +134,6 @@ export class PaintSurface {
 		private readonly lines: HTMLCanvasElement,
 		baseImage: HTMLImageElement | null,
 	) {
-		this.lastThumbnail = doc.thumbnail;
 		this.thumbnailIsOld = doc.thumbnailIsOld ?? false;
 		this.width = doc.width;
 		this.height = doc.height;
@@ -156,7 +152,7 @@ export class PaintSurface {
 			this.paintCtx.drawImage(baseImage, 0, 0);
 			this.numbers.coverage.load(baseImage);
 			this.base = this.snapshot();
-			this.baseUrl = doc.base ?? null;
+			this.baseSource = doc.base;
 		}
 		for (const op of doc.ops) {
 			this.draw(op);
@@ -168,7 +164,8 @@ export class PaintSurface {
 	}
 
 	static async open(doc: TPaintDocument) {
-		const base = doc.base ? await loadImage(doc.base) : null;
+		const base =
+			typeof doc.base === "string" ? await loadImage(doc.base) : null;
 		const lines = createCanvas(doc.width, doc.height);
 		drawNumberLines(lines, doc.art);
 		return new PaintSurface(doc, lines, base);
@@ -202,11 +199,6 @@ export class PaintSurface {
 
 	get canRedo() {
 		return this.redoOps.length > 0;
-	}
-
-	/** True while saving would have to wait for a slow image conversion. */
-	get isEncoding() {
-		return this.encoding;
 	}
 
 	contains({ x, y }: TPoint) {
@@ -551,25 +543,6 @@ export class PaintSurface {
 		return { canvas, coverage: this.numbers.coverage.save() };
 	}
 
-	/**
-	 * Encodes `base` in the background. Done while saving, it would freeze the
-	 * page for a good part of a second.
-	 */
-	private async encodeBase() {
-		const { base } = this;
-		if (!base) return;
-		this.encoding = true;
-		try {
-			const url = await encodePng(base.canvas);
-			if (this.base === base) this.baseUrl = url;
-		} catch (err) {
-			// `toDocument` tries again
-			console.warn("Couldn't encode the painting early", err);
-		} finally {
-			if (this.base === base) this.encoding = false;
-		}
-	}
-
 	private updateCheckpoint() {
 		let weight = 0;
 		for (let i = this.checkpoint?.count ?? 0; i < this.ops.length; i++) {
@@ -581,8 +554,7 @@ export class PaintSurface {
 			const old = this.base?.canvas;
 			if (old) old.width = old.height = 0;
 			this.base = { canvas, coverage };
-			this.baseUrl = null;
-			void this.encodeBase();
+			this.baseSource = canvas;
 			this.ops = this.ops.slice(this.checkpoint.count);
 		}
 		this.checkpoint = { ...this.snapshot(), count: this.ops.length };
@@ -705,8 +677,12 @@ export class PaintSurface {
 		return canvas;
 	}
 
-	/** Drawn small from the start, which is far quicker than shrinking. */
-	private thumbnail() {
+	/**
+	 * A small picture for the gallery. Reading it means waiting for the graphics
+	 * card, so don't make one while painting continues. Drawn small from the
+	 * start, which is far quicker than shrinking.
+	 */
+	thumbnail() {
 		const scale = THUMBNAIL_SIZE / Math.max(this.width, this.height);
 		const canvas = createCanvas(
 			Math.round(this.width * scale),
@@ -716,7 +692,7 @@ export class PaintSurface {
 		ctx.imageSmoothingQuality = "high";
 		ctx.scale(canvas.width / this.width, canvas.height / this.height);
 		this.render(ctx);
-		return canvas.toDataURL("image/jpeg", 0.8);
+		return canvas;
 	}
 
 	toPng() {
@@ -729,29 +705,18 @@ export class PaintSurface {
 		});
 	}
 
-	/**
-	 * The painting as it is now. Making a new thumbnail means waiting for the
-	 * graphics card, so while painting continues, leave out `withThumbnail` to
-	 * keep the previous one.
-	 */
-	toDocument(withThumbnail = true): TPaintDocument {
-		if (withThumbnail) this.lastThumbnail = this.thumbnail();
+	/** The painting as it is now. Later changes don't affect it. */
+	toDocument(): TPaintDocument {
 		const ops = withoutClearedOps(this.ops);
 		// A clear wiped the older paint as well
 		const wasCleared = ops.length < this.ops.length;
-		if (this.base && !wasCleared) {
-			this.baseUrl ??= this.base.canvas.toDataURL("image/png");
-		}
-		const base = wasCleared ? null : this.baseUrl;
 		return {
 			version: 2,
 			width: this.width,
 			height: this.height,
 			art: this.art,
-			...(base && { base }),
+			...(this.baseSource && !wasCleared && { base: this.baseSource }),
 			ops,
-			thumbnail: this.lastThumbnail,
-			...(!withThumbnail && { thumbnailIsOld: true }),
 		};
 	}
 }
