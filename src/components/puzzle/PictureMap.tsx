@@ -6,6 +6,8 @@ import { PictureViewer } from "./PictureViewer";
 
 interface PictureMapProps {
 	image: TPuzzleImage;
+	/** Sharper version for zooming in on it, if this puzzle uses one */
+	detailUrl: string | null;
 	/** Outline of what's on screen; the board moves it, as it changes every frame */
 	frameRef: Ref<HTMLSpanElement>;
 	isZoomedIn: boolean;
@@ -20,6 +22,7 @@ interface PictureMapProps {
  */
 export function PictureMap({
 	image,
+	detailUrl,
 	frameRef,
 	isZoomedIn,
 	onMoveTo,
@@ -76,7 +79,7 @@ export function PictureMap({
 					className="absolute border-2 border-white shadow-[0_0_0_999px_rgba(0,0,0,0.5)]"
 				/>
 			</div>
-			{isLarge && <PictureViewer image={image} />}
+			{isLarge && <PictureViewer image={image} detailUrl={detailUrl} />}
 			<button
 				type="button"
 				aria-label={isLarge ? "Shrink picture" : "Enlarge picture"}

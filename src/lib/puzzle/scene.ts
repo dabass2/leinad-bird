@@ -20,15 +20,18 @@ import {
 	tracePiece,
 } from "./shapes";
 import type { TSoundCue } from "./soundCues";
+import { FrameTimes, type TSceneStats } from "./stats";
 import {
 	addTray,
+	changeTray,
 	gatherAroundTrays,
 	nudgeIntoTray,
 	putInTray,
 	removeTray,
 	setTrayLinedUp,
 	setTrayWide,
-	TRAY_COLORS,
+	type TTrayChange,
+	trayBarHeight,
 	trayMetrics,
 	trayOf,
 } from "./trays";
@@ -54,6 +57,8 @@ export interface TSceneEvents {
 	onSound: (cue: Exclude<TSoundCue, "slide">, pieces: number) => void;
 	/** A held piece is moving, in CSS px per ms. Null once it's let go */
 	onSlide: (speed: number | null) => void;
+	/** A tray is being moved or resized, which `onChange` follows when done */
+	onTrayMove: () => void;
 }
 
 /** Room left for the floating toolbars when fitting the table, in CSS px */
@@ -74,11 +79,14 @@ const PALM_WINDOW_MS = 500;
 const EDGE_PAN_ZONE = 40;
 const EDGE_PAN_SPEED = 9;
 const FLASH_MS = 450;
+/** How far from a tray's corner it can be resized by, in CSS px */
+const RESIZE_REACH = 14;
 const MAX_DPR = 2;
 /** Past this many times the fitted size, only part of the table shows */
 const ZOOMED_IN = 1.15;
 /** How far to zoom in when jumping to a spot from the whole table */
 const JUMP_ZOOM = 2.5;
+
 /** Wait this long after opening before loading the detailed picture */
 const DETAIL_DELAY_MS = 150;
 
@@ -96,6 +104,18 @@ type TGesture =
 			point: TPoint;
 			movedAt: number;
 			/** Set once the pointer has been away from the screen edge */
+			canEdgePan: boolean;
+	  }
+	| {
+			kind: "tray";
+			pointerId: number;
+			change: TTrayChange;
+			resize: boolean;
+			/** Where the pointer went down, in world units */
+			from: TPoint;
+			point: TPoint;
+			/** Whether to show the whole table again afterwards */
+			wasFitted: boolean;
 			canEdgePan: boolean;
 	  }
 	| { kind: "pan"; pointerId: number }
@@ -123,7 +143,7 @@ export class PuzzleScene {
 		line: [0.8, 0.8, 0.8, 1],
 		accent: [0, 0, 0, 1],
 	};
-	private readonly trayColors: TColor[];
+	private readonly trayColors = new Map<string, TColor>();
 	private camera: TCamera = { x: 0, y: 0, scale: 1 };
 	private view = { width: 0, height: 0, dpr: 1 };
 	private insets = VIEW_INSETS;
@@ -134,6 +154,8 @@ export class PuzzleScene {
 	private buttonTray: TTray | null = null;
 	private gesture: TGesture | null = null;
 	private frame = 0;
+	/** Only there while measuring */
+	private frameTimes: FrameTimes | null = null;
 	/** The camera and view size last reported to `onViewChange` */
 	private reportedView = "";
 	private penSeen = false;
@@ -156,7 +178,6 @@ export class PuzzleScene {
 			.getContext("2d", { willReadFrequently: true });
 		if (!hitCtx) throw new Error("Canvas isn't supported here");
 		this.hitCtx = hitCtx;
-		this.trayColors = TRAY_COLORS.map(({ hex }) => this.parseColor(hex));
 
 		this.cuts = cutPieces(puzzle.grid, puzzle.seed);
 		this.renderer = new PuzzleRenderer(canvas, this.cuts, shapes, image, () =>
@@ -208,6 +229,19 @@ export class PuzzleScene {
 	setEdgesOnly(edgesOnly: boolean) {
 		this.edgesOnly = edgesOnly;
 		this.requestDraw();
+	}
+
+	/** Starts or stops timing frames, for `readStats`. */
+	setMeasuring(isMeasuring: boolean) {
+		this.frameTimes = isMeasuring ? new FrameTimes() : null;
+		this.renderer.setMeasuring(isMeasuring);
+		this.requestDraw();
+	}
+
+	readStats(): TSceneStats {
+		const now = performance.now();
+		const times = this.frameTimes?.read(now) ?? { fps: null, cpuMs: null };
+		return { ...this.renderer.readStats(now), ...times };
 	}
 
 	/** Heaps loose single pieces back into a pile, except for those in trays. */
@@ -517,6 +551,34 @@ export class PuzzleScene {
 		return null;
 	}
 
+	/**
+	 * A tray by its corner, to resize it, or by the bar on top, to move it. Later trays are drawn on top, so they're found first.
+	 */
+	private pickTray(screen: TPoint, slop: number) {
+		const { x, y } = this.toWorld(screen);
+		const { scale } = this.camera;
+		const { label } = trayMetrics(this.puzzle.grid);
+		const bar = trayBarHeight(label, scale) / scale;
+		const reach = (RESIZE_REACH + slop) / scale;
+		const pad = slop / scale;
+		for (const tray of this.puzzle.trays.toReversed()) {
+			const right = tray.x + tray.width;
+			const bottom = tray.y + tray.height;
+			if (Math.abs(x - right) <= reach && Math.abs(y - bottom) <= reach) {
+				return { tray, resize: true };
+			}
+			if (
+				x >= tray.x - pad &&
+				x <= right + pad &&
+				y >= tray.y - bar - pad &&
+				y <= tray.y
+			) {
+				return { tray, resize: false };
+			}
+		}
+		return null;
+	}
+
 	private handleDown = (e: PointerEvent) => {
 		const isTouch = e.pointerType === "touch";
 		const isPen = e.pointerType === "pen";
@@ -538,6 +600,8 @@ export class PuzzleScene {
 			return;
 		} else if (gesture && !isTouch) {
 			return;
+		} else if (gesture?.kind === "tray") {
+			return;
 		} else if (gesture?.kind === "drag") {
 			const { start, point } = gesture;
 			const moved = Math.hypot(point.x - start.x, point.y - start.y);
@@ -558,9 +622,23 @@ export class PuzzleScene {
 
 		// Other mouse buttons, and the pen's barrel button or eraser, always pan
 		const canPick = e.button === 0 && (!isTouch || this.fingersMovePieces);
-		const group = canPick
-			? this.pick(point, TOUCH_SLOP[e.pointerType] ?? 0)
-			: null;
+		const slop = TOUCH_SLOP[e.pointerType] ?? 0;
+		const group = canPick ? this.pick(point, slop) : null;
+		const handle = canPick && !group ? this.pickTray(point, slop) : null;
+		if (handle) {
+			this.gesture = {
+				kind: "tray",
+				pointerId: e.pointerId,
+				change: changeTray(this.puzzle, handle.tray),
+				resize: handle.resize,
+				from: this.toWorld(point),
+				point,
+				wasFitted: this.isFitted,
+				canEdgePan: false,
+			};
+			this.canvas.style.cursor = handle.resize ? "nwse-resize" : "grabbing";
+			return;
+		}
 		if (!group) {
 			this.gesture = { kind: "pan", pointerId: e.pointerId };
 			this.canvas.style.cursor = "move";
@@ -597,7 +675,11 @@ export class PuzzleScene {
 		const last = this.pointers.get(e.pointerId);
 		if (!last) {
 			if (e.pointerType === "mouse" && !this.gesture) {
-				this.canvas.style.cursor = this.pick(point, 0) ? "grab" : "default";
+				const isOnPiece = this.pick(point, 0) !== null;
+				const handle = isOnPiece ? null : this.pickTray(point, 0);
+				if (handle?.resize) this.canvas.style.cursor = "nwse-resize";
+				else
+					this.canvas.style.cursor = isOnPiece || handle ? "grab" : "default";
 			}
 			return;
 		}
@@ -616,6 +698,9 @@ export class PuzzleScene {
 		if (gesture?.pointerId !== e.pointerId) return;
 		if (gesture.kind === "pan") {
 			this.panBy(point.x - last.x, point.y - last.y);
+		} else if (gesture.kind === "tray") {
+			gesture.point = point;
+			this.moveDragged();
 		} else {
 			const ms = Math.max(4, e.timeStamp - gesture.movedAt);
 			gesture.movedAt = e.timeStamp;
@@ -646,7 +731,11 @@ export class PuzzleScene {
 		if (gesture?.pointerId !== e.pointerId) return;
 		this.gesture = null;
 		this.canvas.style.cursor = "default";
-		if (gesture.kind === "drag") {
+		if (gesture.kind === "tray") {
+			gesture.change.finish(this.aspect());
+			this.isFitted = gesture.wasFitted;
+			this.handleTraysChanged();
+		} else if (gesture.kind === "drag") {
 			this.events.onSlide(null);
 			const tray = this.buttonTray;
 			this.setButtonTray(null);
@@ -680,8 +769,18 @@ export class PuzzleScene {
 
 	private moveDragged() {
 		const { gesture } = this;
-		if (gesture?.kind !== "drag") return;
 		const { table } = this.puzzle;
+		if (gesture?.kind === "tray") {
+			const world = this.toWorld(gesture.point);
+			const dx = world.x - gesture.from.x;
+			const dy = world.y - gesture.from.y;
+			if (gesture.resize) gesture.change.resize(dx, dy);
+			else gesture.change.move(dx, dy);
+			this.events.onTrayMove();
+			this.requestDraw();
+			return;
+		}
+		if (gesture?.kind !== "drag") return;
 		const world = this.toWorld(gesture.point);
 		const { group, grab } = gesture;
 		// The grabbed spot stays on the table, so a piece can't be dropped out of reach
@@ -692,6 +791,14 @@ export class PuzzleScene {
 
 	private cancelDrag() {
 		const { gesture } = this;
+		if (gesture?.kind === "tray") {
+			gesture.change.cancel();
+			this.gesture = null;
+			if (gesture.wasFitted) this.fitView();
+			this.events.onTrayMove();
+			this.requestDraw();
+			return;
+		}
 		if (gesture?.kind !== "drag") return;
 		Object.assign(gesture.group, gesture.origin);
 		this.gesture = null;
@@ -719,7 +826,9 @@ export class PuzzleScene {
 		// Zoomed out, a finger can't hit a fraction of a piece, so allow more
 		const tolerance = clamp(12 / this.camera.scale, min * 0.18, min * 0.35);
 		const pieces = [...group.pieces];
-		const snapped = settleGroup(this.puzzle, group, tolerance);
+		// A tray may cover the board, and what's put in it shouldn't end up beneath
+		const canPlace = !trayOf(this.puzzle, group);
+		const snapped = settleGroup(this.puzzle, group, tolerance, canPlace);
 		if (snapped) {
 			this.flashes.push({ group, pieces, startedAt: performance.now() });
 		} else {
@@ -740,7 +849,8 @@ export class PuzzleScene {
 	private edgePan() {
 		const { gesture, view } = this;
 		// Buttons sit along the edge, so aiming for one mustn't scroll
-		if (gesture?.kind !== "drag" || this.buttonTray) return;
+		const isHolding = gesture?.kind === "drag" || gesture?.kind === "tray";
+		if (!isHolding || this.buttonTray) return;
 		const { x, y } = gesture.point;
 		const push = (value: number, size: number) =>
 			clamp((EDGE_PAN_ZONE - value) / EDGE_PAN_ZONE, 0, 1) -
@@ -751,7 +861,8 @@ export class PuzzleScene {
 			gesture.canEdgePan = true;
 		} else if (
 			gesture.canEdgePan &&
-			this.camera.scale > this.fitScale() * 1.05
+			// The table grows along with a tray, so there's always further to go
+			(gesture.kind === "tray" || this.camera.scale > this.fitScale() * 1.05)
 		) {
 			this.panBy(px * EDGE_PAN_SPEED, py * EDGE_PAN_SPEED);
 			this.moveDragged();
@@ -783,7 +894,16 @@ export class PuzzleScene {
 		}
 	}
 
-	/** Has the browser work out any CSS colour. */
+	private trayColor(hex: string): TColor {
+		let color = this.trayColors.get(hex);
+		if (!color) {
+			color = this.parseColor(hex);
+			this.trayColors.set(hex, color);
+		}
+		return color;
+	}
+
+	/** Has the browser work out any CSS color. */
 	private parseColor(color: string): TColor {
 		const { hitCtx } = this;
 		hitCtx.clearRect(0, 0, 1, 1);
@@ -794,9 +914,12 @@ export class PuzzleScene {
 	}
 
 	private draw(now: number) {
+		const startedAt = performance.now();
 		const { gesture, puzzle } = this;
 		const held = gesture?.kind === "drag" ? gesture.group : null;
+		const changed = gesture?.kind === "tray" ? gesture.change.tray : null;
 		const { min } = cellSize(puzzle.grid);
+		const { label } = trayMetrics(puzzle.grid);
 		const target = this.buttonTray ?? (held && trayOf(puzzle, held));
 		this.flashes = this.flashes.filter(
 			({ startedAt }) => now - startedAt < FLASH_MS,
@@ -816,8 +939,9 @@ export class PuzzleScene {
 				dpr: this.view.dpr,
 				trays: puzzle.trays.map((tray) => ({
 					rect: tray,
-					color: this.trayColors[tray.color],
-					isTarget: tray === target,
+					bar: trayBarHeight(label, this.camera.scale),
+					color: this.trayColor(tray.color),
+					isTarget: tray === target || tray === changed,
 				})),
 				// A brief outline confirms a connection
 				flashes: this.flashes.map(({ group, pieces, startedAt }) => ({
@@ -828,6 +952,7 @@ export class PuzzleScene {
 				})),
 			},
 		);
+		this.frameTimes?.add(now, performance.now() - startedAt);
 		this.reportView();
 		// Edge panning keeps itself going
 		if (this.flashes.length) this.requestDraw();

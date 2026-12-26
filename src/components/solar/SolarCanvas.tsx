@@ -1,3 +1,26 @@
+import milkyWayUrl from "#/assets/solar/milky-way.jpg?url";
+import {
+	TEXTURED_PLANETS,
+	textureKey,
+	texturePath,
+	type TSolarBody,
+} from "#/lib/solar/bodies";
+import { bandRadii, RINGS, type TRingBand } from "#/lib/solar/rings";
+import {
+	axialTilt,
+	bodyPosition,
+	bodyRadius,
+	MIN_BODY_PX,
+	orbitAngle,
+	orbitRadius,
+	OVERVIEW_CAMERA,
+	parentOf,
+	SUN_SPIN_PER_SECOND,
+	sunlightFraction,
+	sunlightIntensity,
+	sunRadius,
+	type TSolarSettings,
+} from "#/lib/solar/scene";
 import {
 	Container3D,
 	FlatMaterial,
@@ -13,29 +36,6 @@ import {
 } from "@pixi/3d";
 import { OrbitCamera } from "@pixi/3d/extras";
 import { Application, extend, useTick } from "@pixi/react";
-import milkyWayUrl from "#/assets/solar/milky-way.jpg?url";
-import {
-	TEXTURED_PLANETS,
-	type TSolarBody,
-	textureKey,
-	texturePath,
-} from "#/lib/solar/bodies";
-import { bandRadii, RINGS, type TRingBand } from "#/lib/solar/rings";
-import {
-	axialTilt,
-	bodyPosition,
-	bodyRadius,
-	MIN_BODY_PX,
-	OVERVIEW_CAMERA,
-	orbitAngle,
-	orbitRadius,
-	parentOf,
-	SUN_SPIN_PER_SECOND,
-	sunlightFraction,
-	sunlightIntensity,
-	sunRadius,
-	type TSolarSettings,
-} from "#/lib/solar/scene";
 import "@pixi/react/3d";
 import { Assets, Matrix, type Texture, type Ticker } from "pixi.js";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -567,7 +567,7 @@ const toSrgb = (c: number) =>
 	c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055;
 
 /**
- * Scales a 0xRRGGBB colour by `k` (0..1) of light. Lighting is computed in
+ * Scales a 0xRRGGBB color by `k` (0..1) of light. Lighting is computed in
  * linear light, so dim in linear space too, or rings come out darker than a
  * planet getting the same sunlight.
  */

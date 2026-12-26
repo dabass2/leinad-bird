@@ -1,6 +1,5 @@
 import { Pencil, Plus } from "lucide-react";
 import { type RefObject, useEffect } from "react";
-import { TRAY_COLORS } from "#/lib/puzzle/trays";
 import { cn } from "#/lib/utils";
 import type { TTrayInfo } from "./TrayLabels";
 
@@ -92,7 +91,7 @@ export function TrayBar({
 						>
 							<span
 								aria-hidden
-								style={{ background: TRAY_COLORS[color].hex }}
+								style={{ background: color }}
 								className="size-3 shrink-0 rounded-full ring-1 ring-black/30"
 							/>
 							<span className="max-w-20 truncate md:max-w-32">{name}</span>

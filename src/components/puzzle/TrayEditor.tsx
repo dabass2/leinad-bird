@@ -1,4 +1,4 @@
-import { Check } from "lucide-react";
+import { Check, Pipette } from "lucide-react";
 import { Button } from "#/components/ui/button";
 import {
 	Dialog,
@@ -28,6 +28,12 @@ interface TrayEditorProps {
 	onRemove: (id: number) => void;
 }
 
+const SWATCH =
+	"relative grid aspect-square cursor-pointer place-items-center rounded-full text-black ring-1 ring-black/30 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-(--ring)";
+
+const RAINBOW =
+	"conic-gradient(#f28b70, #f2c94c, #8fcf8a, #6fd0c0, #7cc4ee, #b9a2f0, #f2a0c4, #f28b70)";
+
 /** Changes show on the table right away, so there's nothing to save. */
 export function TrayEditor({
 	tray,
@@ -37,6 +43,9 @@ export function TrayEditor({
 	onLinedUpChange,
 	onRemove,
 }: TrayEditorProps) {
+	const isCustom =
+		tray !== null &&
+		!TRAY_COLORS.some(({ hex }) => hex === tray.color.toLowerCase());
 	return (
 		<Dialog open={tray !== null} onOpenChange={(open) => !open && onClose()}>
 			{tray && (
@@ -72,27 +81,48 @@ export function TrayEditor({
 							/>
 						</div>
 						<fieldset className="grid gap-2">
-							<legend className="mb-2 text-sm font-medium">Colour</legend>
+							<legend className="mb-2 text-sm font-medium">Color</legend>
 							<div className="grid grid-cols-8 gap-1.5">
-								{TRAY_COLORS.map(({ name, hex }, i) => (
-									<label
-										key={name}
-										style={{ background: hex }}
-										className="relative grid aspect-square cursor-pointer place-items-center rounded-full text-black ring-1 ring-black/30 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-(--ring)"
-									>
-										<input
-											type="radio"
-											name="tray-color"
-											aria-label={name}
-											checked={tray.color === i}
-											onChange={() => onChange(tray.id, { color: i })}
-											className="absolute inset-0 cursor-pointer opacity-0"
-										/>
-										{tray.color === i && (
-											<Check className="size-4" aria-hidden />
-										)}
-									</label>
-								))}
+								{TRAY_COLORS.map(({ name, hex }) => {
+									const isChosen = tray.color.toLowerCase() === hex;
+									return (
+										<label
+											key={name}
+											style={{ background: hex }}
+											className={SWATCH}
+										>
+											<input
+												type="radio"
+												name="tray-color"
+												aria-label={name}
+												checked={isChosen}
+												onChange={() => onChange(tray.id, { color: hex })}
+												className="absolute inset-0 cursor-pointer opacity-0"
+											/>
+											{isChosen && <Check className="size-4" aria-hidden />}
+										</label>
+									);
+								})}
+								<label
+									title="Pick any color"
+									style={{ background: isCustom ? tray.color : RAINBOW }}
+									className={SWATCH}
+								>
+									<input
+										type="color"
+										aria-label="Pick any color"
+										value={tray.color}
+										onChange={(e) =>
+											onChange(tray.id, { color: e.target.value })
+										}
+										className="absolute inset-0 size-full cursor-pointer opacity-0"
+									/>
+									{isCustom ? (
+										<Check className="size-4" aria-hidden />
+									) : (
+										<Pipette className="size-4" aria-hidden />
+									)}
+								</label>
 							</div>
 						</fieldset>
 						<div className="flex items-center justify-between gap-3">

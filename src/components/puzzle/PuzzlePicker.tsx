@@ -85,7 +85,7 @@ function Painting({
 	const { theme } = useTheme();
 	const ratio = image.width / image.height;
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: the veil's colour depends on the theme
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the veil's color depends on the theme
 	useEffect(() => {
 		const canvas = canvasRef.current;
 		if (!canvas) return;
