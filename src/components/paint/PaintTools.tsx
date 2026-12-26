@@ -165,7 +165,8 @@ export function ToolDock({
 }: Omit<TPaintTools, "onBrushChange"> & {
 	size: number;
 	onSizeChange: (size: number) => void;
-	color: string;
+	/** Null when the paints are shown elsewhere. */
+	color: string | null;
 	openPanel: "brush" | "color" | null;
 	onPanelToggle: (panel: "brush" | "color") => void;
 }) {
@@ -206,14 +207,16 @@ export function ToolDock({
 					</ToolButton>
 				))}
 				<LinesToggle {...{ stayInLines, onStayInLinesChange }} />
-				<button
-					type="button"
-					aria-label="Color"
-					aria-expanded={openPanel === "color"}
-					onClick={() => onPanelToggle("color")}
-					className="mx-0.5 size-10 shrink-0 cursor-pointer touch-manipulation rounded-full border-3 border-white shadow-[0_0_0_1.5px_rgba(0,0,0,0.35)] outline-none focus-visible:ring-4 focus-visible:ring-ring"
-					style={{ backgroundColor: color }}
-				/>
+				{color && (
+					<button
+						type="button"
+						aria-label="Color"
+						aria-expanded={openPanel === "color"}
+						onClick={() => onPanelToggle("color")}
+						className="mx-0.5 size-10 shrink-0 cursor-pointer touch-manipulation rounded-full border-3 border-white shadow-[0_0_0_1.5px_rgba(0,0,0,0.35)] outline-none focus-visible:ring-4 focus-visible:ring-ring"
+						style={{ backgroundColor: color }}
+					/>
+				)}
 			</div>
 		</div>
 	);
