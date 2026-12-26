@@ -193,7 +193,7 @@ export function PaintWorkspace({ canvasId, template }: TPaintWorkspace) {
 		const autosaver = new Autosaver({
 			getDocument: () => surface.toDocument(),
 			save: (document) => savePainting(canvasId, document),
-			isBusy: () => viewport.isDrawing,
+			isBusy: () => viewport.isDrawing || surface.isEncoding,
 			onStatus: setSaveStatus,
 		});
 		const viewport = new PaintViewport(canvas, surface, viewportSettings, {

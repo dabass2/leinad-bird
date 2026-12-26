@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { TNumberArt } from "#/types/paint";
 import { convertToNumbers } from "./convert";
-import { closestPaint, expandRuns, labelAreas } from "./numbers";
+import { closestPaint } from "./coverage";
+import { expandRuns, labelAreas } from "./numbers";
 
 /** A blue disc and a small red speck on a pale page. */
 function photo(size: number) {
