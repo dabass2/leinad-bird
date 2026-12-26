@@ -1,33 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
-import type { TLegacyPaintState, TPaintDocument } from "#/types/paint";
+import type { TPaintDocument } from "#/types/paint";
 import { Autosaver } from "./autosave";
-import { hexToHsv, hsvToHex, PALETTES, parseHex } from "./color";
-import {
-	createDocument,
-	upgradeLegacyState,
-	withoutClearedOps,
-} from "./document";
-import { boundsOfLabels, floodFill, labelRegions } from "./raster";
+import { createDocument, withoutClearedOps } from "./document";
+import { boundsOfLabels, labelRegions } from "./raster";
 import { clampView, fitView, toPage, zoomView } from "./view";
 
-/** "#" is a line, "x" is red paint, "." is bare page. */
+/** "#" is a line, "." is bare page. */
 function page(rows: string[]) {
 	const width = rows[0].length;
 	const cells = rows.join("");
 	const lines = Uint8Array.from(cells, (c) => (c === "#" ? 1 : 0));
-	const rgba = new Uint8ClampedArray(cells.length * 4);
-	[...cells].forEach((c, i) => {
-		if (c === "x") rgba.set([255, 0, 0, 255], i * 4);
-	});
-	return { width, height: rows.length, lines, rgba };
-}
-
-function draw(spans: number[], width: number, height: number) {
-	const rows = Array.from({ length: height }, () => Array(width).fill("."));
-	for (let i = 0; i < spans.length; i += 3) {
-		rows[spans[i]].fill("o", spans[i + 1], spans[i + 2]);
-	}
-	return rows.map((row) => row.join(""));
+	return { width, height: rows.length, lines };
 }
 
 describe("labelRegions", () => {
@@ -63,64 +46,6 @@ describe("boundsOfLabels", () => {
 	});
 });
 
-describe("floodFill", () => {
-	const fill = (rows: string[], x: number, y: number) => {
-		const { lines, rgba, width, height } = page(rows);
-		const labels = labelRegions(lines, width, height);
-		const spans = floodFill({
-			rgba,
-			width,
-			height,
-			x,
-			y,
-			regions: { lines, labels },
-		});
-		return draw(spans, width, height);
-	};
-
-	it("stops at line art, tucking under half of it", () => {
-		expect(fill([".....##.....", ".....##....."], 0, 0)).toEqual([
-			"oooooo......",
-			"oooooo......",
-		]);
-	});
-
-	it("stops at paint, overlapping its edge", () => {
-		expect(fill(["....xxxxxx"], 0, 0)).toEqual(["oooooo...."]);
-	});
-
-	it("recolors paint of the same color", () => {
-		expect(fill(["......xxxx"], 9, 0)).toEqual(["....oooooo"]);
-	});
-
-	it("fills the nearest area when the line itself is tapped", () => {
-		expect(fill([".....##....."], 5, 0)).toEqual(["oooooo......"]);
-	});
-
-	it("fills a page without line art", () => {
-		const { rgba, width, height } = page(["...", "..."]);
-		expect(
-			floodFill({ rgba, width, height, x: 1, y: 1, regions: null }),
-		).toEqual([0, 0, 3, 1, 0, 3]);
-	});
-});
-
-describe("color", () => {
-	it("round-trips through HSV exactly, which the picker relies on", () => {
-		const colors = PALETTES.flatMap((palette) => palette.colors);
-		for (let n = 0; n < 0xffffff; n += 4099) {
-			colors.push(`#${n.toString(16).padStart(6, "0")}`);
-		}
-		for (const color of colors) expect(hsvToHex(hexToHsv(color))).toBe(color);
-	});
-
-	it("parses hex as people type it", () => {
-		expect(parseHex("ABC")).toBe("#aabbcc");
-		expect(parseHex(" #12Ab9f ")).toBe("#12ab9f");
-		expect(parseHex("#12345")).toBeNull();
-	});
-});
-
 describe("view", () => {
 	const paper = { width: 1000, height: 500 };
 	const screen = { width: 600, height: 400 };
@@ -149,63 +74,6 @@ describe("view", () => {
 });
 
 describe("documents", () => {
-	const legacy: TLegacyPaintState = {
-		regions: [
-			{
-				id: "a",
-				number: 1,
-				labelPosition: { x: 150, y: 100 },
-				points: [50, 50, 250, 50, 250, 150, 50, 150],
-			},
-		],
-		fills: { a: "#00ff00", gone: "#0000ff" },
-		strokes: [
-			{
-				id: "1",
-				regionId: "a",
-				points: [60, 60, 70, 70],
-				color: "#ff0000",
-				strokeWidth: 10,
-			},
-			{
-				id: "2",
-				regionId: "a",
-				points: [60, 60],
-				color: "#000000",
-				strokeWidth: 10,
-				isEraser: true,
-			},
-		],
-	};
-
-	it("upgrades canvases saved by the first version", () => {
-		const doc = upgradeLegacyState(legacy);
-		const scale = 2048 / 224;
-		expect(doc.width).toBe(2048);
-		expect(doc.ops).toHaveLength(3);
-		expect(doc.ops[0]).toMatchObject({ type: "region", color: "#00ff00" });
-		expect(doc.ops[1]).toMatchObject({
-			type: "stroke",
-			size: 10 * scale,
-			points: [22 * scale, 22 * scale, 0.5, 32 * scale, 32 * scale, 0.5],
-		});
-		expect(doc.ops[1]).not.toHaveProperty("erase");
-		expect(doc.ops[2]).toMatchObject({ erase: true });
-	});
-
-	it("starts pages from pictures, patterns, and nothing", () => {
-		expect(createDocument("cat", false).art).toEqual({
-			kind: "picture",
-			id: "cat",
-		});
-		expect(createDocument("grid", true)).toMatchObject({
-			width: 1536,
-			height: 2048,
-			art: { kind: "regions" },
-		});
-		expect(createDocument(undefined, false).art).toEqual({ kind: "blank" });
-	});
-
 	it("drops what was painted before the last clear", () => {
 		const fill = { type: "region", color: "#ffffff", at: [0, 0] } as const;
 		const kept = { ...fill, color: "#000000" };
@@ -223,7 +91,15 @@ describe("Autosaver", () => {
 	const setup = (save: () => Promise<unknown>) => {
 		const statuses: string[] = [];
 		let busy = false;
-		const doc = createDocument("blank", false);
+		const doc = createDocument({
+			kind: "numbers",
+			width: 1,
+			height: 1,
+			colors: ["#ffffff"],
+			areas: [{ number: 1, x: 0.5, y: 0.5, radius: 0.5 }],
+			lines: "",
+			runs: [0, 1],
+		});
 		const getDocument = vi.fn((_final: boolean): TPaintDocument => doc);
 		const saver = new Autosaver({
 			getDocument,

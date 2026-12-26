@@ -76,8 +76,7 @@ export type TPaintTools = {
 	onToolChange: (tool: TPaintTool) => void;
 	brush: TBrushId;
 	onBrushChange: (brush: TBrushId) => void;
-	/** Null when the page has no lines to stay inside. */
-	stayInLines: boolean | null;
+	stayInLines: boolean;
 	onStayInLinesChange: (value: boolean) => void;
 };
 
@@ -85,7 +84,6 @@ function LinesToggle({
 	stayInLines,
 	onStayInLinesChange,
 }: Pick<TPaintTools, "stayInLines" | "onStayInLinesChange">) {
-	if (stayInLines === null) return null;
 	return (
 		<ToolButton
 			label={
@@ -143,12 +141,8 @@ export function ToolRail({
 					<Icon />
 				</ToolButton>
 			))}
-			{stayInLines !== null && (
-				<>
-					<hr className="mx-1 my-1 border-(--line)" />
-					<LinesToggle {...{ stayInLines, onStayInLinesChange }} />
-				</>
-			)}
+			<hr className="mx-1 my-1 border-(--line)" />
+			<LinesToggle {...{ stayInLines, onStayInLinesChange }} />
 		</div>
 	);
 }
@@ -162,16 +156,14 @@ export function ToolDock({
 	onStayInLinesChange,
 	size,
 	onSizeChange,
-	color,
-	openPanel,
-	onPanelToggle,
+	optionsOpen,
+	onOptionsToggle,
 }: Omit<TPaintTools, "onBrushChange"> & {
 	size: number;
 	onSizeChange: (size: number) => void;
-	/** Null when the paints are shown elsewhere. */
-	color: string | null;
-	openPanel: "brush" | "color" | null;
-	onPanelToggle: (panel: "brush" | "color") => void;
+	/** Whether the brush's options are showing. */
+	optionsOpen: boolean;
+	onOptionsToggle: () => void;
 }) {
 	const BrushIcon = BRUSH_ICONS[brush];
 	return (
@@ -190,10 +182,10 @@ export function ToolDock({
 					label="Brush"
 					className="size-11"
 					active={tool === "brush"}
-					aria-expanded={openPanel === "brush"}
+					aria-expanded={optionsOpen}
 					// First tap selects the brush, the next opens its options
 					onClick={() =>
-						tool === "brush" ? onPanelToggle("brush") : onToolChange("brush")
+						tool === "brush" ? onOptionsToggle() : onToolChange("brush")
 					}
 				>
 					<BrushIcon />
@@ -210,16 +202,6 @@ export function ToolDock({
 					</ToolButton>
 				))}
 				<LinesToggle {...{ stayInLines, onStayInLinesChange }} />
-				{color && (
-					<button
-						type="button"
-						aria-label="Color"
-						aria-expanded={openPanel === "color"}
-						onClick={() => onPanelToggle("color")}
-						className="mx-0.5 size-10 shrink-0 cursor-pointer touch-manipulation rounded-full border-3 border-white shadow-[0_0_0_1.5px_rgba(0,0,0,0.35)] outline-none focus-visible:ring-4 focus-visible:ring-ring"
-						style={{ backgroundColor: color }}
-					/>
-				)}
 			</div>
 		</div>
 	);

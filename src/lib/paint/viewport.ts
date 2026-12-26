@@ -30,7 +30,6 @@ export type TViewportEvents = {
 	/** The stylus touched the page for the first time. */
 	onPenDetected: () => void;
 	onColorPicked: (color: string) => void;
-	onColorUsed: (color: string) => void;
 	/** Zoom relative to the whole page fitting the screen. */
 	onZoomChange: (zoom: number) => void;
 	/** The painting changed, including by undo and redo. */
@@ -40,7 +39,7 @@ export type TViewportEvents = {
 /** The last finger may move this far, in pixels, and still count as a tap. */
 const TAP_SLOP = 12;
 const TAP_MS = 300;
-/** How far a paint-by-number touch may miss its area, in screen pixels. */
+/** How far a touch may miss its area, in screen pixels. */
 const AIM_REACH = 14;
 /** Room to leave around an area when moving to it, in screen pixels. */
 const FOCUS_RADIUS = 20;
@@ -383,8 +382,7 @@ export class PaintViewport {
 		};
 		if (drawAll) {
 			this.sharpNumbers =
-				this.settling === undefined &&
-				(this.surface.numbers?.canBeSharp(visible) ?? false);
+				this.settling === undefined && this.surface.numbers.canBeSharp(visible);
 		}
 		this.surface.show(ctx, visible, this.sharpNumbers);
 		ctx.strokeStyle = "rgba(0, 0, 0, 0.18)";
@@ -701,17 +699,11 @@ export class PaintViewport {
 				this.surface.addPoint(raw.x, raw.y, pressure);
 			}
 			this.surface.endStroke();
-			if (this.settings.tool === "brush") {
-				this.events.onColorUsed(this.settings.color);
-			}
 		} else if (action?.kind === "fill") {
 			const { start, last } = action;
 			const { color } = this.settings;
-			if (
-				Math.hypot(last.x - start.x, last.y - start.y) <= TAP_SLOP &&
-				this.surface.fill(this.aim(toPage(this.view, start)), color)
-			) {
-				this.events.onColorUsed(color);
+			if (Math.hypot(last.x - start.x, last.y - start.y) <= TAP_SLOP) {
+				this.surface.fill(this.aim(toPage(this.view, start)), color);
 			}
 		} else if (action?.kind === "pick") {
 			if (action.color) this.events.onColorPicked(action.color);
