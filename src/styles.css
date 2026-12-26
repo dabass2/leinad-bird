@@ -645,7 +645,6 @@ a {
 
 /* The table that puzzles are done on, in the site's own colours */
 .puzzle-playing {
-  --puzzle-table: #dbe2c4;
   --puzzle-surface: #fffdf4;
   --puzzle-dots: #e6e3d0;
   --puzzle-board: #ffffff;
@@ -671,7 +670,6 @@ a {
 }
 
 .dark .puzzle-playing {
-  --puzzle-table: #14150f;
   --puzzle-surface: #26251d;
   --puzzle-dots: #3a382d;
   --puzzle-board: #17160f;

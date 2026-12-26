@@ -1061,7 +1061,7 @@ export class PuzzleScene {
 		const newLayer = (
 			layer: Partial<TRenderLayer> & Pick<TRenderLayer, "camera">,
 		): TRenderLayer => ({
-			table: null,
+			hasTable: false,
 			groups: [],
 			trays: [],
 			flashes: [],
@@ -1075,7 +1075,7 @@ export class PuzzleScene {
 		});
 		const table = newLayer({
 			camera: this.camera,
-			table: puzzle.table,
+			hasTable: true,
 			trays: puzzle.trays
 				.filter((tray) => !tray.pin)
 				.map((tray) => ({

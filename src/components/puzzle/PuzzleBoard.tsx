@@ -178,6 +178,7 @@ export function PuzzleBoard({
 	const [isZoomedIn, setIsZoomedIn] = useState(false);
 	const [edgesOnly, setEdgesOnly] = useState(false);
 	const [confirmRestart, setConfirmRestart] = useState(false);
+	const [confirmGather, setConfirmGather] = useState(false);
 	const [penSeen, setPenSeen] = useState(false);
 	const [fingersMove, setFingersMove] = useState(true);
 	const [trays, setTrays] = useState<TTrayInfo[]>([]);
@@ -373,7 +374,7 @@ export function PuzzleBoard({
 	};
 
 	return (
-		<main className="fixed inset-0 z-40 h-dvh touch-none overflow-hidden bg-(--puzzle-table) text-(--sea-ink) select-none">
+		<main className="fixed inset-0 z-40 h-dvh touch-none overflow-hidden bg-(--puzzle-surface) text-(--sea-ink) select-none">
 			<h1 className="sr-only">{image.title} puzzle</h1>
 			<canvas
 				ref={canvasRef}
@@ -454,7 +455,7 @@ export function PuzzleBoard({
 										? "Gather loose pieces into the pile, except those in trays"
 										: "Gather loose pieces into the pile"
 								}
-								onClick={() => sceneRef.current?.gather()}
+								onClick={() => setConfirmGather(true)}
 							/>
 							<ToolButton
 								icon={Grid2x2Plus}
@@ -631,6 +632,25 @@ export function PuzzleBoard({
 					<AlertDialogFooter>
 						<AlertDialogCancel>Cancel</AlertDialogCancel>
 						<AlertDialogAction onClick={restart}>Start over</AlertDialogAction>
+					</AlertDialogFooter>
+				</AlertDialogContent>
+			</AlertDialog>
+
+			<AlertDialog open={confirmGather} onOpenChange={setConfirmGather}>
+				<AlertDialogContent size="sm">
+					<AlertDialogHeader>
+						<AlertDialogTitle>Gather all loose pieces?</AlertDialogTitle>
+						<AlertDialogDescription>
+							Every loose piece will go back in the pile
+							{hasTrays && ", except those in trays"}. Pieces you've joined stay
+							together.
+						</AlertDialogDescription>
+					</AlertDialogHeader>
+					<AlertDialogFooter>
+						<AlertDialogCancel>Cancel</AlertDialogCancel>
+						<AlertDialogAction onClick={() => sceneRef.current?.gather()}>
+							Gather
+						</AlertDialogAction>
 					</AlertDialogFooter>
 				</AlertDialogContent>
 			</AlertDialog>

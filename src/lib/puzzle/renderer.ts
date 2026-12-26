@@ -37,8 +37,8 @@ interface TRenderTray {
 /** What's drawn with one camera, on top of the layers before it. */
 export interface TRenderLayer {
 	camera: TCamera;
-	/** Where to draw the table with the board on it, if it has them */
-	table: TRect | null;
+	/** Whether to draw the table, which fills the screen, with the board on it */
+	hasTable: boolean;
 	/** From bottom to top */
 	groups: TRenderGroup[];
 	/** Boxes over the board and what's on it, but beneath loose pieces */
@@ -235,10 +235,9 @@ const BORDER_PX = 2;
 /** For the tray a held piece would go in */
 const TARGET_BORDER_PX = 4;
 /** Round corners, in CSS px */
-const TABLE_RADIUS = 32;
 const TRAY_RADIUS = 14;
 const BOARD_RADIUS = 2;
-/** Under the table and pinned trays, in CSS px */
+/** Under pinned trays, in CSS px */
 const SHADOW = { blur: 18, drop: 5 };
 /** On the table, so you can tell it moves. In CSS px, up to twice as far apart */
 const DOTS = { apart: 18, radius: 1 };
@@ -424,7 +423,7 @@ export class PuzzleRenderer {
 		const { visible, lifted, flashing } = this.collect(groups, view);
 		// Pieces of one layer never hide behind those of another
 		gl.clear(gl.DEPTH_BUFFER_BIT);
-		if (view.table) this.drawTable(view, view.table);
+		if (view.hasTable) this.drawTable(view);
 		const drawWithPieces = () => {
 			// biome-ignore lint/correctness/useHookAtTopLevel: WebGL's, not a React hook
 			gl.useProgram(program);
@@ -610,15 +609,16 @@ export class PuzzleRenderer {
 		counts.triangles += (corners / 3) * count;
 	}
 
-	private drawTable(view: TRenderView, table: TRect) {
-		const { dpr, surface, dots, board, line } = view;
-		const radius = TABLE_RADIUS * dpr;
-		this.drawBox(view, table, {
-			color: [0, 0, 0, 0.14],
-			radius,
-			isShadow: true,
-		});
-		this.drawBox(view, table, { color: surface, radius, dots });
+	private drawTable(view: TRenderView) {
+		const { camera, dpr, surface, dots, board, line } = view;
+		const scale = camera.scale * dpr;
+		const screen = {
+			x: -camera.x / camera.scale,
+			y: -camera.y / camera.scale,
+			width: this.canvas.width / scale,
+			height: this.canvas.height / scale,
+		};
+		this.drawBox(view, screen, { color: surface, radius: 0, dots });
 		const { width, height } = this.cuts.grid;
 		const rect = { x: 0, y: 0, width, height };
 		const rounded = BOARD_RADIUS * dpr;
