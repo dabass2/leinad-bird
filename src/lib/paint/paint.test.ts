@@ -224,7 +224,7 @@ describe("Autosaver", () => {
 		const statuses: string[] = [];
 		let busy = false;
 		const doc = createDocument("blank", false);
-		const getDocument = vi.fn((): TPaintDocument => doc);
+		const getDocument = vi.fn((_final: boolean): TPaintDocument => doc);
 		const saver = new Autosaver({
 			getDocument,
 			save,
@@ -266,6 +266,16 @@ describe("Autosaver", () => {
 		expect(await saver.flush()).toBe(false);
 		expect(statuses.at(-1)).toBe("error");
 		expect(await saver.flush()).toBe(true);
+		saver.dispose();
+	});
+
+	it("follows quick saves with a complete one when put away", async () => {
+		const { saver, getDocument } = setup(async () => {});
+		saver.touch();
+		await saver.flush();
+		await saver.flush(true);
+		await saver.flush(true);
+		expect(getDocument.mock.calls).toEqual([[false], [true]]);
 		saver.dispose();
 	});
 

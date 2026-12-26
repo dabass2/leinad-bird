@@ -191,7 +191,8 @@ export function PaintWorkspace({ canvasId, template }: TPaintWorkspace) {
 		const canvas = canvasRef.current;
 		if (!surface || !canvas) return;
 		const autosaver = new Autosaver({
-			getDocument: () => surface.toDocument(),
+			needsFinal: surface.thumbnailIsOld,
+			getDocument: (final) => surface.toDocument(final),
 			save: (document) => savePainting(canvasId, document),
 			isBusy: () => viewport.isDrawing || surface.isEncoding,
 			onStatus: setSaveStatus,
@@ -225,7 +226,7 @@ export function PaintWorkspace({ canvasId, template }: TPaintWorkspace) {
 		autosaverRef.current = autosaver;
 
 		const saveIfHidden = () => {
-			if (document.visibilityState === "hidden") void autosaver.flush();
+			if (document.visibilityState === "hidden") void autosaver.flush(true);
 		};
 		const warnIfUnsaved = (e: BeforeUnloadEvent) => {
 			if (!autosaver.hasUnsaved) return;
@@ -247,7 +248,7 @@ export function PaintWorkspace({ canvasId, template }: TPaintWorkspace) {
 	}, [surface]);
 
 	useEffect(() => {
-		surface?.numbers?.setActive(number);
+		surface?.setActiveNumber(number);
 		viewportRef.current?.update(viewportSettings);
 	});
 
@@ -347,7 +348,7 @@ export function PaintWorkspace({ canvasId, template }: TPaintWorkspace) {
 	});
 
 	const leave = async () => {
-		const saved = (await autosaverRef.current?.flush()) ?? true;
+		const saved = (await autosaverRef.current?.flush(true)) ?? true;
 		if (saved) navigate({ to: "/paint" });
 		else setConfirmLeave(true);
 	};

@@ -21,6 +21,7 @@ import { rgbToHex } from "./color";
 import type { TCoveragePatch } from "./coverage";
 import { PAINT_OUTLINE_COLOR, regionsToPath } from "./diagrams";
 import { withoutClearedOps } from "./document";
+import { encodePng } from "./encode";
 import { drawNumberLines, NumberLayer } from "./numbers";
 import { getPicture, pictureSvg, svgDataUrl } from "./pictures";
 import { boundsOfLabels, findLines, floodFill, labelRegions } from "./raster";
@@ -123,16 +124,21 @@ export class PaintSurface {
 	readonly width: number;
 	readonly height: number;
 	readonly art: TArt;
+	/** Whether it was opened with an out of date thumbnail. */
+	readonly thumbnailIsOld: boolean;
 	/** Set on a paint-by-number page. */
 	readonly numbers: NumberLayer | null = null;
+	/** The painting changed. */
+	onChange: (() => void) | null = null;
 	/** Gets the part of the page that looks different, or null for none. */
-	onChange: ((rect: TRect | null) => void) | null = null;
+	onRedraw: ((rect: TRect | null) => void) | null = null;
 
 	/** Paint from before `ops`, which can no longer be undone. */
 	private base: TSnapshot | null = null;
 	/** `base` encoded for saving; null until that's done. */
 	private baseUrl: string | null = null;
 	private encoding = false;
+	private lastThumbnail: string | undefined;
 	private checkpoint: TCheckpoint | null = null;
 	private ops: TPaintOp[] = [];
 	private redoOps: TPaintOp[] = [];
@@ -144,6 +150,13 @@ export class PaintSurface {
 	private readonly ink: HTMLCanvasElement;
 	private readonly inkCtx: CanvasRenderingContext2D;
 	private readonly stroke: HTMLCanvasElement;
+	/** The page as shown on screen, but for the numbers. */
+	private readonly composite: HTMLCanvasElement;
+	private readonly compositeCtx: CanvasRenderingContext2D;
+	/** The part of `composite` that is out of date. */
+	private stale: TRect | null = null;
+	/** The end of the stroke in progress, which still moves. */
+	private liveEnd: TRect | null = null;
 	private readonly strokeCtx: CanvasRenderingContext2D;
 	private readonly regions: { lines: Uint8Array; labels: Int32Array } | null;
 	private readonly masks = new Map<number, TMask>();
@@ -157,6 +170,8 @@ export class PaintSurface {
 		private readonly artCanvas: HTMLCanvasElement | null,
 		baseImage: HTMLImageElement | null,
 	) {
+		this.lastThumbnail = doc.thumbnail;
+		this.thumbnailIsOld = doc.thumbnailIsOld ?? false;
 		this.width = doc.width;
 		this.height = doc.height;
 		this.art = doc.art;
@@ -166,6 +181,9 @@ export class PaintSurface {
 		this.inkCtx = context2d(this.ink);
 		this.stroke = createCanvas(doc.width, doc.height);
 		this.strokeCtx = context2d(this.stroke);
+		this.composite = createCanvas(doc.width, doc.height);
+		this.compositeCtx = context2d(this.composite);
+		this.stale = this.page;
 		if (doc.art.kind === "numbers") {
 			this.numbers = new NumberLayer(doc.art, doc.width, doc.height);
 			this.regions = this.numbers.regions;
@@ -221,6 +239,7 @@ export class PaintSurface {
 			this.paint,
 			this.ink,
 			this.stroke,
+			this.composite,
 			this.artCanvas,
 			this.base?.canvas,
 			this.checkpoint?.canvas,
@@ -305,6 +324,8 @@ export class PaintSurface {
 		this.live = null;
 		live.renderer.finish();
 		this.refreshStroke(live, null);
+		this.changed(this.liveEnd);
+		this.liveEnd = null;
 		const rect = snapRect(live.bounds, this.width, this.height);
 		const visible = live.mask ? intersectRect(rect, live.mask.rect) : rect;
 		if (visible) {
@@ -324,9 +345,14 @@ export class PaintSurface {
 		this.live = null;
 		this.numbers?.coverage.cancelStroke();
 		const drawn = unionRect(live.bounds, live.renderer.takeDirty());
-		this.clearStroke(
-			snapRect(unionRect(drawn, live.tail), this.width, this.height),
+		const rect = snapRect(
+			unionRect(unionRect(drawn, live.tail), this.liveEnd),
+			this.width,
+			this.height,
 		);
+		this.liveEnd = null;
+		this.clearStroke(rect);
+		this.changed(rect);
 	}
 
 	private startStroke(op: TStrokeOp): TLiveStroke {
@@ -344,7 +370,20 @@ export class PaintSurface {
 	 * pointer. Returns the part of the page that changed.
 	 */
 	updateLive(pointer: TPoint | null) {
-		return this.live ? this.refreshStroke(this.live, pointer) : null;
+		if (!this.live) return null;
+		this.liveEnd = this.refreshStroke(this.live, pointer);
+		this.stale = unionRect(this.stale, this.liveEnd);
+		return this.liveEnd;
+	}
+
+	/** Chooses the paint, by number, whose areas are marked and aimed for. */
+	setActiveNumber(number: number) {
+		if (this.numbers?.setActive(number)) this.changed(this.page);
+	}
+
+	private changed(rect: TRect | null) {
+		this.stale = unionRect(this.stale, rect);
+		this.onRedraw?.(rect);
 	}
 
 	/** Brings `stroke` up to date with what was added to `ink`. */
@@ -553,7 +592,8 @@ export class PaintSurface {
 			this.checkpoint = null;
 		}
 		const finished = this.numbers?.update() ?? null;
-		this.onChange?.(patch ? unionRect(patch.rect, finished) : this.page);
+		this.changed(patch ? unionRect(patch.rect, finished) : this.page);
+		this.onChange?.();
 	}
 
 	redo() {
@@ -601,7 +641,8 @@ export class PaintSurface {
 		this.ops.push(op);
 		this.updateCheckpoint();
 		if (isNew) this.redoOps = [];
-		this.onChange?.(unionRect(rect, finished));
+		this.changed(unionRect(rect, finished));
+		this.onChange?.();
 	}
 
 	private snapshot(): TSnapshot {
@@ -619,7 +660,7 @@ export class PaintSurface {
 		if (!base) return;
 		this.encoding = true;
 		try {
-			const url = await toDataUrl(base.canvas);
+			const url = await encodePng(base.canvas);
 			if (this.base === base) this.baseUrl = url;
 		} catch (err) {
 			// `toDocument` tries again
@@ -713,14 +754,35 @@ export class PaintSurface {
 	// ---- Output ----
 
 	/**
-	 * Draws the page at the context's current transform, which must have nothing
-	 * under it yet. Text outside `visible`, a part of the page, is skipped.
+	 * Draws the page for the screen, at the context's current transform. All but
+	 * the numbers come from `composite`, so moving the page stays cheap however
+	 * much is on it.
 	 */
-	render(
-		ctx: CanvasRenderingContext2D,
-		visible: TRect | null = null,
-		showHints = false,
-	) {
+	show(ctx: CanvasRenderingContext2D, visible: TRect, sharpNumbers: boolean) {
+		const rect = snapRect(this.stale, this.width, this.height);
+		this.stale = null;
+		if (rect) {
+			const page = this.compositeCtx;
+			page.save();
+			page.beginPath();
+			page.rect(rect.x, rect.y, rect.width, rect.height);
+			page.clip();
+			page.clearRect(rect.x, rect.y, rect.width, rect.height);
+			this.renderLayers(page, true);
+			page.restore();
+		}
+		ctx.drawImage(this.composite, 0, 0);
+		this.numbers?.drawNumbers(ctx, visible, sharpNumbers);
+	}
+
+	/** Draws the finished page, with nothing that's only meant for the screen. */
+	private render(ctx: CanvasRenderingContext2D) {
+		this.renderLayers(ctx, false);
+		this.numbers?.drawNumbers(ctx, this.page, false);
+	}
+
+	/** Draws all but the numbers. The context must have nothing under it yet. */
+	private renderLayers(ctx: CanvasRenderingContext2D, withHints: boolean) {
 		ctx.drawImage(this.paint, 0, 0);
 		if (this.live) {
 			ctx.save();
@@ -732,7 +794,7 @@ export class PaintSurface {
 		ctx.save();
 		// The page goes in behind, so the eraser above only removes paint
 		ctx.globalCompositeOperation = "destination-over";
-		if (showHints) this.numbers?.drawHints(ctx);
+		if (withHints) this.numbers?.drawHints(ctx);
 		ctx.fillStyle = PAGE_COLOR;
 		ctx.fillRect(0, 0, this.width, this.height);
 		if (this.artCanvas) {
@@ -740,7 +802,6 @@ export class PaintSurface {
 			ctx.drawImage(this.artCanvas, 0, 0);
 		}
 		ctx.restore();
-		this.numbers?.drawNumbers(ctx, visible);
 	}
 
 	/**
@@ -787,7 +848,13 @@ export class PaintSurface {
 		});
 	}
 
-	toDocument(): TPaintDocument {
+	/**
+	 * The painting as it is now. Making a new thumbnail means waiting for the
+	 * graphics card, so while painting continues, leave out `withThumbnail` to
+	 * keep the previous one.
+	 */
+	toDocument(withThumbnail = true): TPaintDocument {
+		if (withThumbnail) this.lastThumbnail = this.thumbnail();
 		const ops = withoutClearedOps(this.ops);
 		// A clear wiped the older paint as well
 		const wasCleared = ops.length < this.ops.length;
@@ -802,24 +869,10 @@ export class PaintSurface {
 			art: this.art,
 			...(base && { base }),
 			ops,
-			thumbnail: this.thumbnail(),
+			thumbnail: this.lastThumbnail,
+			...(!withThumbnail && { thumbnailIsOld: true }),
 		};
 	}
-}
-
-function toDataUrl(canvas: HTMLCanvasElement) {
-	return new Promise<string>((resolve, reject) => {
-		canvas.toBlob((blob) => {
-			if (!blob) {
-				reject(new Error("The canvas is empty"));
-				return;
-			}
-			const reader = new FileReader();
-			reader.onload = () => resolve(reader.result as string);
-			reader.onerror = () => reject(reader.error);
-			reader.readAsDataURL(blob);
-		}, "image/png");
-	});
 }
 
 function intersectRect(a: TRect | null, b: TRect): TRect | null {
