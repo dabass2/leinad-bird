@@ -37,9 +37,12 @@ const TOOLS: {
 	{ id: "pan", label: "Move the page", shortcut: "H", Icon: Hand },
 ];
 
-/** The floating card look shared by the toolbars and panels. */
+/**
+ * The floating card look shared by the toolbars and panels. No background blur:
+ * it would have to be redone for every frame of a stroke.
+ */
 export const PAINT_CARD =
-	"border border-(--line) bg-popover/95 text-popover-foreground shadow-lg shadow-black/10 backdrop-blur-md";
+	"border border-(--line) bg-popover/95 text-popover-foreground shadow-lg shadow-black/10";
 
 export function ToolButton({
 	label,

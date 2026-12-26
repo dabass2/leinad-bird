@@ -92,6 +92,8 @@ export type TPaintDocument = {
 	ops: TPaintOp[];
 	/** Small JPEG data URL shown in the gallery. */
 	thumbnail?: string;
+	/** The thumbnail is from before the latest changes. */
+	thumbnailIsOld?: boolean;
 };
 
 /** What the first version of the app saved. Upgraded when it is opened. */

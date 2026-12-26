@@ -21,6 +21,11 @@ const HINT_ALPHA = 34;
 /** Hints are drawn at a fraction of the page size, to save memory. */
 const HINT_SHRINK = 2;
 const HINT_STRIPE = 8;
+/**
+ * Up to this many numbers are drawn as sharp text. Browsers draw outlined text
+ * slowly, so beyond it a ready-made picture of the numbers is used.
+ */
+const MAX_SHARP_NUMBERS = 120;
 
 export type TNumberProgress = {
 	done: number;
@@ -65,8 +70,10 @@ export function drawNumbers(
 	// Keeps a number readable over paint that doesn't belong there
 	ctx.strokeStyle = "rgba(255, 255, 255, 0.75)";
 	for (const { number, x, y, radius } of areas) {
-		// The biggest type that fits in the area, within reason
-		const size = Math.min(17, radius / (number > 9 ? 0.66 : 0.52));
+		// The biggest type that fits in the area, within reason, and
+		// in steps, as every size of type has to be prepared separately
+		const fit = Math.min(17, radius / (number > 9 ? 0.66 : 0.52));
+		const size = Math.max(1, Math.floor(fit * 2) / 2);
 		ctx.font = `${size}px Arial, sans-serif`;
 		ctx.lineWidth = size * 0.2;
 		const baseline = y + size * 0.36;
@@ -138,6 +145,8 @@ export class NumberLayer {
 	private readonly scale: number;
 	private readonly done: Uint8Array;
 	private readonly hints: HTMLCanvasElement;
+	/** The numbers still showing, at page size. */
+	private readonly print: HTMLCanvasElement;
 	private active: number | null = null;
 
 	constructor(
@@ -167,6 +176,12 @@ export class NumberLayer {
 			Math.ceil(width / HINT_SHRINK),
 			Math.ceil(height / HINT_SHRINK),
 		);
+		this.print = createCanvas(width, height);
+		this.printNumbers(this.page);
+	}
+
+	private get page(): TRect {
+		return { x: 0, y: 0, width: this.width, height: this.height };
 	}
 
 	get regions() {
@@ -175,14 +190,16 @@ export class NumberLayer {
 
 	dispose() {
 		this.hints.width = this.hints.height = 0;
+		this.print.width = this.print.height = 0;
 		this.coverage.dispose();
 	}
 
-	/** Chooses the paint, by number, whose areas are marked and aimed for. */
-	setActive(number: number | null) {
-		if (number === this.active) return;
+	/** See `PaintSurface.setActiveNumber`. Returns whether it changed. */
+	setActive(number: number) {
+		if (number === this.active) return false;
 		this.active = number;
-		this.drawHintsIn({ x: 0, y: 0, width: this.width, height: this.height });
+		this.drawHintsIn(this.page);
+		return true;
 	}
 
 	private boundsOf(id: number): TRect {
@@ -202,14 +219,18 @@ export class NumberLayer {
 	 */
 	update(): TRect | null {
 		let changed: TRect | null = null;
+		const toPrint: TRect[] = [];
 		for (let id = 0; id < this.done.length; id++) {
 			const isDone = this.coverage.shareOf(id) >= DONE_SHARE ? 1 : 0;
 			if (isDone === this.done[id]) continue;
 			this.done[id] = isDone;
 			const rect = this.boundsOf(id);
 			if (this.art.areas[id].number === this.active) this.drawHintsIn(rect);
+			toPrint.push(this.reachOf(this.art.areas[id]));
 			changed = unionRect(changed, rect);
 		}
+		if (toPrint.length > MAX_SHARP_NUMBERS) this.printNumbers(this.page);
+		else for (const rect of toPrint) this.printNumbers(rect);
 		return changed;
 	}
 
@@ -318,26 +339,61 @@ export class NumberLayer {
 		ctx.putImageData(image, left, top);
 	}
 
-	/** Prints the numbers of the unpainted areas that reach into `visible`. */
-	drawNumbers(ctx: CanvasRenderingContext2D, visible: TRect | null) {
-		const { scale } = this;
+	/** The part of the page an area's number may cover. */
+	private reachOf({ x, y, radius }: TNumberArea): TRect {
+		// Wide numbers can stick out of the circle a little
+		const reach = radius * 1.5 * this.scale;
+		return {
+			x: Math.floor(x * this.scale - reach),
+			y: Math.floor(y * this.scale - reach),
+			width: Math.ceil(reach * 2) + 1,
+			height: Math.ceil(reach * 2) + 1,
+		};
+	}
+
+	private numbersIn(rect: TRect) {
+		return this.art.areas.filter((area, id) => {
+			if (this.done[id]) return false;
+			const reach = this.reachOf(area);
+			return (
+				reach.x < rect.x + rect.width &&
+				reach.y < rect.y + rect.height &&
+				reach.x + reach.width > rect.x &&
+				reach.y + reach.height > rect.y
+			);
+		});
+	}
+
+	/** Brings the ready-made picture up to date in one part of the page. */
+	private printNumbers(rect: TRect) {
+		const ctx = context2d(this.print);
 		ctx.save();
-		ctx.scale(scale, scale);
-		drawNumbers(
-			ctx,
-			this.art.areas.filter(({ x, y, radius }, id) => {
-				if (this.done[id]) return false;
-				if (!visible) return true;
-				// Wide numbers can stick out of the circle a little
-				const reach = radius * 1.5 * scale;
-				return (
-					x * scale + reach > visible.x &&
-					y * scale + reach > visible.y &&
-					x * scale - reach < visible.x + visible.width &&
-					y * scale - reach < visible.y + visible.height
-				);
-			}),
-		);
+		ctx.beginPath();
+		ctx.rect(rect.x, rect.y, rect.width, rect.height);
+		ctx.clip();
+		ctx.clearRect(rect.x, rect.y, rect.width, rect.height);
+		ctx.scale(this.scale, this.scale);
+		drawNumbers(ctx, this.numbersIn(rect));
 		ctx.restore();
+	}
+
+	/**
+	 * Draws the numbers of the areas that aren't painted yet. `sharp` ones are
+	 * drawn as text; the others only suit a page shown at about its own size.
+	 */
+	drawNumbers(ctx: CanvasRenderingContext2D, visible: TRect, sharp: boolean) {
+		if (!sharp) {
+			ctx.drawImage(this.print, 0, 0);
+			return;
+		}
+		ctx.save();
+		ctx.scale(this.scale, this.scale);
+		drawNumbers(ctx, this.numbersIn(visible));
+		ctx.restore();
+	}
+
+	/** Whether few enough numbers show to draw them as text. */
+	canBeSharp(visible: TRect) {
+		return this.numbersIn(visible).length <= MAX_SHARP_NUMBERS;
 	}
 }
