@@ -138,10 +138,9 @@ export class NumberLayer {
 	/** Per page pixel, the index of its area plus one. */
 	readonly labels: Int32Array;
 	/** The rectangle around each label; see `boundsOfLabels`. */
-	readonly bounds: Int32Array;
+	private readonly bounds: Int32Array;
 	/** What has been painted so far. Tell it about every change. */
 	readonly coverage: Coverage;
-	private readonly lines: Uint8Array;
 	private readonly scale: number;
 	private readonly done: Uint8Array;
 	private readonly hints: HTMLCanvasElement;
@@ -156,16 +155,16 @@ export class NumberLayer {
 	) {
 		const walls = createCanvas(width, height);
 		drawLines(walls, art, "#000000", WALL_WIDTH);
-		this.lines = findLines(
+		const lines = findLines(
 			context2d(walls).getImageData(0, 0, width, height).data,
 		);
 		walls.width = walls.height = 0;
-		this.labels = labelAreas(this.lines, width, height, art);
+		this.labels = labelAreas(lines, width, height, art);
 		this.bounds = boundsOfLabels(this.labels, width, height);
 		this.scale = width / art.width;
 		this.coverage = new Coverage(
 			this.labels,
-			this.lines,
+			lines,
 			width,
 			height,
 			art.areas.map(({ number }) => number - 1),
@@ -184,10 +183,6 @@ export class NumberLayer {
 		return { x: 0, y: 0, width: this.width, height: this.height };
 	}
 
-	get regions() {
-		return { lines: this.lines, labels: this.labels };
-	}
-
 	dispose() {
 		this.hints.width = this.hints.height = 0;
 		this.print.width = this.print.height = 0;
@@ -202,14 +197,14 @@ export class NumberLayer {
 		return true;
 	}
 
-	private boundsOf(id: number): TRect {
-		const b = (id + 1) * 4;
-		const { bounds } = this;
+	/** The smallest rectangle around an area, by index. */
+	boundsOf(id: number): TRect {
+		const [left, top, right, bottom] = this.bounds.subarray((id + 1) * 4);
 		return {
-			x: bounds[b],
-			y: bounds[b + 1],
-			width: bounds[b + 2] - bounds[b] + 1,
-			height: bounds[b + 3] - bounds[b + 1] + 1,
+			x: left,
+			y: top,
+			width: right - left + 1,
+			height: bottom - top + 1,
 		};
 	}
 

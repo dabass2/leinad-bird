@@ -1,4 +1,4 @@
-import { Link, useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import {
 	AlertDialog,
@@ -19,15 +19,13 @@ import {
 	type TSaveStatus,
 	waitForSaves,
 } from "#/lib/paint/autosave";
+import { loadPainting, savePainting } from "#/lib/paint/browserPages";
 import { BRUSH_SIZE, BRUSHES } from "#/lib/paint/brushes";
-import { createDocument } from "#/lib/paint/document";
-import { loadPainting, savePainting } from "#/lib/paint/library";
 import type { TNumberProgress } from "#/lib/paint/numbers";
 import { PaintSurface } from "#/lib/paint/surface";
 import { PaintViewport, type TViewportSettings } from "#/lib/paint/viewport";
 import type { TBrushId, TPaintTool } from "#/types/paint";
 import { BrushPanel } from "./BrushPanel";
-import { ColorPanel } from "./ColorPanel";
 import { NumberPalette } from "./NumberPalette";
 import { BrushPicker, PAINT_CARD, ToolDock, ToolRail } from "./PaintTools";
 import { PaintTopBar } from "./PaintTopBar";
@@ -45,9 +43,7 @@ const TOOL_SHORTCUTS: Record<string, TPaintTool> = {
 /** Space the toolbars take up, so the page is centered in what's left. */
 const WIDE_INSETS = { top: 76, right: 20, bottom: 20, left: 84 };
 const PANEL_INSET = 300;
-const COMPACT_INSETS = { top: 68, right: 8, bottom: 116, left: 8 };
-/** With the row of numbered paints above the dock. */
-const COMPACT_NUMBERS_INSETS = { ...COMPACT_INSETS, bottom: 232 };
+const COMPACT_INSETS = { top: 68, right: 8, bottom: 232, left: 8 };
 
 async function exportImage(surface: PaintSurface) {
 	const blob = await surface.toPng();
@@ -70,37 +66,30 @@ async function exportImage(surface: PaintSurface) {
 	setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-export type TPaintWorkspace = {
-	canvasId: string;
-	/** Picture or pattern to start from if this canvas hasn't been saved yet */
-	template?: string;
-};
-
-export function PaintWorkspace({ canvasId, template }: TPaintWorkspace) {
+export function PaintWorkspace({ canvasId }: { canvasId: string }) {
 	const navigate = useNavigate();
 	const { width, height } = useViewportSize();
 	const compact = width < 768 || height < 520;
 
 	const [surface, setSurface] = useState<PaintSurface | null>(null);
-	const [loadError, setLoadError] = useState(false);
-	const { prefs, update, updateTool, addRecentColor, toggleSavedColor } =
-		usePaintPrefs();
+	const [loadError, setLoadError] = useState<"missing" | "failed" | null>(null);
+	const { prefs, update, updateTool } = usePaintPrefs();
 	const [tool, setTool] = useState<TPaintTool>("brush");
 	const [stayInLines, setStayInLines] = useState(true);
 	const [penOnly, setPenOnly] = useState<boolean | null>(null);
 	const [sidePanelOpen, setSidePanelOpen] = useState(true);
-	const [sheet, setSheet] = useState<"brush" | "color" | null>(null);
+	const [sheetOpen, setSheetOpen] = useState(false);
 	const [history, setHistory] = useState({ canUndo: false, canRedo: false });
 	const [zoom, setZoom] = useState(1);
 	const [saveStatus, setSaveStatus] = useState<TSaveStatus>("saved");
 	const [notice, setNotice] = useState<string | null>(null);
 	const [confirmLeave, setConfirmLeave] = useState(false);
 
-	/** The chosen paint on a paint-by-number page, counting from 1. */
+	/** The chosen paint, counting from 1. */
 	const [number, setNumber] = useState(1);
 	const [progress, setProgress] = useState<TNumberProgress | null>(null);
-	const paints = surface?.art.kind === "numbers" ? surface.art.colors : null;
-	const color = paints?.[number - 1] ?? prefs.color;
+	const paints = surface?.art.colors ?? [];
+	const color = paints[number - 1] ?? "#000000";
 
 	const canvasRef = useRef<HTMLCanvasElement>(null);
 	const viewportRef = useRef<PaintViewport | null>(null);
@@ -119,9 +108,7 @@ export function PaintWorkspace({ canvasId, template }: TPaintWorkspace) {
 		stayInLines,
 		penOnly: penOnly === true,
 		insets: compact
-			? paints
-				? COMPACT_NUMBERS_INSETS
-				: COMPACT_INSETS
+			? COMPACT_INSETS
 			: {
 					...WIDE_INSETS,
 					right: sidePanelOpen ? PANEL_INSET : WIDE_INSETS.right,
@@ -133,52 +120,45 @@ export function PaintWorkspace({ canvasId, template }: TPaintWorkspace) {
 			toolBeforePickRef.current = tool === "eraser" ? "brush" : tool;
 		}
 		setTool(next);
-		setSheet(null);
+		setSheetOpen(false);
 	};
 	const changeBrush = (brush: TBrushId) => {
 		update({ brush });
 		setTool("brush");
 	};
-	const changeColor = (color: string) => {
-		update({ color });
-		// Choosing a color means wanting to paint with it
-		if (tool === "eraser") setTool("brush");
-	};
-
 	const changeNumber = (next: number) => {
 		setNumber(next);
 		if (tool !== "brush" && tool !== "fill") setTool("brush");
 	};
 	const findNextArea = () => {
 		const viewport = viewportRef.current;
-		const area = viewport && surface?.numbers?.nextArea(viewport.center);
+		const area = viewport && surface?.numbers.nextArea(viewport.center);
 		if (area) viewport.focusOn(area);
 	};
 
 	// Load once per canvas. The route remounts this component for another one.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: load once per canvas
 	useEffect(() => {
 		let cancelled = false;
 		const open = async () => {
 			await waitForSaves();
 			const saved = await loadPainting(canvasId);
 			if (cancelled) return;
-			const opened = await PaintSurface.open(
-				saved ?? createDocument(template, height > width),
-			);
+			if (!saved) {
+				setLoadError("missing");
+				return;
+			}
+			const opened = await PaintSurface.open(saved);
 			if (cancelled) {
 				opened.dispose();
 				return;
 			}
-			// A photo is all fine lines, so there's no telling what's "inside" them
-			if (opened.art.kind === "image") setStayInLines(false);
 			setHistory({ canUndo: opened.canUndo, canRedo: opened.canRedo });
-			setProgress(opened.numbers?.progress ?? null);
+			setProgress(opened.numbers.progress);
 			setSurface(opened);
 		};
 		open().catch((err) => {
 			console.error("Failed to open the painting", err);
-			if (!cancelled) setLoadError(true);
+			if (!cancelled) setLoadError("failed");
 		});
 		return () => {
 			cancelled = true;
@@ -203,22 +183,15 @@ export function PaintWorkspace({ canvasId, template }: TPaintWorkspace) {
 				setNotice("Pencil found. Fingers now move and zoom the page.");
 			},
 			onColorPicked: (picked) => {
-				if (surface.art.kind === "numbers") {
-					setNumber(surface.art.colors.indexOf(picked) + 1);
-				} else {
-					update({ color: picked });
-				}
+				setNumber(surface.art.colors.indexOf(picked) + 1);
 				setTool((current) =>
 					current === "picker" ? toolBeforePickRef.current : current,
 				);
 			},
-			onColorUsed: (used) => {
-				if (!surface.numbers) addRecentColor(used);
-			},
 			onZoomChange: setZoom,
 			onChange: () => {
 				setHistory({ canUndo: surface.canUndo, canRedo: surface.canRedo });
-				setProgress(surface.numbers?.progress ?? null);
+				setProgress(surface.numbers.progress);
 				autosaver.touch();
 			},
 		});
@@ -363,7 +336,7 @@ export function PaintWorkspace({ canvasId, template }: TPaintWorkspace) {
 			onSmoothingChange={(smoothing) => update({ smoothing })}
 		/>
 	);
-	const numberPalette = paints && progress && (
+	const numberPalette = progress && (
 		<NumberPalette
 			colors={paints}
 			number={number}
@@ -373,21 +346,12 @@ export function PaintWorkspace({ canvasId, template }: TPaintWorkspace) {
 			compact={compact}
 		/>
 	);
-	const colorPanel = (
-		<ColorPanel
-			color={prefs.color}
-			onColorChange={changeColor}
-			recentColors={prefs.recentColors}
-			savedColors={prefs.savedColors}
-			onToggleSaved={toggleSavedColor}
-		/>
-	);
 	const tools = {
 		tool,
 		onToolChange: changeTool,
 		brush: prefs.brush,
 		onBrushChange: changeBrush,
-		stayInLines: surface?.hasRegions ? stayInLines : null,
+		stayInLines,
 		onStayInLinesChange: setStayInLines,
 	};
 
@@ -398,14 +362,18 @@ export function PaintWorkspace({ canvasId, template }: TPaintWorkspace) {
 				ref={canvasRef}
 				aria-label="Your painting"
 				className="absolute inset-0 size-full touch-none"
-				onPointerDown={() => setSheet(null)}
+				onPointerDown={() => setSheetOpen(false)}
 			/>
 
 			{loadError ? (
 				<div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-sm">
-					<p className="m-0">Couldn't open this painting.</p>
-					<Button asChild variant="outline">
-						<Link to="/paint">Back to gallery</Link>
+					<p className="m-0 px-4 text-center">
+						{loadError === "missing"
+							? "There's no painting here. Paintings only open in the browser they were made in."
+							: "Couldn't open this painting."}
+					</p>
+					<Button variant="outline" onClick={() => navigate({ to: "/paint" })}>
+						Back to gallery
 					</Button>
 				</div>
 			) : !surface ? (
@@ -448,39 +416,28 @@ export function PaintWorkspace({ canvasId, template }: TPaintWorkspace) {
 
 						{compact ? (
 							<div className="mt-auto flex min-h-0 w-full max-w-md flex-col gap-2 self-center *:pointer-events-auto">
-								{sheet && (
+								{sheetOpen && (
 									<div
 										className={`min-h-0 overflow-y-auto overscroll-contain rounded-2xl p-4 ${PAINT_CARD}`}
 									>
-										{sheet === "color" ? (
-											colorPanel
-										) : (
-											<>
-												<BrushPicker
-													brush={prefs.brush}
-													onBrushChange={changeBrush}
-												/>
-												{brushPanel}
-											</>
-										)}
+										<BrushPicker
+											brush={prefs.brush}
+											onBrushChange={changeBrush}
+										/>
+										{brushPanel}
 									</div>
 								)}
-								{numberPalette && (
-									<div className={`rounded-2xl px-3 py-1 ${PAINT_CARD}`}>
-										{numberPalette}
-									</div>
-								)}
+								<div className={`rounded-2xl px-3 py-1 ${PAINT_CARD}`}>
+									{numberPalette}
+								</div>
 								<ToolDock
 									{...tools}
 									size={activeSettings.size}
 									onSizeChange={(size) =>
 										updateTool(settingsKey, () => ({ size }))
 									}
-									color={paints ? null : prefs.color}
-									openPanel={sheet}
-									onPanelToggle={(panel) =>
-										setSheet((open) => (open === panel ? null : panel))
-									}
+									optionsOpen={sheetOpen}
+									onOptionsToggle={() => setSheetOpen((open) => !open)}
 								/>
 							</div>
 						) : (
@@ -488,18 +445,12 @@ export function PaintWorkspace({ canvasId, template }: TPaintWorkspace) {
 								<ToolRail {...tools} />
 								{sidePanelOpen && (
 									<aside
-										aria-label="Brush and color"
+										aria-label="Paints and brush"
 										className={`flex max-h-full w-69 flex-col gap-4 overflow-y-auto overscroll-contain rounded-2xl p-4 ${PAINT_CARD}`}
 									>
 										{numberPalette}
-										{numberPalette && <hr className="border-(--line)" />}
+										<hr className="border-(--line)" />
 										{brushPanel}
-										{!numberPalette && (
-											<>
-												<hr className="border-(--line)" />
-												{colorPanel}
-											</>
-										)}
 									</aside>
 								)}
 							</div>

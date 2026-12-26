@@ -1,4 +1,3 @@
-import { ImagePlus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "#/components/ui/button";
 import {
@@ -14,19 +13,13 @@ import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group";
 import { context2d } from "#/lib/paint/brushes";
 import { hexToRgb } from "#/lib/paint/color";
 import { DETAIL_LEVELS } from "#/lib/paint/convert";
-import { readImage } from "#/lib/paint/import";
 import {
 	drawNumberLines,
 	drawNumbers,
 	expandRuns,
 	NUMBER_PAGE_SCALE,
 } from "#/lib/paint/numbers";
-import { convertPhoto, PHOTO_LONG_SIDE } from "#/lib/paint/photo";
-import {
-	PUZZLE_IMAGES,
-	puzzleImageUrl,
-	puzzleThumbUrl,
-} from "#/lib/puzzle/images";
+import { convertPhoto } from "#/lib/paint/photo";
 import type { TNumberArt } from "#/types/paint";
 
 /** Wait for a slider to settle before converting again. */
@@ -220,104 +213,29 @@ function Converter({
 	);
 }
 
-/** Dialog that turns a photo or artwork into a new paint-by-number page. */
+/** Dialog that turns a picture into a new paint-by-number page. */
 export function PhotoToNumbers({
-	open,
-	onOpenChange,
+	photo,
+	onClose,
 	onStart,
 }: {
-	open: boolean;
-	onOpenChange: (open: boolean) => void;
+	/** The dialog is open while there is one. */
+	photo: HTMLCanvasElement | null;
+	onClose: () => void;
 	/** Saves and opens the page. */
 	onStart: (art: TNumberArt) => Promise<void>;
 }) {
-	const [photo, setPhoto] = useState<HTMLCanvasElement | null>(null);
-	const [status, setStatus] = useState<"idle" | "busy" | "error">("idle");
-	const fileInputRef = useRef<HTMLInputElement>(null);
-
-	const choose = async (source: File | string) => {
-		setStatus("busy");
-		try {
-			setPhoto(await readImage(source, PHOTO_LONG_SIDE));
-			setStatus("idle");
-		} catch (err) {
-			console.error("Failed to open the picture", err);
-			setStatus("error");
-		}
-	};
-
 	return (
-		<Dialog
-			open={open}
-			onOpenChange={(next) => {
-				onOpenChange(next);
-				if (!next) setPhoto(null);
-			}}
-		>
+		<Dialog open={photo !== null} onOpenChange={(open) => !open && onClose()}>
 			<DialogContent className="max-h-[calc(100dvh-1.5rem)] grid-cols-[minmax(0,1fr)] gap-3 overflow-y-auto overscroll-contain p-4 sm:p-6">
 				<DialogHeader>
-					<DialogTitle>Paint by number</DialogTitle>
-					<DialogDescription className={photo ? "sr-only" : undefined}>
-						{photo
-							? "Choose how many colors and how much detail to use."
-							: "Pick a photo and it becomes a numbered page to color in. It stays in this browser, on this device."}
+					<DialogTitle>Set up your page</DialogTitle>
+					<DialogDescription className="sr-only">
+						Choose how many colors and how much detail to use.
 					</DialogDescription>
 				</DialogHeader>
-				{photo ? (
-					<Converter
-						photo={photo}
-						onStart={onStart}
-						onBack={() => setPhoto(null)}
-					/>
-				) : (
-					<>
-						<Button
-							size="lg"
-							disabled={status === "busy"}
-							onClick={() => fileInputRef.current?.click()}
-						>
-							{status === "busy" ? <Spinner /> : <ImagePlus />}
-							Choose a photo
-						</Button>
-						<output className="text-center text-sm empty:hidden">
-							{status === "error" &&
-								"That picture couldn't be opened. Try another."}
-						</output>
-						<h3 className="m-0 text-sm font-semibold">
-							Or an artwork from The Met
-						</h3>
-						<div className="grid grid-cols-3 gap-2">
-							{PUZZLE_IMAGES.map(({ id, title, artist }) => (
-								<button
-									key={id}
-									type="button"
-									title={`${title}, ${artist}`}
-									aria-label={`${title}, ${artist}`}
-									disabled={status === "busy"}
-									onClick={() => choose(puzzleImageUrl(id))}
-									className="aspect-square cursor-pointer touch-manipulation overflow-hidden rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring"
-								>
-									<img
-										src={puzzleThumbUrl(id)}
-										alt=""
-										loading="lazy"
-										className="size-full object-cover"
-									/>
-								</button>
-							))}
-						</div>
-						<input
-							ref={fileInputRef}
-							type="file"
-							accept="image/*"
-							hidden
-							onChange={(e) => {
-								const file = e.target.files?.[0];
-								e.target.value = "";
-								if (file) void choose(file);
-							}}
-						/>
-					</>
+				{photo && (
+					<Converter photo={photo} onStart={onStart} onBack={onClose} />
 				)}
 			</DialogContent>
 		</Dialog>

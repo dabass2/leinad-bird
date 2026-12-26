@@ -1,7 +1,7 @@
-import type { TArt, TPaintDocument } from "#/types/paint";
+import type { TNumberArt, TPaintDocument, TSavedCanvas } from "#/types/paint";
 
 /**
- * Paintings kept only in this browser. They go in IndexedDB because
+ * Paintings are kept only in this browser. They go in IndexedDB because
  * localStorage is too small for them.
  */
 const DB_NAME = "paint";
@@ -15,7 +15,7 @@ const STORE = "pages";
 type TPage = {
 	id: string;
 	updatedAt: number;
-	document: Omit<TPaintDocument, "art"> & { art?: TArt };
+	document: Omit<TPaintDocument, "art"> & { art?: TNumberArt };
 };
 type TPart = { id: string; value: unknown };
 
@@ -27,7 +27,7 @@ const writerKey = (id: string) => `${id}/writer`;
 /** Marks what this tab stored, as another tab may have the same page open. */
 const TAB_ID = crypto.randomUUID();
 /** The parts of each page as last stored by this tab. */
-const stored = new Map<string, { art: TArt; base: string | undefined }>();
+const stored = new Map<string, { art: TNumberArt; base: string | undefined }>();
 
 let opening: Promise<IDBDatabase> | null = null;
 
@@ -66,9 +66,8 @@ async function run(
 	});
 }
 
-export async function getBrowserPage(
-	id: string,
-): Promise<TPaintDocument | null> {
+/** Null if there's no page with this id in this browser. */
+export async function loadPainting(id: string): Promise<TPaintDocument | null> {
 	const [page, artPart, basePart] = (await run("readonly", (store) => [
 		store.get(id),
 		store.get(artKey(id)),
@@ -76,23 +75,31 @@ export async function getBrowserPage(
 	])) as [TPage | undefined, TPart | undefined, TPart | undefined];
 	if (!page) return null;
 	const { document } = page;
-	const art = document.art ?? (artPart?.value as TArt | undefined);
+	const art = document.art ?? (artPart?.value as TNumberArt | undefined);
 	if (!art) throw new Error("This painting is missing its line art");
 	const base = document.base ?? (basePart?.value as string | undefined);
 	return { ...document, art, ...(base && { base }) };
 }
 
-export async function listBrowserPages() {
+/** Newest first. */
+export async function listPaintings(): Promise<TSavedCanvas[]> {
 	const [keys] = (await run("readonly", (store) => [store.getAllKeys()])) as [
 		string[],
 	];
 	const ids = keys.filter((key) => !key.includes("/"));
-	return (await run("readonly", (store) =>
+	const pages = (await run("readonly", (store) =>
 		ids.map((id) => store.get(id)),
 	)) as TPage[];
+	return pages
+		.map(({ id, updatedAt, document }) => ({
+			id,
+			updatedAt,
+			thumbnail: document.thumbnail ?? null,
+		}))
+		.sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
-export async function saveBrowserPage(
+export async function savePainting(
 	id: string,
 	{ art, base, ...document }: TPaintDocument,
 ) {
@@ -113,7 +120,7 @@ export async function saveBrowserPage(
 	stored.set(id, { art, base });
 }
 
-export async function deleteBrowserPage(id: string) {
+export async function deletePainting(id: string) {
 	stored.delete(id);
 	await run("readwrite", (store) =>
 		[id, artKey(id), baseKey(id), writerKey(id)].map((key) =>
