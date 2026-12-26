@@ -16,13 +16,11 @@ import { Button } from "#/components/ui/button";
 import { Spinner } from "#/components/ui/spinner";
 import { deletePainting, listPaintings } from "#/lib/paint/browserPages";
 import { readPhoto, saveNumberPage } from "#/lib/paint/photo";
-import {
-	PUZZLE_IMAGES,
-	puzzleImageUrl,
-	puzzleThumbUrl,
-} from "#/lib/puzzle/images";
+import { pictureUrl } from "#/lib/pictures/library";
 import type { TNumberArt, TSavedCanvas } from "#/types/paint";
 import { PhotoToNumbers } from "./PhotoToNumbers";
+import { PicturePicker } from "./PicturePicker";
+import { TILE, TILE_GRID } from "./tiles";
 
 const relativeTime = new Intl.RelativeTimeFormat(undefined, {
 	numeric: "auto",
@@ -66,9 +64,6 @@ function DeleteCanvasButton({ onDelete }: { onDelete: () => void }) {
 	);
 }
 
-const TILE =
-	"flex cursor-pointer touch-manipulation flex-col overflow-hidden rounded-2xl border border-(--line) bg-(--surface) text-left text-(--sea-ink) transition hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--ring)";
-const TILE_GRID = "grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4";
 const HEADING =
 	"m-0 mb-3 text-3xl font-extrabold tracking-tight text-(--sea-ink)";
 
@@ -176,31 +171,10 @@ export function PaintCanvasPicker() {
 						"That picture couldn't be opened. Try another."}
 				</output>
 			</div>
-			<h2 className="m-0 mb-3 text-lg font-bold text-(--sea-ink)">
-				Or an artwork from The Met
-			</h2>
-			<section className={TILE_GRID}>
-				{PUZZLE_IMAGES.map(({ id, title, artist }) => (
-					<button
-						key={id}
-						type="button"
-						disabled={photoStatus === "busy"}
-						onClick={() => choosePhoto(puzzleImageUrl(id))}
-						className={TILE}
-					>
-						<img
-							src={puzzleThumbUrl(id)}
-							alt=""
-							loading="lazy"
-							className="aspect-square w-full border-b border-(--line) object-cover"
-						/>
-						<div className="px-3 py-2.5 text-sm sm:px-4">
-							<div className="font-bold">{title}</div>
-							{artist}
-						</div>
-					</button>
-				))}
-			</section>
+			<PicturePicker
+				disabled={photoStatus === "busy"}
+				onChoose={(id) => choosePhoto(pictureUrl(id))}
+			/>
 			<PhotoToNumbers
 				photo={photo}
 				onClose={() => setPhoto(null)}

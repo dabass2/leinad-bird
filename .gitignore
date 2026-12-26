@@ -16,4 +16,5 @@ test_data.ts
 .ds-sync*
 .design-sync*
 ds-bundle*
-puzzle-pictures
+# Made by npm run pictures:add, to copy to the server
+/pictures

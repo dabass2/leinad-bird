@@ -3,13 +3,13 @@ import { join } from "node:path";
 import { createFileRoute } from "@tanstack/react-router";
 
 /** Kept outside the app, so pictures don't add to its size. See the README. */
-const picturesDir = () => process.env.PUZZLE_PICTURES_DIR ?? "puzzle-pictures";
+const picturesDir = () => process.env.PICTURES_DIR ?? "pictures";
 
 /**
- * Pictures that aren't in public/puzzle, as those are served before this is
+ * Pictures that aren't in public/pictures, as those are served before this is
  * asked. Browsers keep them for good: a changed picture needs a new id.
  */
-export const Route = createFileRoute("/puzzle/{$file}.webp")({
+export const Route = createFileRoute("/pictures/{$file}.webp")({
 	server: {
 		handlers: {
 			GET: async ({ params }) => {
@@ -27,7 +27,7 @@ export const Route = createFileRoute("/puzzle/{$file}.webp")({
 					});
 				} catch (err) {
 					if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
-						console.error(`Couldn't read puzzle picture ${params.file}`, err);
+						console.error(`Couldn't read picture ${params.file}`, err);
 						return new Response(null, { status: 500 });
 					}
 					return new Response(null, { status: 404 });

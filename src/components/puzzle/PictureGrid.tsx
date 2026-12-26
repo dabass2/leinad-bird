@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { Check } from "lucide-react";
-import { puzzleThumbUrl, type TPuzzleImage } from "#/lib/puzzle/images";
+import { type TPicture, thumbUrl } from "#/lib/pictures/library";
 import type { TProgressIndex } from "#/lib/puzzle/storage";
 import { ProgressRing } from "./ProgressRing";
 import { describeSize, percentDone, sizesOf, type TSizeState } from "./sizes";
@@ -30,10 +30,10 @@ export function PictureGrid({
 	progress,
 	packIdOf,
 }: {
-	pictures: TPuzzleImage[];
+	pictures: TPicture[];
 	progress: TProgressIndex;
 	/** The pack to open a picture in */
-	packIdOf: (image: TPuzzleImage) => string;
+	packIdOf: (image: TPicture) => string;
 }) {
 	return (
 		<ul className="m-0 flex list-none flex-wrap gap-2.5 p-0 [--row:130px] md:gap-3.5 md:[--row:215px]">
@@ -60,7 +60,7 @@ export function PictureGrid({
 							className="relative block overflow-hidden rounded-2xl bg-(--puzzle-panel) focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-(--ring)"
 						>
 							<img
-								src={puzzleThumbUrl(image.id)}
+								src={thumbUrl(image.id)}
 								alt=""
 								loading="lazy"
 								decoding="async"

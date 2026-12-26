@@ -19,7 +19,7 @@
     "db:push": "drizzle-kit push",
     "db:pull": "drizzle-kit pull",
     "db:studio": "drizzle-kit studio",
-    "puzzle:add": "tsx scripts/add-puzzle-picture.ts"
+    "pictures:add": "tsx scripts/add-picture.ts"
   },
   "dependencies": {
     "@libsql/client": "^0.17.2",

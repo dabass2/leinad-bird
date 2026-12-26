@@ -1,0 +1,192 @@
+{
+	"name": "The Met",
+	"description": "Paintings and prints from the Metropolitan Museum of Art in New York.",
+	"credit": {
+		"text": "Public domain (CC0), from The Met's Open Access collection",
+		"link": "https://www.metmuseum.org/about-the-met/policies-and-documents/open-access"
+	},
+	"packs": [
+		{
+			"id": "van-gogh",
+			"name": "Van Gogh",
+			"tags": ["Painters"],
+			"pictures": ["wheat-field", "cypresses", "irises"]
+		},
+		{
+			"id": "by-the-water",
+			"name": "By the water",
+			"tags": ["Nature", "Places"],
+			"pictures": ["great-wave", "venice", "boating", "sainte-adresse"]
+		},
+		{
+			"id": "mountains",
+			"name": "Mountains and valleys",
+			"tags": ["Nature", "Places"],
+			"pictures": ["andes", "matterhorn", "oxbow"]
+		},
+		{
+			"id": "gardens",
+			"name": "Fields and gardens",
+			"tags": ["Nature"],
+			"pictures": [
+				"sainte-adresse",
+				"irises",
+				"harvesters",
+				"unicorn",
+				"wheat-field"
+			]
+		},
+		{
+			"id": "before-1600",
+			"name": "Before 1600",
+			"tags": ["History"],
+			"pictures": ["unicorn", "harvesters"]
+		}
+	],
+	"pictures": [
+		{
+			"id": "great-wave",
+			"title": "Under the Wave off Kanagawa",
+			"artist": "Katsushika Hokusai",
+			"date": "ca. 1830–32",
+			"link": "https://www.metmuseum.org/art/collection/search/45434",
+			"width": 1600,
+			"height": 1064,
+			"large": {
+				"width": 3600,
+				"height": 2395
+			}
+		},
+		{
+			"id": "wheat-field",
+			"title": "Wheat Field with Cypresses",
+			"artist": "Vincent van Gogh",
+			"date": "1889",
+			"link": "https://www.metmuseum.org/art/collection/search/436535",
+			"width": 1600,
+			"height": 1266,
+			"large": {
+				"width": 3600,
+				"height": 2848
+			}
+		},
+		{
+			"id": "sainte-adresse",
+			"title": "Garden at Sainte-Adresse",
+			"artist": "Claude Monet",
+			"date": "1867",
+			"link": "https://www.metmuseum.org/art/collection/search/437133",
+			"width": 1600,
+			"height": 1208,
+			"large": {
+				"width": 3600,
+				"height": 2718
+			}
+		},
+		{
+			"id": "harvesters",
+			"title": "The Harvesters",
+			"artist": "Pieter Bruegel the Elder",
+			"date": "1565",
+			"link": "https://www.metmuseum.org/art/collection/search/435809",
+			"width": 1600,
+			"height": 1179,
+			"large": {
+				"width": 3600,
+				"height": 2654
+			}
+		},
+		{
+			"id": "venice",
+			"title": "Venice, from the Porch of Madonna della Salute",
+			"artist": "J. M. W. Turner",
+			"date": "ca. 1835",
+			"link": "https://www.metmuseum.org/art/collection/search/437853",
+			"width": 1600,
+			"height": 1193
+		},
+		{
+			"id": "irises",
+			"title": "Irises",
+			"artist": "Vincent van Gogh",
+			"date": "1890",
+			"link": "https://www.metmuseum.org/art/collection/search/436528",
+			"width": 1600,
+			"height": 1269,
+			"large": {
+				"width": 3600,
+				"height": 2855
+			}
+		},
+		{
+			"id": "matterhorn",
+			"title": "Sunrise on the Matterhorn",
+			"artist": "Albert Bierstadt",
+			"date": "after 1875",
+			"link": "https://www.metmuseum.org/art/collection/search/10158",
+			"width": 1170,
+			"height": 1600,
+			"large": {
+				"width": 2612,
+				"height": 3573
+			}
+		},
+		{
+			"id": "oxbow",
+			"title": "The Oxbow",
+			"artist": "Thomas Cole",
+			"date": "1836",
+			"link": "https://www.metmuseum.org/art/collection/search/10497",
+			"width": 1600,
+			"height": 1087
+		},
+		{
+			"id": "unicorn",
+			"title": "The Unicorn Rests in a Garden",
+			"artist": "French and Netherlandish",
+			"date": "1495–1505",
+			"link": "https://www.metmuseum.org/art/collection/search/467642",
+			"width": 1093,
+			"height": 1600,
+			"large": {
+				"width": 2444,
+				"height": 3579
+			}
+		},
+		{
+			"id": "boating",
+			"title": "Boating",
+			"artist": "Édouard Manet",
+			"date": "1874",
+			"link": "https://www.metmuseum.org/art/collection/search/436947",
+			"width": 1600,
+			"height": 1208,
+			"large": {
+				"width": 3600,
+				"height": 2719
+			}
+		},
+		{
+			"id": "andes",
+			"title": "Heart of the Andes",
+			"artist": "Frederic Edwin Church",
+			"date": "1859",
+			"link": "https://www.metmuseum.org/art/collection/search/10481",
+			"width": 1600,
+			"height": 872,
+			"large": {
+				"width": 3600,
+				"height": 1962
+			}
+		},
+		{
+			"id": "cypresses",
+			"title": "Cypresses",
+			"artist": "Vincent van Gogh",
+			"date": "1889",
+			"link": "https://www.metmuseum.org/art/collection/search/437980",
+			"width": 1255,
+			"height": 1600
+		}
+	]
+}

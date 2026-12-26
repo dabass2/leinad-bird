@@ -60,27 +60,29 @@ pnpm dlx shadcn@latest add button
 
 
 
-## Puzzle pictures
+## Pictures
 
-New pictures for `/puzzle` go in a folder on the server, not in this repository, so they don't add to every deploy. The app reads them from `puzzle-pictures` in the folder it runs from, or from `PUZZLE_PICTURES_DIR`. Anything in `public/puzzle` is used first.
+`/puzzle` and `/paint` share a library of pictures. Each file in `src/lib/pictures/collections` is a collection, such as a museum, with its packs and pictures. Adding a file there adds a collection to both. The tests check that everything in them adds up.
+
+A picture has up to three files: `<id>.webp`, `<id>-thumb.webp` and, if it's sharp enough, `<id>-large.webp`. New ones go in a folder on the server, not in this repository, so they don't add to every deploy. The app reads them from `pictures` in the folder it runs from, or from `PICTURES_DIR`. Anything in `public/pictures` is used first.
 
 To set it up once, mount a folder on the server into the container, for example in `docker-compose.yml`:
 
 ```yaml
 volumes:
-  - ./puzzle-pictures:/app/puzzle-pictures:ro
+  - ./pictures:/app/pictures:ro
 ```
 
 To add a picture:
 
-1. Make its three sizes from a file or a link. `--crop left,top,width,height` cuts off a frame or border.
+1. Make its files from a file or a link. `--crop left,top,width,height` cuts off a frame or border.
 
    ```bash
-   npm run puzzle:add -- great-wave-2 https://example.com/scan.jpg
+   npm run pictures:add -- starry-night https://example.com/scan.jpg
    ```
 
-2. Copy the new files in `puzzle-pictures` to the folder on the server. They need to be readable by everyone, as the app doesn't run as root.
-3. Add the entry it prints to `src/lib/puzzle/images.ts`, and deploy.
+2. Copy the new files in `pictures` to the folder on the server. They need to be readable by everyone, as the app doesn't run as root.
+3. Add the entry it prints to a collection, name it in at least one pack, and deploy.
 
 Browsers keep pictures for a year, and saved puzzles depend on their exact size, so give a changed picture a new id. Back up the folder on the server: it has the only copy.
 

@@ -1,13 +1,9 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useState } from "react";
 import { PuzzleBoard } from "#/components/puzzle/PuzzleBoard";
+import { getPack, getPicture, type TPicture } from "#/lib/pictures/library";
+import { maxPieces } from "#/lib/puzzle/detail";
 import { DEFAULT_PIECE_COUNT, PIECE_COUNTS } from "#/lib/puzzle/game";
-import {
-	getPuzzleImage,
-	maxPieces,
-	type TPuzzleImage,
-} from "#/lib/puzzle/images";
-import { getPack } from "#/lib/puzzle/packs";
 import { readProgress } from "#/lib/puzzle/storage";
 
 export const Route = createFileRoute("/puzzle/$imageId")({
@@ -19,7 +15,7 @@ export const Route = createFileRoute("/puzzle/$imageId")({
 		pack: getPack(String(search.pack))?.id,
 	}),
 	loader: ({ params }) => {
-		const image = getPuzzleImage(params.imageId);
+		const image = getPicture(params.imageId);
 		if (!image) throw redirect({ to: "/puzzle" });
 		return image;
 	},
@@ -35,7 +31,7 @@ export const Route = createFileRoute("/puzzle/$imageId")({
 });
 
 /** The size last played, for links that don't say which. */
-function lastPlayed(image: TPuzzleImage) {
+function lastPlayed(image: TPicture) {
 	const { started } = readProgress([image]);
 	const last = started.find(({ isDone }) => !isDone) ?? started[0];
 	return last?.count ?? DEFAULT_PIECE_COUNT;
@@ -46,7 +42,7 @@ function RouteComponent() {
 	const { pieces, pack } = Route.useSearch();
 	const [attempt, setAttempt] = useState(0);
 	const [fallback] = useState(() => lastPlayed(image));
-	const count = Math.min(pieces ?? fallback, maxPieces(image.id));
+	const count = Math.min(pieces ?? fallback, maxPieces(image));
 	return (
 		<PuzzleBoard
 			// Remount so another puzzle or a restart begins from a clean scene

@@ -1,6 +1,6 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { PackPage } from "#/components/puzzle/PackPage";
-import { getPack } from "#/lib/puzzle/packs";
+import { getPack } from "#/lib/pictures/library";
 
 export const Route = createFileRoute("/puzzle/pack/$packId")({
 	component: PackPage,

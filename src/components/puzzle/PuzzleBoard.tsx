@@ -47,6 +47,8 @@ import {
 import { Spinner } from "#/components/ui/spinner";
 import { usePuzzleTheme } from "#/hooks/usePuzzleTheme";
 import { useTheme } from "#/hooks/useTheme";
+import { pictureUrl, type TPicture } from "#/lib/pictures/library";
+import { detailUrl } from "#/lib/puzzle/detail";
 import {
 	countJoined,
 	createPuzzle,
@@ -55,11 +57,6 @@ import {
 	pieceTotal,
 	type TPuzzle,
 } from "#/lib/puzzle/game";
-import {
-	puzzleDetailUrl,
-	puzzleImageUrl,
-	type TPuzzleImage,
-} from "#/lib/puzzle/images";
 import { loadShapes } from "#/lib/puzzle/loadShapes";
 import type { TShapes } from "#/lib/puzzle/mesh";
 import type { TCamera } from "#/lib/puzzle/renderer";
@@ -149,7 +146,7 @@ function BackLink({
 }
 
 interface PuzzleBoardProps {
-	image: TPuzzleImage;
+	image: TPicture;
 	/** The size, each of which has its own saved progress */
 	pieces: number;
 	/** The pack to go back to, or none for the main page */
@@ -256,7 +253,7 @@ export function PuzzleBoard({
 				canvas,
 				img,
 				shapes,
-				puzzleDetailUrl(image.id, pieceTotal(current)),
+				detailUrl(image, pieceTotal(current)),
 				current,
 				{
 					onChange: (snapped) => {
@@ -306,7 +303,7 @@ export function PuzzleBoard({
 		};
 
 		const img = new Image();
-		img.src = puzzleImageUrl(image.id);
+		img.src = pictureUrl(image.id);
 		Promise.all([loadShapes(current.grid, current.seed, signal), img.decode()])
 			.then(([shapes]) => {
 				if (!signal.aborted) start(img, shapes);
@@ -595,7 +592,7 @@ export function PuzzleBoard({
 					<div className={cn("ml-auto", !showPicture && "hidden")}>
 						<PictureMap
 							image={image}
-							detailUrl={puzzleDetailUrl(image.id, progress.total)}
+							detailUrl={detailUrl(image, progress.total)}
 							frameRef={frameRef}
 							isZoomedIn={isZoomedIn}
 							progress={progress}

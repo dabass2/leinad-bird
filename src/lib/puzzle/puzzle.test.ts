@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { PICTURES } from "#/lib/pictures/library";
+import { detailUrl, maxPieces } from "./detail";
 import {
 	countJoined,
 	createPuzzle,
@@ -10,7 +12,6 @@ import {
 	settleGroup,
 	type TPuzzle,
 } from "./game";
-import { maxPieces, PUZZLE_IMAGES } from "./images";
 import { buildShapes, flattenPiece, OUTLINE_UNITS, type TShapes } from "./mesh";
 import { levelsFor } from "./renderer";
 import {
@@ -45,7 +46,7 @@ function outline(cuts: ReturnType<typeof cutPieces>, piece: number) {
 
 describe("cutting", () => {
 	it("makes the requested number of roughly square pieces", () => {
-		for (const image of PUZZLE_IMAGES) {
+		for (const image of PICTURES) {
 			for (const count of PIECE_COUNTS) {
 				const grid = gridFor(count, image.width, image.height);
 				const { w, h } = cellSize(grid);
@@ -181,7 +182,7 @@ describe("shapes", () => {
 
 describe("layout", () => {
 	it("starts as an overlapping pile on the table, clear of the board", () => {
-		for (const image of PUZZLE_IMAGES) {
+		for (const image of PICTURES) {
 			for (const aspect of [0.46, 1, 2.2]) {
 				for (const count of PIECE_COUNTS) {
 					const puzzle = createPuzzle(count, image, aspect, 5);
@@ -301,10 +302,28 @@ describe("snapping", () => {
 	});
 });
 
+describe("detail", () => {
+	const picture = { ...PICTURES[0], width: 1600, height: 1200 };
+
+	it("offers no more pieces than a picture is sharp enough for", () => {
+		expect(maxPieces({ ...picture, large: undefined })).toBe(1000);
+		expect(maxPieces({ ...picture, width: 800, large: undefined })).toBe(500);
+		const large = { width: 3600, height: 2000 };
+		expect(maxPieces({ ...picture, large })).toBe(3000);
+	});
+
+	it("uses the large copy only where there is one and it shows", () => {
+		const large = { width: 3600, height: 2700 };
+		expect(detailUrl({ ...picture, large }, 1000)).toBeNull();
+		expect(detailUrl({ ...picture, large }, 2000)).toContain("-large");
+		expect(detailUrl({ ...picture, large: undefined }, 2000)).toBeNull();
+	});
+});
+
 describe("saved progress", () => {
 	it("leaves room for the biggest puzzle of every painting", () => {
-		const size = PUZZLE_IMAGES.reduce((sum, image) => {
-			const puzzle = createPuzzle(maxPieces(image.id), image, 1.3, 5);
+		const size = PICTURES.reduce((sum, image) => {
+			const puzzle = createPuzzle(maxPieces(image), image, 1.3, 5);
 			return sum + serializePuzzle(puzzle).length;
 		}, 0);
 		// Browsers allow 5 MiB per site, and some count two bytes per character

@@ -16,8 +16,8 @@ import { Route as PuzzleIndexRouteImport } from './routes/puzzle/index'
 import { Route as PaintIndexRouteImport } from './routes/paint/index'
 import { Route as GamesIndexRouteImport } from './routes/games/index'
 import { Route as DefyIndexRouteImport } from './routes/defy/index'
-import { Route as PuzzleChar123fileChar125DotwebpRouteImport } from './routes/puzzle/{$file}[.]webp'
 import { Route as PuzzleImageIdRouteImport } from './routes/puzzle/$imageId'
+import { Route as PicturesChar123fileChar125DotwebpRouteImport } from './routes/pictures/{$file}[.]webp'
 import { Route as PaintCanvasIdRouteImport } from './routes/paint/$canvasId'
 import { Route as GamesTicTacToeRouteImport } from './routes/games/tic-tac-toe'
 import { Route as GamesMathFrenzyRouteImport } from './routes/games/math-frenzy'
@@ -28,6 +28,7 @@ import { Route as GamesConcentrationRouteImport } from './routes/games/concentra
 import { Route as GamesBattleEditorRouteImport } from './routes/games/battle-editor'
 import { Route as GamesBattleRouteImport } from './routes/games/battle'
 import { Route as PuzzlePackPackIdRouteImport } from './routes/puzzle/pack.$packId'
+import { Route as PuzzleCollectionCollectionIdRouteImport } from './routes/puzzle/collection.$collectionId'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -64,17 +65,17 @@ const DefyIndexRoute = DefyIndexRouteImport.update({
   path: '/defy/',
   getParentRoute: () => rootRouteImport,
 } as any)
-const PuzzleChar123fileChar125DotwebpRoute =
-  PuzzleChar123fileChar125DotwebpRouteImport.update({
-    id: '/puzzle/{$file}.webp',
-    path: '/puzzle/{$file}.webp',
-    getParentRoute: () => rootRouteImport,
-  } as any)
 const PuzzleImageIdRoute = PuzzleImageIdRouteImport.update({
   id: '/puzzle/$imageId',
   path: '/puzzle/$imageId',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PicturesChar123fileChar125DotwebpRoute =
+  PicturesChar123fileChar125DotwebpRouteImport.update({
+    id: '/pictures/{$file}.webp',
+    path: '/pictures/{$file}.webp',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const PaintCanvasIdRoute = PaintCanvasIdRouteImport.update({
   id: '/paint/$canvasId',
   path: '/paint/$canvasId',
@@ -125,6 +126,12 @@ const PuzzlePackPackIdRoute = PuzzlePackPackIdRouteImport.update({
   path: '/puzzle/pack/$packId',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PuzzleCollectionCollectionIdRoute =
+  PuzzleCollectionCollectionIdRouteImport.update({
+    id: '/puzzle/collection/$collectionId',
+    path: '/puzzle/collection/$collectionId',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -137,14 +144,15 @@ export interface FileRoutesByFullPath {
   '/games/math-frenzy': typeof GamesMathFrenzyRoute
   '/games/tic-tac-toe': typeof GamesTicTacToeRoute
   '/paint/$canvasId': typeof PaintCanvasIdRoute
+  '/pictures/{$file}.webp': typeof PicturesChar123fileChar125DotwebpRoute
   '/puzzle/$imageId': typeof PuzzleImageIdRoute
-  '/puzzle/{$file}.webp': typeof PuzzleChar123fileChar125DotwebpRoute
   '/defy/': typeof DefyIndexRoute
   '/games/': typeof GamesIndexRoute
   '/paint/': typeof PaintIndexRoute
   '/puzzle/': typeof PuzzleIndexRoute
   '/solar/': typeof SolarIndexRoute
   '/typers/': typeof TypersIndexRoute
+  '/puzzle/collection/$collectionId': typeof PuzzleCollectionCollectionIdRoute
   '/puzzle/pack/$packId': typeof PuzzlePackPackIdRoute
 }
 export interface FileRoutesByTo {
@@ -158,14 +166,15 @@ export interface FileRoutesByTo {
   '/games/math-frenzy': typeof GamesMathFrenzyRoute
   '/games/tic-tac-toe': typeof GamesTicTacToeRoute
   '/paint/$canvasId': typeof PaintCanvasIdRoute
+  '/pictures/{$file}.webp': typeof PicturesChar123fileChar125DotwebpRoute
   '/puzzle/$imageId': typeof PuzzleImageIdRoute
-  '/puzzle/{$file}.webp': typeof PuzzleChar123fileChar125DotwebpRoute
   '/defy': typeof DefyIndexRoute
   '/games': typeof GamesIndexRoute
   '/paint': typeof PaintIndexRoute
   '/puzzle': typeof PuzzleIndexRoute
   '/solar': typeof SolarIndexRoute
   '/typers': typeof TypersIndexRoute
+  '/puzzle/collection/$collectionId': typeof PuzzleCollectionCollectionIdRoute
   '/puzzle/pack/$packId': typeof PuzzlePackPackIdRoute
 }
 export interface FileRoutesById {
@@ -180,14 +189,15 @@ export interface FileRoutesById {
   '/games/math-frenzy': typeof GamesMathFrenzyRoute
   '/games/tic-tac-toe': typeof GamesTicTacToeRoute
   '/paint/$canvasId': typeof PaintCanvasIdRoute
+  '/pictures/{$file}.webp': typeof PicturesChar123fileChar125DotwebpRoute
   '/puzzle/$imageId': typeof PuzzleImageIdRoute
-  '/puzzle/{$file}.webp': typeof PuzzleChar123fileChar125DotwebpRoute
   '/defy/': typeof DefyIndexRoute
   '/games/': typeof GamesIndexRoute
   '/paint/': typeof PaintIndexRoute
   '/puzzle/': typeof PuzzleIndexRoute
   '/solar/': typeof SolarIndexRoute
   '/typers/': typeof TypersIndexRoute
+  '/puzzle/collection/$collectionId': typeof PuzzleCollectionCollectionIdRoute
   '/puzzle/pack/$packId': typeof PuzzlePackPackIdRoute
 }
 export interface FileRouteTypes {
@@ -203,14 +213,15 @@ export interface FileRouteTypes {
     | '/games/math-frenzy'
     | '/games/tic-tac-toe'
     | '/paint/$canvasId'
+    | '/pictures/{$file}.webp'
     | '/puzzle/$imageId'
-    | '/puzzle/{$file}.webp'
     | '/defy/'
     | '/games/'
     | '/paint/'
     | '/puzzle/'
     | '/solar/'
     | '/typers/'
+    | '/puzzle/collection/$collectionId'
     | '/puzzle/pack/$packId'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -224,14 +235,15 @@ export interface FileRouteTypes {
     | '/games/math-frenzy'
     | '/games/tic-tac-toe'
     | '/paint/$canvasId'
+    | '/pictures/{$file}.webp'
     | '/puzzle/$imageId'
-    | '/puzzle/{$file}.webp'
     | '/defy'
     | '/games'
     | '/paint'
     | '/puzzle'
     | '/solar'
     | '/typers'
+    | '/puzzle/collection/$collectionId'
     | '/puzzle/pack/$packId'
   id:
     | '__root__'
@@ -245,14 +257,15 @@ export interface FileRouteTypes {
     | '/games/math-frenzy'
     | '/games/tic-tac-toe'
     | '/paint/$canvasId'
+    | '/pictures/{$file}.webp'
     | '/puzzle/$imageId'
-    | '/puzzle/{$file}.webp'
     | '/defy/'
     | '/games/'
     | '/paint/'
     | '/puzzle/'
     | '/solar/'
     | '/typers/'
+    | '/puzzle/collection/$collectionId'
     | '/puzzle/pack/$packId'
   fileRoutesById: FileRoutesById
 }
@@ -267,14 +280,15 @@ export interface RootRouteChildren {
   GamesMathFrenzyRoute: typeof GamesMathFrenzyRoute
   GamesTicTacToeRoute: typeof GamesTicTacToeRoute
   PaintCanvasIdRoute: typeof PaintCanvasIdRoute
+  PicturesChar123fileChar125DotwebpRoute: typeof PicturesChar123fileChar125DotwebpRoute
   PuzzleImageIdRoute: typeof PuzzleImageIdRoute
-  PuzzleChar123fileChar125DotwebpRoute: typeof PuzzleChar123fileChar125DotwebpRoute
   DefyIndexRoute: typeof DefyIndexRoute
   GamesIndexRoute: typeof GamesIndexRoute
   PaintIndexRoute: typeof PaintIndexRoute
   PuzzleIndexRoute: typeof PuzzleIndexRoute
   SolarIndexRoute: typeof SolarIndexRoute
   TypersIndexRoute: typeof TypersIndexRoute
+  PuzzleCollectionCollectionIdRoute: typeof PuzzleCollectionCollectionIdRoute
   PuzzlePackPackIdRoute: typeof PuzzlePackPackIdRoute
 }
 
@@ -329,18 +343,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DefyIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/puzzle/{$file}.webp': {
-      id: '/puzzle/{$file}.webp'
-      path: '/puzzle/{$file}.webp'
-      fullPath: '/puzzle/{$file}.webp'
-      preLoaderRoute: typeof PuzzleChar123fileChar125DotwebpRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/puzzle/$imageId': {
       id: '/puzzle/$imageId'
       path: '/puzzle/$imageId'
       fullPath: '/puzzle/$imageId'
       preLoaderRoute: typeof PuzzleImageIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/pictures/{$file}.webp': {
+      id: '/pictures/{$file}.webp'
+      path: '/pictures/{$file}.webp'
+      fullPath: '/pictures/{$file}.webp'
+      preLoaderRoute: typeof PicturesChar123fileChar125DotwebpRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/paint/$canvasId': {
@@ -413,6 +427,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PuzzlePackPackIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/puzzle/collection/$collectionId': {
+      id: '/puzzle/collection/$collectionId'
+      path: '/puzzle/collection/$collectionId'
+      fullPath: '/puzzle/collection/$collectionId'
+      preLoaderRoute: typeof PuzzleCollectionCollectionIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -427,14 +448,16 @@ const rootRouteChildren: RootRouteChildren = {
   GamesMathFrenzyRoute: GamesMathFrenzyRoute,
   GamesTicTacToeRoute: GamesTicTacToeRoute,
   PaintCanvasIdRoute: PaintCanvasIdRoute,
+  PicturesChar123fileChar125DotwebpRoute:
+    PicturesChar123fileChar125DotwebpRoute,
   PuzzleImageIdRoute: PuzzleImageIdRoute,
-  PuzzleChar123fileChar125DotwebpRoute: PuzzleChar123fileChar125DotwebpRoute,
   DefyIndexRoute: DefyIndexRoute,
   GamesIndexRoute: GamesIndexRoute,
   PaintIndexRoute: PaintIndexRoute,
   PuzzleIndexRoute: PuzzleIndexRoute,
   SolarIndexRoute: SolarIndexRoute,
   TypersIndexRoute: TypersIndexRoute,
+  PuzzleCollectionCollectionIdRoute: PuzzleCollectionCollectionIdRoute,
   PuzzlePackPackIdRoute: PuzzlePackPackIdRoute,
 }
 export const routeTree = rootRouteImport

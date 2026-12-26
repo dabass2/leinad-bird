@@ -1,13 +1,12 @@
 import { getRouteApi, Link } from "@tanstack/react-router";
-import { ArrowLeft } from "lucide-react";
 import { useState } from "react";
 import { usePuzzleTheme } from "#/hooks/usePuzzleTheme";
-import { PUZZLE_IMAGES } from "#/lib/puzzle/images";
-import { countFinished, getPack } from "#/lib/puzzle/packs";
+import { getPack, PICTURES } from "#/lib/pictures/library";
 import { readProgress } from "#/lib/puzzle/storage";
+import { PageHeader } from "./PageHeader";
 import { PictureGrid } from "./PictureGrid";
-import { ProgressRing } from "./ProgressRing";
 import { SizeDialog } from "./SizeDialog";
+import { countFinished } from "./sizes";
 
 const route = getRouteApi("/puzzle/pack/$packId");
 
@@ -16,7 +15,7 @@ export function PackPage() {
 	const pack = getPack(route.useParams().packId);
 	const { art } = route.useSearch();
 	const navigate = route.useNavigate();
-	const [progress, setProgress] = useState(() => readProgress(PUZZLE_IMAGES));
+	const [progress, setProgress] = useState(() => readProgress(PICTURES));
 	usePuzzleTheme();
 	// The route has redirected already then
 	if (!pack) return null;
@@ -25,28 +24,17 @@ export function PackPage() {
 
 	return (
 		<main className="page-wrap flex flex-col gap-4 pt-4 pb-8 md:gap-6 md:pt-6">
-			<header className="flex items-center gap-4 rounded-3xl bg-(--puzzle-band) p-4 md:gap-5 md:px-6 md:py-7">
+			<PageHeader title={pack.name} share={finished / total}>
 				<Link
-					to="/puzzle"
-					aria-label="All packs"
-					title="All packs"
-					className="grid size-12 shrink-0 place-items-center rounded-full bg-(--puzzle-surface) text-(--sea-ink)! focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--ring)"
+					to="/puzzle/collection/$collectionId"
+					params={{ collectionId: pack.collection.id }}
+					className="text-(--sea-ink)! underline-offset-2"
 				>
-					<ArrowLeft className="size-5" aria-hidden />
+					{pack.collection.name}
 				</Link>
-				<div className="min-w-0 flex-1">
-					<h1 className="m-0 text-2xl leading-[1.05] font-extrabold tracking-tight text-balance sm:text-4xl md:text-5xl">
-						{pack.name}
-					</h1>
-					<p className="mt-1.5 mb-0 text-[0.9375rem] font-semibold">
-						{finished ? `${finished} of ${total} done` : `${total} pictures`}
-					</p>
-				</div>
-				<ProgressRing
-					share={finished / total}
-					className="size-14 text-(--sea-ink) [--puzzle-line:var(--puzzle-surface)] md:size-18"
-				/>
-			</header>
+				{", "}
+				{finished ? `${finished} of ${total} done` : `${total} pictures`}
+			</PageHeader>
 			<PictureGrid
 				pictures={pack.pictures}
 				progress={progress}
@@ -56,7 +44,7 @@ export function PackPage() {
 				image={pack.pictures.find(({ id }) => id === art)}
 				packId={pack.id}
 				progress={progress}
-				onProgressChange={() => setProgress(readProgress(PUZZLE_IMAGES))}
+				onProgressChange={() => setProgress(readProgress(PICTURES))}
 				onClose={() =>
 					navigate({ search: {}, replace: true, resetScroll: false })
 				}

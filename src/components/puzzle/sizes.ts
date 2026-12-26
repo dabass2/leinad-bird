@@ -1,4 +1,11 @@
+import type { TPicture } from "#/lib/pictures/library";
 import type { TProgress, TProgressIndex } from "#/lib/puzzle/storage";
+
+/** A picture counts once it's been finished at any size. */
+export const countFinished = (
+	{ pictures }: { pictures: TPicture[] },
+	{ finished }: TProgressIndex,
+) => pictures.filter(({ id }) => finished[id]?.length).length;
 
 /** What's happened with a picture at one size. */
 export interface TSizeState {

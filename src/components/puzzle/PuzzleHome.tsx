@@ -1,26 +1,22 @@
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { Search } from "lucide-react";
 import { useId, useState } from "react";
+import { Credit } from "#/components/pictures/Credit";
+import { PacksByCollection } from "#/components/pictures/PackGrid";
 import { usePuzzleTheme } from "#/hooks/usePuzzleTheme";
 import {
-	getPuzzleImage,
-	PUZZLE_IMAGES,
-	puzzleThumbUrl,
-} from "#/lib/puzzle/images";
-import {
-	countFinished,
+	COLLECTIONS,
+	getPicture,
 	PACK_TAGS,
 	PACKS,
+	PICTURES,
 	packOf,
-	searchPuzzles,
-	type TPack,
-} from "#/lib/puzzle/packs";
-import {
-	readProgress,
-	type TProgress,
-	type TProgressIndex,
-} from "#/lib/puzzle/storage";
+	searchPictures,
+	thumbUrl,
+} from "#/lib/pictures/library";
+import { readProgress, type TProgress } from "#/lib/puzzle/storage";
 import { cn } from "#/lib/utils";
+import { PackLink } from "./PackLink";
 import { PictureGrid } from "./PictureGrid";
 import { ProgressRing } from "./ProgressRing";
 import { percentDone } from "./sizes";
@@ -42,7 +38,7 @@ function Unfinished({ puzzles }: { puzzles: TProgress[] }) {
 		>
 			{puzzles.map((puzzle) => {
 				const { imageId, count } = puzzle;
-				const image = getPuzzleImage(imageId);
+				const image = getPicture(imageId);
 				if (!image) return null;
 				const percent = percentDone({ progress: puzzle });
 				return (
@@ -57,7 +53,7 @@ function Unfinished({ puzzles }: { puzzles: TProgress[] }) {
 						)}
 					>
 						<img
-							src={puzzleThumbUrl(imageId)}
+							src={thumbUrl(imageId)}
 							alt=""
 							decoding="async"
 							className="block h-full w-full object-cover object-[50%_35%]"
@@ -81,79 +77,6 @@ function Unfinished({ puzzles }: { puzzles: TProgress[] }) {
 	);
 }
 
-function PackCover({ pack }: { pack: TPack }) {
-	const [first, ...rest] = pack.pictures.slice(0, 3);
-	return (
-		<span className="flex aspect-4/3 gap-0.75 overflow-hidden rounded-2xl">
-			<img
-				src={puzzleThumbUrl(first.id)}
-				alt=""
-				loading="lazy"
-				decoding="async"
-				className="block h-full min-w-0 flex-2 object-cover"
-			/>
-			<span className="flex min-w-0 flex-1 flex-col gap-0.75">
-				{rest.map(({ id }) => (
-					<img
-						key={id}
-						src={puzzleThumbUrl(id)}
-						alt=""
-						loading="lazy"
-						decoding="async"
-						className="block min-h-0 w-full flex-1 object-cover"
-					/>
-				))}
-			</span>
-		</span>
-	);
-}
-
-function Packs({
-	packs,
-	progress,
-}: {
-	packs: TPack[];
-	progress: TProgressIndex;
-}) {
-	return (
-		<ul className="m-0 grid list-none grid-cols-2 gap-x-3 gap-y-6 p-0 md:grid-cols-3 md:gap-x-4 lg:grid-cols-4">
-			{packs.map((pack) => {
-				const finished = countFinished(pack, progress);
-				const total = pack.pictures.length;
-				return (
-					<li key={pack.id}>
-						<Link
-							to="/puzzle/pack/$packId"
-							params={{ packId: pack.id }}
-							className={cn(
-								"block rounded-2xl text-(--sea-ink)! no-underline",
-								FOCUS,
-							)}
-						>
-							<PackCover pack={pack} />
-							<span className="mt-2.5 flex items-center gap-2.5">
-								<span className="min-w-0 flex-1">
-									<span className="block text-base leading-tight font-extrabold tracking-tight md:text-[1.0625rem]">
-										{pack.name}
-									</span>
-									<span className="mt-0.5 block text-sm text-muted-foreground">
-										{finished
-											? `${finished} of ${total} done`
-											: `${total} pictures`}
-									</span>
-								</span>
-								{finished > 0 && (
-									<ProgressRing share={finished / total} className="size-7.5" />
-								)}
-							</span>
-						</Link>
-					</li>
-				);
-			})}
-		</ul>
-	);
-}
-
 const CHIP =
 	"h-11 shrink-0 cursor-pointer rounded-full border px-4.5 text-[0.9375rem] font-bold";
 
@@ -162,7 +85,7 @@ export function PuzzleHome() {
 	const { tag } = route.useSearch();
 	const navigate = route.useNavigate();
 	const [query, setQuery] = useState("");
-	const [progress] = useState(() => readProgress(PUZZLE_IMAGES));
+	const [progress] = useState(() => readProgress(PICTURES));
 	usePuzzleTheme();
 
 	const unfinished = progress.started
@@ -170,7 +93,7 @@ export function PuzzleHome() {
 		.slice(0, MAX_RECENT);
 	const isSearching = query.trim() !== "";
 	const found = isSearching
-		? searchPuzzles(query)
+		? searchPictures(query)
 		: { packs: PACKS, pictures: [] };
 	const packs = found.packs.filter(({ tags }) => !tag || tags.includes(tag));
 	const isEmpty = !packs.length && !found.pictures.length;
@@ -232,7 +155,34 @@ export function PuzzleHome() {
 				</div>
 			</div>
 
-			{packs.length > 0 && <Packs packs={packs} progress={progress} />}
+			<PacksByCollection
+				packs={packs}
+				showAll={isSearching || !!tag || COLLECTIONS.length === 1}
+				renderName={(collection, more) => (
+					<div className="mb-3 flex items-baseline justify-between gap-4">
+						<h2 className="m-0 text-lg font-extrabold tracking-tight">
+							<Link
+								to="/puzzle/collection/$collectionId"
+								params={{ collectionId: collection.id }}
+								className="text-(--sea-ink)! no-underline hover:underline"
+							>
+								{collection.name}
+							</Link>
+						</h2>
+						{more > 0 && (
+							<Link
+								to="/puzzle/collection/$collectionId"
+								params={{ collectionId: collection.id }}
+								className="text-sm font-bold text-(--sea-ink)!"
+							>
+								See {more} more
+							</Link>
+						)}
+					</div>
+				)}
+			>
+				{(pack) => <PackLink pack={pack} progress={progress} />}
+			</PacksByCollection>
 			{found.pictures.length > 0 && (
 				<section aria-labelledby={`${id}-pictures`}>
 					<h2
@@ -257,16 +207,12 @@ export function PuzzleHome() {
 			)}
 
 			<p className="mt-4 mb-0 text-sm text-muted-foreground">
-				Pictures are public domain (CC0), from{" "}
-				<a
-					href="https://www.metmuseum.org/about-the-met/policies-and-documents/open-access"
-					target="_blank"
-					rel="noreferrer"
-					className="text-(--sea-ink)!"
-				>
-					The Met's Open Access collection
-				</a>
-				. Progress is saved in this browser.
+				{COLLECTIONS.map((collection) => (
+					<span key={collection.id}>
+						<Credit collection={collection} />.{" "}
+					</span>
+				))}
+				Progress is saved in this browser.
 			</p>
 		</main>
 	);

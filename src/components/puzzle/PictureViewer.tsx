@@ -1,6 +1,6 @@
 import { Minus, Plus } from "lucide-react";
 import { type PointerEvent, useEffect, useRef, useState } from "react";
-import { puzzleImageUrl, type TPuzzleImage } from "#/lib/puzzle/images";
+import { pictureUrl, type TPicture } from "#/lib/pictures/library";
 import { movePicture, WHOLE_PICTURE } from "#/lib/puzzle/pictureZoom";
 
 const BUTTON_STEP = 1.6;
@@ -37,7 +37,7 @@ export function PictureViewer({
 	image,
 	detailUrl,
 }: {
-	image: TPuzzleImage;
+	image: TPicture;
 	detailUrl: string | null;
 }) {
 	const areaRef = useRef<HTMLDivElement>(null);
@@ -159,7 +159,7 @@ export function PictureViewer({
 				>
 					{/* Both cover the thumbnail below, which shows until they've loaded */}
 					<img
-						src={puzzleImageUrl(image.id)}
+						src={pictureUrl(image.id)}
 						alt=""
 						draggable={false}
 						className="absolute inset-0 h-full w-full"

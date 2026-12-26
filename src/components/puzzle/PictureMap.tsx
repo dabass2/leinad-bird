@@ -1,11 +1,11 @@
 import { Maximize2, Minimize2 } from "lucide-react";
 import { type PointerEvent, type Ref, useState } from "react";
-import { puzzleThumbUrl, type TPuzzleImage } from "#/lib/puzzle/images";
+import { type TPicture, thumbUrl } from "#/lib/pictures/library";
 import { cn } from "#/lib/utils";
 import { PictureViewer } from "./PictureViewer";
 
 interface PictureMapProps {
-	image: TPuzzleImage;
+	image: TPicture;
 	/** Sharper version for zooming in on it, if this puzzle uses one */
 	detailUrl: string | null;
 	/** Outline of what's on screen; the board moves it, as it changes every frame */
@@ -60,7 +60,7 @@ export function PictureMap({
 				)}
 			>
 				<img
-					src={puzzleThumbUrl(image.id)}
+					src={thumbUrl(image.id)}
 					alt={`${image.title}, finished`}
 					draggable={false}
 					className="block h-full w-full"

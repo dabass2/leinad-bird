@@ -27,20 +27,15 @@ import {
 	DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu";
 import { useTheme } from "#/hooks/useTheme";
+import { pictureUrl, type TPicture, thumbUrl } from "#/lib/pictures/library";
 import { drawCuts, drawProgress } from "#/lib/puzzle/cutPreview";
+import { maxPieces } from "#/lib/puzzle/detail";
 import {
 	formatDuration,
 	MAIN_PIECE_COUNTS,
 	PIECE_COUNTS,
 	type TPuzzle,
 } from "#/lib/puzzle/game";
-import {
-	maxPieces,
-	metUrl,
-	puzzleImageUrl,
-	puzzleThumbUrl,
-	type TPuzzleImage,
-} from "#/lib/puzzle/images";
 import {
 	clearProgress,
 	loadProgress,
@@ -59,7 +54,7 @@ function CutPicture({
 	pieces,
 	saved,
 }: {
-	image: TPuzzleImage;
+	image: TPicture;
 	pieces: number;
 	saved: TPuzzle | null;
 }) {
@@ -91,10 +86,10 @@ function CutPicture({
 				}}
 			>
 				<img
-					src={puzzleImageUrl(image.id)}
+					src={pictureUrl(image.id)}
 					alt={`${image.title} by ${image.artist}`}
 					// The small copy is already loaded, so there's no blank while this loads
-					style={{ backgroundImage: `url(${puzzleThumbUrl(image.id)})` }}
+					style={{ backgroundImage: `url(${thumbUrl(image.id)})` }}
 					className="block h-full w-full bg-cover"
 				/>
 				<canvas
@@ -229,7 +224,7 @@ function Sizes({
 	progress,
 	onProgressChange,
 }: {
-	image: TPuzzleImage;
+	image: TPicture;
 	packId: string;
 	progress: TProgressIndex;
 	onProgressChange: () => void;
@@ -265,7 +260,7 @@ function Sizes({
 						</DialogTitle>
 						<DialogDescription className="mt-2 text-[0.9375rem]">
 							<a
-								href={metUrl(image)}
+								href={image.link}
 								target="_blank"
 								rel="noreferrer"
 								className="text-muted-foreground! no-underline hover:underline"
@@ -282,7 +277,7 @@ function Sizes({
 					<legend className="sr-only">Number of pieces</legend>
 					<SizeChoice
 						value={pieces}
-						limit={maxPieces(image.id)}
+						limit={maxPieces(image)}
 						sizes={sizes}
 						onChange={setPieces}
 					/>
@@ -350,7 +345,7 @@ export function SizeDialog({
 	...props
 }: {
 	/** Closed when there's none */
-	image: TPuzzleImage | undefined;
+	image: TPicture | undefined;
 	packId: string;
 	progress: TProgressIndex;
 	onProgressChange: () => void;
