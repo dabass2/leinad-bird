@@ -29,12 +29,14 @@ export interface TGroup {
 export interface TTray extends TRect {
 	id: number;
 	name: string;
-	/** Index in TRAY_COLORS */
-	color: number;
+	/** As #rrggbb: one of TRAY_COLORS, or any picked */
+	color: string;
 	/** Takes up two places instead of one */
 	wide: boolean;
 	/** Puts pieces side by side, rather than anywhere in the tray */
 	linedUp: boolean;
+	/** Stays where it is, as trays were moved by hand. Others go around it. */
+	fixed: boolean;
 }
 
 export interface TPuzzle {
@@ -239,16 +241,22 @@ function areNeighbours({ cols }: TGrid, a: TGroup, b: TGroup) {
 
 /**
  * Snaps a just-dropped group to the board and to any neighbouring pieces within
- * `tolerance`, merging as it goes. Returns whether anything connected.
+ * `tolerance`, merging as it goes. Without `canPlace` it only joins loose ones.
+ * Returns whether anything connected.
  */
 export function settleGroup(
 	puzzle: TPuzzle,
 	group: TGroup,
 	tolerance: number,
+	canPlace = true,
 ): boolean {
 	let snapped = false;
 	for (;;) {
-		if (!isPlaced(group) && Math.hypot(group.x, group.y) <= tolerance) {
+		if (
+			canPlace &&
+			!isPlaced(group) &&
+			Math.hypot(group.x, group.y) <= tolerance
+		) {
 			group.x = 0;
 			group.y = 0;
 			snapped = true;
@@ -256,6 +264,7 @@ export function settleGroup(
 		const match = puzzle.groups.find(
 			(other) =>
 				other !== group &&
+				(canPlace || !isPlaced(other)) &&
 				Math.hypot(other.x - group.x, other.y - group.y) <= tolerance &&
 				areNeighbours(puzzle.grid, group, other),
 		);

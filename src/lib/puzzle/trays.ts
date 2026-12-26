@@ -20,8 +20,16 @@ export const TRAY_COLORS = [
 	{ name: "Violet", hex: "#b9a2f0" },
 	{ name: "Pink", hex: "#f2a0c4" },
 	{ name: "Teal", hex: "#6fd0c0" },
-	{ name: "Grey", hex: "#a3a39a" },
 ] as const;
+
+/** Saves used to keep the place in this list, which had grey at the end */
+export const LEGACY_TRAY_COLORS = [
+	...TRAY_COLORS.map(({ hex }) => hex),
+	"#a3a39a",
+];
+
+export const isHexColor = (value: unknown): value is string =>
+	typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
 
 /** Space between laid out pieces, in cells. Tabs need about 0.3 on each side */
 const PIECE_GAP = 0.35;
@@ -35,9 +43,24 @@ export function trayMetrics(grid: TGrid) {
 		width: Math.max(size * 0.42, w * 3),
 		height: Math.max(size * 0.28, h * 2),
 		gap: size * 0.035,
-		/** Room above each tray for its name */
-		label: size * 0.055,
+		/** Room above each tray for its bar */
+		label: size * 0.07,
 	};
+}
+
+/** Zoomed in, bars needn't grow any further */
+const MAX_BAR_PX = 28;
+
+/** Screen height of the bar on top of a tray, which it's moved by. */
+export const trayBarHeight = (label: number, scale: number) =>
+	Math.min(MAX_BAR_PX, label * scale);
+
+/** Black or white, whichever reads better on a color given as #rrggbb. */
+export function inkOn(hex: string) {
+	const [r, g, b] = [1, 3, 5].map((i) =>
+		Number.parseInt(hex.slice(i, i + 2), 16),
+	);
+	return r * 0.299 + g * 0.587 + b * 0.114 > 128 ? "#000000" : "#ffffff";
 }
 
 /** The cells a group covers, wherever it is now. Tabs stick out further. */
@@ -64,7 +87,7 @@ function groupBox(grid: TGrid, { x, y, pieces }: TGroup): TRect {
 }
 
 /**
- * The tray a group lies in, if any: the one under its middle. Nothing else
+ * The tray a group lies in, if any: the top one under its middle. Nothing else
  * records it, so what's in a tray is always what appears to be.
  */
 export function trayOf(puzzle: TPuzzle, group: TGroup): TTray | null {
@@ -73,7 +96,7 @@ export function trayOf(puzzle: TPuzzle, group: TGroup): TTray | null {
 	const x = box.x + box.width / 2;
 	const y = box.y + box.height / 2;
 	return (
-		puzzle.trays.find(
+		puzzle.trays.findLast(
 			(tray) =>
 				x >= tray.x &&
 				x <= tray.x + tray.width &&
@@ -154,16 +177,18 @@ function packTrays(grid: TGrid, trays: TTray[], perRow: number) {
 
 /**
  * Lines the trays up beside or below everything else on the table, whichever
- * lets it all show larger, and takes their pieces along. Nothing else moves.
+ * lets it all show larger, and takes their pieces along. Nothing else moves,
+ * fixed trays included, and the table grows to fit them all.
  */
 function arrangeTrays(
 	puzzle: TPuzzle,
 	contents: TContents,
 	viewAspect: number,
 ) {
-	const { grid, trays } = puzzle;
+	const { grid } = puzzle;
 	const { w, h } = cellSize(grid);
-	const { gap } = trayMetrics(grid);
+	const { gap, label } = trayMetrics(grid);
+	const trays = puzzle.trays.filter((tray) => !tray.fixed);
 
 	let left = 0;
 	let top = 0;
@@ -177,6 +202,13 @@ function arrangeTrays(
 		top = Math.min(top, box.y - h / 2);
 		right = Math.max(right, box.x + box.width + w / 2);
 		bottom = Math.max(bottom, box.y + box.height + h / 2);
+	}
+	for (const tray of puzzle.trays) {
+		if (!tray.fixed) continue;
+		left = Math.min(left, tray.x);
+		top = Math.min(top, tray.y - label);
+		right = Math.max(right, tray.x + tray.width);
+		bottom = Math.max(bottom, tray.y + tray.height);
 	}
 
 	const margin = tableMargin(grid);
@@ -224,7 +256,6 @@ function arrangeTrays(
 	// A pile is never heaped quite the same, which is no reason to shift the
 	// trays about, as long as they're still clear of it and all on the table
 	const { table: old } = puzzle;
-	const { label } = trayMetrics(grid);
 	const canStay =
 		Math.abs(old.width / old.height - table.width / table.height) < 0.001 &&
 		left >= old.x &&
@@ -266,14 +297,15 @@ export function addTray(puzzle: TPuzzle, viewAspect: number): TTray {
 	const number = lowestUnused((n) => trays.some((t) => t.name === `Tray ${n}`));
 	// The first of the least used ones
 	const uses = TRAY_COLORS.map(
-		(_, i) => trays.filter((t) => t.color === i).length,
+		({ hex }) => trays.filter((t) => t.color.toLowerCase() === hex).length,
 	);
-	const color = uses.indexOf(Math.min(...uses));
+	const color = TRAY_COLORS[uses.indexOf(Math.min(...uses))].hex;
 	const tray: TTray = {
 		id: Math.max(0, ...trays.map((t) => t.id)) + 1,
 		name: `Tray ${number}`,
 		color,
 		wide: false,
+		fixed: false,
 		// Most likely wanted the same as last time
 		linedUp: trays.at(-1)?.linedUp ?? false,
 		x: 0,
@@ -294,7 +326,114 @@ export function setTrayWide(
 ) {
 	const contents = trayContents(puzzle);
 	tray.wide = wide;
+	if (tray.fixed) {
+		// Those laid out get this width from arranging
+		const { width, gap } = trayMetrics(puzzle.grid);
+		tray.width = wide ? width * 2 + gap : width;
+		for (const [group, holder] of contents) {
+			if (holder === tray) keepInside(puzzle.grid, group, tray);
+		}
+	}
 	arrangeTrays(puzzle, contents, viewAspect);
+}
+
+export type TTrayChange = ReturnType<typeof changeTray>;
+
+/**
+ * Starts moving or resizing a tray by hand, by how far the pointer has gone.
+ * Its pieces go along, and stay in it as it shrinks.
+ */
+export function changeTray(puzzle: TPuzzle, tray: TTray) {
+	const { grid } = puzzle;
+	const { w, h } = cellSize(grid);
+	const from: TRect = {
+		x: tray.x,
+		y: tray.y,
+		width: tray.width,
+		height: tray.height,
+	};
+	const held = puzzle.groups
+		.filter((group) => trayOf(puzzle, group) === tray)
+		.map((group) => ({ group, x: group.x, y: group.y }));
+	const putBack = () => {
+		for (const { group, x, y } of held) Object.assign(group, { x, y });
+	};
+	const { table } = puzzle;
+	/** Makes room as the tray goes past the edge, so that never stops it */
+	const growTable = () => {
+		const margin = tableMargin(grid);
+		const { label } = trayMetrics(grid);
+		const x = Math.min(table.x, tray.x - margin);
+		const y = Math.min(table.y, tray.y - label - margin);
+		const right = Math.max(table.x + table.width, tray.x + tray.width + margin);
+		const bottom = Math.max(
+			table.y + table.height,
+			tray.y + tray.height + margin,
+		);
+		puzzle.table = { x, y, width: right - x, height: bottom - y };
+	};
+	let isResized = false;
+	return {
+		move(dx: number, dy: number) {
+			tray.x = from.x + dx;
+			tray.y = from.y + dy;
+			for (const { group, x, y } of held) {
+				group.x = x + dx;
+				group.y = y + dy;
+			}
+			growTable();
+		},
+		resize(dw: number, dh: number) {
+			isResized = true;
+			// Room for one piece, tabs and all
+			tray.width = Math.max(from.width + dw, w * (1 + PIECE_GAP * 2));
+			tray.height = Math.max(from.height + dh, h * (1 + PIECE_GAP * 2));
+			// From where they were, so they spread out again as it grows back
+			putBack();
+			for (const { group } of held) keepInside(grid, group, tray);
+			growTable();
+		},
+		tray,
+		cancel() {
+			Object.assign(tray, from);
+			putBack();
+			puzzle.table = table;
+		},
+		/** Leaves every tray where it is from now on, and fits the table to them. */
+		finish(viewAspect: number) {
+			for (const other of puzzle.trays) other.fixed = true;
+			if (isResized) {
+				tray.wide = tray.width > trayMetrics(grid).width * 1.5;
+				if (tray.linedUp) setTrayLinedUp(puzzle, tray, true);
+			}
+			arrangeTrays(puzzle, trayContents(puzzle), viewAspect);
+		},
+	};
+}
+
+/**
+ * Heaps groups onto the pile, again and again for any that land in a tray,
+ * as trays moved by hand may lie over it. Returns them with the pile's table.
+ */
+function heapOutsideTrays(
+	puzzle: TPuzzle,
+	groups: TGroup[],
+	viewAspect: number,
+	random: () => number,
+) {
+	const heap = { ...puzzle, groups };
+	gatherPile(heap, viewAspect, random);
+	let heaped = heap.groups;
+	for (let tries = 0; tries < 10; tries++) {
+		const landed = heaped.filter(
+			(group) => group.pieces.length === 1 && trayOf(puzzle, group),
+		);
+		if (!landed.length) break;
+		const again = { ...puzzle, groups: landed };
+		gatherPile(again, viewAspect, random);
+		heaped = [...heaped.filter((g) => !landed.includes(g)), ...again.groups];
+	}
+	return { groups: heaped, table: heap.table };
 }
 
 /** Takes a tray away and puts its loose pieces back in the pile. */
@@ -307,14 +446,13 @@ export function removeTray(
 	const contents = trayContents(puzzle);
 	const released = puzzle.groups.filter((g) => contents.get(g) === tray);
 	for (const group of released) contents.delete(group);
+	puzzle.trays = puzzle.trays.filter((t) => t !== tray);
 	// Gathering only what was in it leaves the rest of the table alone
-	const spilled = { ...puzzle, groups: released };
-	gatherPile(spilled, viewAspect, random);
+	const spilled = heapOutsideTrays(puzzle, released, viewAspect, random);
 	puzzle.groups = [
 		...puzzle.groups.filter((g) => !released.includes(g)),
 		...spilled.groups,
 	];
-	puzzle.trays = puzzle.trays.filter((t) => t !== tray);
 	arrangeTrays(puzzle, contents, viewAspect);
 }
 
@@ -326,10 +464,15 @@ export function gatherAroundTrays(
 ) {
 	const contents = trayContents(puzzle);
 	const sorted = puzzle.groups.filter((g) => contents.has(g));
-	puzzle.groups = puzzle.groups.filter((g) => !contents.has(g));
 	const { table } = puzzle;
-	gatherPile(puzzle, viewAspect, random);
-	puzzle.groups.push(...sorted);
+	const heaped = heapOutsideTrays(
+		puzzle,
+		puzzle.groups.filter((g) => !contents.has(g)),
+		viewAspect,
+		random,
+	);
+	puzzle.groups = [...heaped.groups, ...sorted];
+	puzzle.table = heaped.table;
 	if (!puzzle.trays.length) return;
 	puzzle.table = table;
 	arrangeTrays(puzzle, contents, viewAspect);

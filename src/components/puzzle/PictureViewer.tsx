@@ -1,10 +1,6 @@
 import { Minus, Plus } from "lucide-react";
 import { type PointerEvent, useEffect, useRef, useState } from "react";
-import {
-	puzzleDetailUrl,
-	puzzleImageUrl,
-	type TPuzzleImage,
-} from "#/lib/puzzle/images";
+import { puzzleImageUrl, type TPuzzleImage } from "#/lib/puzzle/images";
 import { movePicture, WHOLE_PICTURE } from "#/lib/puzzle/pictureZoom";
 
 const BUTTON_STEP = 1.6;
@@ -12,6 +8,7 @@ const DOUBLE_TAP_ZOOM = 2.5;
 const DOUBLE_TAP_MS = 350;
 /** How far a finger may wander and still count as tapping */
 const TAP_SLOP_PX = 12;
+const MAX_ZOOM = 6;
 /** From here on the regular image looks soft on a sharp screen */
 const DETAIL_ZOOM = 2;
 const CENTER = { x: 0.5, y: 0.5 };
@@ -36,7 +33,13 @@ function gestureShape(pointers: Map<number, TPoint>) {
  * The finished picture up close: pinch, scroll, double-tap or use the buttons
  * to zoom, and drag to look around. The board behind it doesn't move.
  */
-export function PictureViewer({ image }: { image: TPuzzleImage }) {
+export function PictureViewer({
+	image,
+	detailUrl,
+}: {
+	image: TPuzzleImage;
+	detailUrl: string | null;
+}) {
 	const areaRef = useRef<HTMLDivElement>(null);
 	const pictureRef = useRef<HTMLDivElement>(null);
 	const viewRef = useRef(WHOLE_PICTURE);
@@ -46,18 +49,16 @@ export function PictureViewer({ image }: { image: TPuzzleImage }) {
 	const lastTapRef = useRef<(TPoint & { at: number }) | null>(null);
 	const [limits, setLimits] = useState({ atMin: true, atMax: false });
 	const [wantsDetail, setWantsDetail] = useState(false);
-	const detailUrl = puzzleDetailUrl(image.id);
-	const maxZoom = detailUrl ? 6 : 4;
 
 	// Changes with every pointer event, so the picture is moved without React
 	const move = (from: TPoint, to: TPoint, factor: number) => {
-		const view = movePicture(viewRef.current, from, to, factor, maxZoom);
+		const view = movePicture(viewRef.current, from, to, factor, MAX_ZOOM);
 		viewRef.current = view;
 		if (pictureRef.current) {
 			pictureRef.current.style.transform = `translate(${view.x * 100}%, ${view.y * 100}%) scale(${view.zoom})`;
 		}
 		const atMin = view.zoom <= 1;
-		const atMax = view.zoom >= maxZoom;
+		const atMax = view.zoom >= MAX_ZOOM;
 		setLimits((old) =>
 			old.atMin === atMin && old.atMax === atMax ? old : { atMin, atMax },
 		);

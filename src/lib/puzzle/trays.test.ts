@@ -11,6 +11,7 @@ import {
 	removeTray,
 	setTrayLinedUp,
 	setTrayWide,
+	TRAY_COLORS,
 	trayOf,
 } from "./trays";
 
@@ -71,8 +72,8 @@ describe("arranging trays", () => {
 		expect(positions(puzzle)).toEqual(before);
 		expect(new Set(trays.map((t) => t.name)).size).toBe(40);
 		// Colours only repeat once all have been used
-		expect(new Set(trays.slice(0, 8).map((t) => t.color)).size).toBe(8);
-		expect(new Set(trays.slice(8, 16).map((t) => t.color)).size).toBe(8);
+		expect(new Set(trays.slice(0, 7).map((t) => t.color)).size).toBe(7);
+		expect(new Set(trays.slice(7, 14).map((t) => t.color)).size).toBe(7);
 	});
 
 	it("takes pieces along when trays move", () => {
@@ -253,8 +254,11 @@ describe("removing a tray", () => {
 		for (let piece = 3; piece < 180; piece++) {
 			expect(after.get(piece)).toBe(before.get(piece));
 		}
-		// The next one takes over the free number and colour
-		expect(newTray(puzzle)).toMatchObject({ name: "Tray 1", color: 0 });
+		// The next one takes over the free number and color
+		expect(newTray(puzzle)).toMatchObject({
+			name: "Tray 1",
+			color: TRAY_COLORS[0].hex,
+		});
 	});
 });
 

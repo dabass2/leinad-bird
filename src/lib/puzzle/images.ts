@@ -15,19 +15,19 @@ export interface TPuzzleImage {
 	height: number;
 }
 
-/** Scans too small to offer a detailed version */
-const NO_DETAIL = new Set(["oxbow", "venice", "cypresses"]);
+/** Above this, pieces need the large picture not to turn to mush up close */
+const NORMAL_MAX_PIECES = 1000;
 
 /**
- * The most pieces each scan has enough detail for. Below about 40 pixels of
- * painting per piece, they turn to mush when zoomed in.
+ * The most pieces each scan has enough detail for, at about 40 pixels of
+ * painting per piece. Any that go over `NORMAL_MAX_PIECES` need a large file.
  */
 const MAX_PIECES = 5000;
 const FEWER_PIECES: Record<string, number> = {
 	andes: 3000,
-	oxbow: 1000,
-	venice: 1000,
-	cypresses: 1000,
+	oxbow: NORMAL_MAX_PIECES,
+	venice: NORMAL_MAX_PIECES,
+	cypresses: NORMAL_MAX_PIECES,
 };
 
 export const maxPieces = (id: string) => FEWER_PIECES[id] ?? MAX_PIECES;
@@ -143,11 +143,14 @@ export const getPuzzleImage = (id: string) =>
 export const puzzleImageUrl = (id: string) =>
 	`${import.meta.env.BASE_URL}puzzle/${id}.webp`;
 
-/** Over twice the resolution, for zooming in. Null if there isn't one. */
-export const puzzleDetailUrl = (id: string) =>
-	NO_DETAIL.has(id)
-		? null
-		: `${import.meta.env.BASE_URL}puzzle/${id}-large.webp`;
+/**
+ * Over twice the resolution, for puzzles with many pieces. Null for the rest,
+ * as it takes up five times the memory and hardly shows.
+ */
+export const puzzleDetailUrl = (id: string, pieces: number) =>
+	pieces > NORMAL_MAX_PIECES
+		? `${import.meta.env.BASE_URL}puzzle/${id}-large.webp`
+		: null;
 
 export const puzzleThumbUrl = (id: string) =>
 	`${import.meta.env.BASE_URL}puzzle/${id}-thumb.webp`;

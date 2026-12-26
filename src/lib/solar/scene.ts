@@ -187,7 +187,7 @@ export function bodyPosition(
 
 export const axialTilt = (body: TSolarBody) => body.axialTilt * DEG;
 
-// @pixi/3d divides direct light by π, so ~3 lights a surface to its full colour.
+// @pixi/3d divides direct light by π, so ~3 lights a surface to its full color.
 const FULL_LIGHT = 3;
 
 /**

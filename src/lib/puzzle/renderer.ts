@@ -1,6 +1,7 @@
 import type { TRect } from "./game";
 import { bevelWidth, OUTLINE_UNITS, type TShapes } from "./mesh";
 import { cellSize, type TCuts } from "./shapes";
+import { GpuTimer, type TFrameCounts } from "./stats";
 
 export interface TCamera {
 	x: number;
@@ -21,14 +22,22 @@ export interface TRenderGroup {
 	lift: number;
 }
 
+interface TRenderTray {
+	rect: TRect;
+	/** Height of the bar on top of it, in CSS px */
+	bar: number;
+	color: TColor;
+	isTarget: boolean;
+}
+
 export interface TRenderView {
 	camera: TCamera;
 	dpr: number;
 	board: TColor;
 	line: TColor;
 	accent: TColor;
-	/** Boxes on the table, beneath the pieces */
-	trays: { rect: TRect; color: TColor; isTarget: boolean }[];
+	/** Boxes over the board and what's on it, but beneath loose pieces */
+	trays: TRenderTray[];
 	/** Outlines to draw on top */
 	flashes: { pieces: number[]; x: number; y: number; alpha: number }[];
 }
@@ -154,6 +163,8 @@ const FLASH_WIDTH_PX = 3;
 const BORDER_PX = 2;
 /** For the tray a held piece would go in */
 const TARGET_BORDER_PX = 4;
+/** The mark in a tray's corner that it's resized by */
+const GRIP = { length: 12, thickness: 3, inset: 4 };
 const BEVEL_STRENGTH = 0.38;
 /** What's sent per piece each frame: its number, x, y, lift, place, flash */
 const INSTANCE_FIELDS = 6;
@@ -201,6 +212,16 @@ export class PuzzleRenderer {
 	private readonly instanceInts: Uint32Array;
 	private readonly abort = new AbortController();
 	private resources: TResources;
+	private counts: TFrameCounts = {
+		drawCalls: 0,
+		fills: 0,
+		triangles: 0,
+		pieces: 0,
+		outlinePoints: 0,
+	};
+	/** Only there while measuring */
+	private gpuTimer: GpuTimer | null = null;
+
 	constructor(
 		private readonly canvas: HTMLCanvasElement,
 		private readonly cuts: TCuts,
@@ -236,6 +257,8 @@ export class PuzzleRenderer {
 			"webglcontextrestored",
 			() => {
 				this.resources = this.createResources();
+				// The old one's extension and queries went with the context
+				if (this.gpuTimer) this.gpuTimer = new GpuTimer(gl);
 				onRestored();
 			},
 			{ signal },
@@ -254,12 +277,46 @@ export class PuzzleRenderer {
 		bitmap?.close();
 	}
 
+	/** Turns timing the GPU on or off. */
+	setMeasuring(isMeasuring: boolean) {
+		this.gpuTimer?.dispose();
+		this.gpuTimer = isMeasuring ? new GpuTimer(this.gl) : null;
+	}
+
+	/** About the last frame, other than the time it took the GPU. */
+	readStats(now: number) {
+		const { gl, canvas, picture } = this;
+		const info = gl.getExtension("WEBGL_debug_renderer_info");
+		const shapeBytes = this.shapes.reduce(
+			(sum, { outlines, faces }) =>
+				sum + outlines.byteLength + faces.byteLength,
+			0,
+		);
+		return {
+			...this.counts,
+			gpuMs: this.gpuTimer?.read(now) ?? null,
+			totalPieces: this.count,
+			canvas: { width: canvas.width, height: canvas.height },
+			// Four bytes per pixel, and a third more for the mipmaps
+			textureBytes:
+				(picture.naturalWidth * picture.naturalHeight * 4 * 4) / 3 + shapeBytes,
+			gpu: String(
+				gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER),
+			),
+		};
+	}
+
 	/** Draws the given groups, from bottom to top, and no other pieces. */
 	render(groups: TRenderGroup[], view: TRenderView) {
+		if (this.gl.isContextLost()) return;
+		if (this.gpuTimer) this.gpuTimer.time(() => this.paint(groups, view));
+		else this.paint(groups, view);
+	}
+
+	private paint(groups: TRenderGroup[], view: TRenderView) {
 		const { gl } = this;
 		const canvas = this.canvas;
 		const cuts = this.cuts;
-		if (gl.isContextLost()) return;
 		const { uniforms } = this.resources;
 		const { camera, dpr } = view;
 		const scale = camera.scale * dpr;
@@ -268,17 +325,13 @@ export class PuzzleRenderer {
 		const cellPixels = cell.min * scale;
 
 		const { visible, lifted, flashing } = this.collect(groups, view);
+		this.counts.drawCalls = 0;
+		this.counts.fills = 0;
+		this.counts.triangles = 0;
 
 		gl.viewport(0, 0, canvas.width, canvas.height);
 		gl.clearColor(0, 0, 0, 0);
 		gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-		for (const { rect, color, isTarget } of view.trays) {
-			const [r, g, b] = color;
-			const border = (isTarget ? TARGET_BORDER_PX : BORDER_PX) * dpr;
-			this.fillRect(view, rect, border, color);
-			this.fillRect(view, rect, 0, view.board);
-			this.fillRect(view, rect, 0, [r, g, b, isTarget ? 0.4 : 0.12]);
-		}
 		const board = { x: 0, y: 0, ...cuts.grid };
 		this.fillRect(view, board, BORDER_PX * dpr, view.line);
 		this.fillRect(view, board, 0, view.board);
@@ -287,6 +340,8 @@ export class PuzzleRenderer {
 		const level = Math.min(wanted, this.shapes.length - 1);
 		const { points, corners, perRow } = this.shapes[level];
 		const rimCorners = points * 6;
+		this.counts.pieces = visible;
+		this.counts.outlinePoints = points;
 		gl.activeTexture(gl.TEXTURE1);
 		gl.bindTexture(gl.TEXTURE_2D, this.resources.shapes[level].outlines);
 		gl.activeTexture(gl.TEXTURE2);
@@ -306,16 +361,24 @@ export class PuzzleRenderer {
 		gl.enable(gl.DEPTH_TEST);
 		gl.depthMask(true);
 		gl.disable(gl.BLEND);
-		gl.uniform1i(uniforms.uRim, 0);
-		gl.drawArraysInstanced(gl.TRIANGLES, 0, corners, visible);
-		gl.uniform1i(uniforms.uRim, 1);
-		gl.drawArraysInstanced(gl.TRIANGLES, 0, rimCorners, visible);
+		const drawPieces = (count: number) => {
+			gl.uniform1i(uniforms.uRim, 0);
+			this.drawInstances(corners, count);
+			gl.uniform1i(uniforms.uRim, 1);
+			this.drawInstances(rimCorners, count);
+		};
+		// Pieces on the board come after the lifted ones, and go below the trays
+		this.pointAtInstance(lifted);
+		drawPieces(visible - lifted);
+		this.pointAtInstance(0);
+		for (const tray of view.trays) this.drawTray(view, tray);
+		drawPieces(lifted);
 		// Then darken whatever ended up visible beneath each shadow
 		gl.uniform1i(uniforms.uRim, 0);
 		gl.uniform1f(uniforms.uShadow, 1);
 		gl.depthMask(false);
 		gl.enable(gl.BLEND);
-		gl.drawArraysInstanced(gl.TRIANGLES, 0, corners, lifted);
+		this.drawInstances(corners, lifted);
 		gl.disable(gl.DEPTH_TEST);
 		// Clearing the depths needs this on
 		gl.depthMask(true);
@@ -326,12 +389,13 @@ export class PuzzleRenderer {
 		gl.uniform1f(uniforms.uShadow, 0);
 		gl.uniform1f(uniforms.uInset, (FLASH_WIDTH_PX * dpr) / scale);
 		gl.uniform4f(uniforms.uFlash, ...view.accent);
-		gl.drawArraysInstanced(gl.TRIANGLES, 0, rimCorners, flashing);
+		this.drawInstances(rimCorners, flashing);
 		this.pointAtInstance(0);
 	}
 
 	dispose() {
 		this.abort.abort();
+		this.gpuTimer?.dispose();
 		const { gl, resources } = this;
 		gl.deleteTexture(resources.picture);
 		for (const { outlines, faces } of resources.shapes) {
@@ -422,6 +486,56 @@ export class PuzzleRenderer {
 		gl.vertexAttribPointer(2, 1, gl.FLOAT, false, INSTANCE_BYTES, from + 20);
 	}
 
+	private drawInstances(corners: number, count: number) {
+		const { gl, counts } = this;
+		gl.drawArraysInstanced(gl.TRIANGLES, 0, corners, count);
+		counts.drawCalls++;
+		counts.triangles += (corners / 3) * count;
+	}
+
+	private drawTray(
+		view: TRenderView,
+		{ rect, bar, color, isTarget }: TRenderTray,
+	) {
+		const [r, g, b] = color;
+		const border = (isTarget ? TARGET_BORDER_PX : BORDER_PX) * view.dpr;
+		const height = bar / view.camera.scale;
+		this.fillRect(
+			view,
+			{ ...rect, y: rect.y - height, height: rect.height + height },
+			border,
+			color,
+		);
+		// This replaces what's there rather than tinting it, so nothing on the
+		// board shows through
+		this.fillRect(view, rect, 0, [r, g, b, isTarget ? 0.4 : 0.12]);
+		this.drawGrip(view, rect, color);
+	}
+
+	/** An L in the bottom right corner, if the tray is big enough to show it. */
+	private drawGrip(view: TRenderView, rect: TRect, color: TColor) {
+		const { scale } = view.camera;
+		const { length, thickness, inset } = GRIP;
+		const room = (length + inset) * 3;
+		if (rect.width * scale < room || rect.height * scale < room) return;
+		const right = rect.x + rect.width - inset / scale;
+		const bottom = rect.y + rect.height - inset / scale;
+		const long = length / scale;
+		const thick = thickness / scale;
+		this.fillRect(
+			view,
+			{ x: right - long, y: bottom - thick, width: long, height: thick },
+			0,
+			color,
+		);
+		this.fillRect(
+			view,
+			{ x: right - thick, y: bottom - long, width: thick, height: long },
+			0,
+			color,
+		);
+	}
+
 	/** Fills an area of the table, grown by `margin` canvas pixels. */
 	private fillRect(
 		{ camera, dpr }: TRenderView,
@@ -430,6 +544,7 @@ export class PuzzleRenderer {
 		[r, g, b, a]: TColor,
 	) {
 		const { gl } = this;
+		this.counts.fills++;
 		const canvas = this.canvas;
 		const scale = camera.scale * dpr;
 		const fromLeft = camera.x * dpr + x * scale;

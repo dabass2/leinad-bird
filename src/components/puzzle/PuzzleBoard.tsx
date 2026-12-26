@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import confetti from "canvas-confetti";
 import {
 	ArrowLeft,
+	ChartNoAxesColumn,
 	Ellipsis,
 	Expand,
 	Eye,
@@ -65,9 +66,10 @@ import {
 	loadProgress,
 	saveProgress,
 } from "#/lib/puzzle/storage";
-import { countInTrays } from "#/lib/puzzle/trays";
+import { countInTrays, trayMetrics } from "#/lib/puzzle/trays";
 import { cn } from "#/lib/utils";
 import { PictureMap } from "./PictureMap";
+import { StatsOverlay } from "./StatsOverlay";
 import { AddTrayButton, TrayBar } from "./TrayBar";
 import { TrayEditor } from "./TrayEditor";
 import { placeTrayLabels, TrayLabels, type TTrayInfo } from "./TrayLabels";
@@ -163,6 +165,7 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 	const [completedMs, setCompletedMs] = useState<number | null>(null);
 	const [saveFailed, setSaveFailed] = useState(false);
 	const [showPicture, setShowPicture] = useState(true);
+	const [showStats, setShowStats] = useState(false);
 	const [isZoomedIn, setIsZoomedIn] = useState(false);
 	const [edgesOnly, setEdgesOnly] = useState(false);
 	const [confirmRestart, setConfirmRestart] = useState(false);
@@ -229,11 +232,13 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 					total: pieceTotal(current),
 				});
 				const counts = countInTrays(current);
+				const { label } = trayMetrics(current.grid);
 				// Copies, as the scene changes its own
 				setTrays(
 					current.trays.map((tray) => ({
 						...tray,
 						count: counts.get(tray.id) ?? 0,
+						label,
 					})),
 				);
 				if (isComplete(current)) setCompletedMs(current.elapsedMs);
@@ -243,7 +248,7 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 				canvas,
 				img,
 				shapes,
-				puzzleDetailUrl(image.id),
+				puzzleDetailUrl(image.id, pieceTotal(current)),
 				current,
 				{
 					onChange: (snapped) => {
@@ -288,6 +293,8 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 						return button ? Number(button.dataset.trayButton) : null;
 					},
 					onTrayButtonHover: setHoveredTray,
+					// Only for the names to follow; it's saved once let go
+					onTrayMove: report,
 				},
 			);
 			clock = setInterval(() => {
@@ -372,6 +379,7 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 			if (e.ctrlKey || e.metaKey || e.altKey) return;
 			if (e.key === "+" || e.key === "=") sceneRef.current?.zoomBy(1.25);
 			else if (e.key === "-") sceneRef.current?.zoomBy(0.8);
+			else if (e.key === "s") setShowStats((shown) => !shown);
 			else if (e.key === "0") {
 				sceneRef.current?.fitView();
 				setShownTray(null);
@@ -393,7 +401,7 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 			<canvas
 				ref={canvasRef}
 				role="img"
-				aria-label={`Jigsaw of ${image.title} by ${image.artist}. Drag pieces to move them, drag the background to pan, pinch or scroll to zoom.`}
+				aria-label={`Jigsaw of ${image.title} by ${image.artist}. Drag pieces to move them, a tray by the bar on top to move it or by its corner to resize it, drag the background to pan, pinch or scroll to zoom.`}
 				className="absolute inset-0 h-full w-full touch-none [-webkit-touch-callout:none]"
 			/>
 
@@ -515,6 +523,13 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 										{showPicture ? <EyeOff aria-hidden /> : <Eye aria-hidden />}
 										{showPicture ? "Hide picture" : "Show picture"}
 									</DropdownMenuItem>
+									<DropdownMenuItem onSelect={() => setShowStats(!showStats)}>
+										<ChartNoAxesColumn aria-hidden />
+										{showStats ? "Hide stats" : "Show stats"}
+										<kbd className="ml-auto pl-4 text-xs text-muted-foreground">
+											S
+										</kbd>
+									</DropdownMenuItem>
 									{fullscreen.supported && (
 										<DropdownMenuItem onSelect={fullscreen.toggle}>
 											{fullscreen.isFullscreen ? (
@@ -535,6 +550,9 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 							</DropdownMenu>
 						</div>
 					</div>
+					{showStats && status === "ready" && (
+						<StatsOverlay sceneRef={sceneRef} />
+					)}
 					{saveFailed && (
 						<p
 							role="alert"
@@ -600,6 +618,7 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 						<div className={cn("ml-auto", !showPicture && "hidden")}>
 							<PictureMap
 								image={image}
+								detailUrl={puzzleDetailUrl(image.id, progress.total)}
 								frameRef={frameRef}
 								isZoomedIn={isZoomedIn}
 								onMoveTo={(u, v) => {

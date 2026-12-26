@@ -1,5 +1,5 @@
 import type { TPuzzle, TTray } from "./game";
-import { MAX_TRAY_NAME, TRAY_COLORS } from "./trays";
+import { isHexColor, LEGACY_TRAY_COLORS, MAX_TRAY_NAME } from "./trays";
 
 const PROGRESS_KEY_PREFIX = "puzzle-progress-";
 const VERSION = 1;
@@ -36,11 +36,14 @@ function parseTrays(saved: unknown): TTray[] {
 	if (!Array.isArray(saved)) return [];
 	const ids = new Set<number>();
 	return saved.flatMap((tray) => {
-		const { id, name, color, wide, linedUp, x, y, width, height } = tray ?? {};
+		const { id, name, wide, linedUp, fixed, x, y, width, height } = tray ?? {};
+		const color = isNumber(tray?.color)
+			? LEGACY_TRAY_COLORS[tray.color]
+			: tray?.color;
 		if (
 			![id, x, y, width, height].every(isNumber) ||
 			typeof name !== "string" ||
-			!TRAY_COLORS[color] ||
+			!isHexColor(color) ||
 			ids.has(id)
 		) {
 			return [];
@@ -52,6 +55,7 @@ function parseTrays(saved: unknown): TTray[] {
 			color,
 			wide: wide === true,
 			linedUp: linedUp === true,
+			fixed: fixed === true,
 			x,
 			y,
 			width,
