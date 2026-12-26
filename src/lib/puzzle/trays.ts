@@ -49,7 +49,7 @@ export function trayMetrics(grid: TGrid) {
 }
 
 /** Zoomed in, bars needn't grow any further */
-const MAX_BAR_PX = 28;
+const MAX_BAR_PX = 36;
 
 /** Screen height of the bar on top of a tray, which it's moved by. */
 export const trayBarHeight = (label: number, scale: number) =>
@@ -127,7 +127,7 @@ export function countInTrays(puzzle: TPuzzle) {
 }
 
 /** Moves a group fully inside a tray, or to its middle if it's too big. */
-function keepInside(grid: TGrid, group: TGroup, tray: TRect) {
+export function keepInside(grid: TGrid, group: TGroup, tray: TRect) {
 	const { w, h } = cellSize(grid);
 	const box = groupBox(grid, group);
 	const shift = (
@@ -178,7 +178,8 @@ function packTrays(grid: TGrid, trays: TTray[], perRow: number) {
 /**
  * Lines the trays up beside or below everything else on the table, whichever
  * lets it all show larger, and takes their pieces along. Nothing else moves,
- * fixed trays included, and the table grows to fit them all.
+ * fixed trays included, and the table grows to fit them all. Pinned trays
+ * aren't on the table, so they don't count.
  */
 function arrangeTrays(
 	puzzle: TPuzzle,
@@ -188,7 +189,7 @@ function arrangeTrays(
 	const { grid } = puzzle;
 	const { w, h } = cellSize(grid);
 	const { gap, label } = trayMetrics(grid);
-	const trays = puzzle.trays.filter((tray) => !tray.fixed);
+	const trays = puzzle.trays.filter((tray) => !tray.fixed && !tray.pin);
 
 	let left = 0;
 	let top = 0;
@@ -204,7 +205,7 @@ function arrangeTrays(
 		bottom = Math.max(bottom, box.y + box.height + h / 2);
 	}
 	for (const tray of puzzle.trays) {
-		if (!tray.fixed) continue;
+		if (!tray.fixed || tray.pin) continue;
 		left = Math.min(left, tray.x);
 		top = Math.min(top, tray.y - label);
 		right = Math.max(right, tray.x + tray.width);
@@ -285,10 +286,8 @@ function arrangeTrays(
 	puzzle.table = table;
 }
 
-/** Adds an empty tray. */
-export function addTray(puzzle: TPuzzle, viewAspect: number): TTray {
-	const { trays } = puzzle;
-	const contents = trayContents(puzzle);
+/** An empty tray with the next name and color, not in the puzzle yet. */
+export function createTray({ trays }: TPuzzle): TTray {
 	const lowestUnused = (isUsed: (n: number) => boolean) => {
 		let n = 1;
 		while (isUsed(n)) n++;
@@ -300,7 +299,7 @@ export function addTray(puzzle: TPuzzle, viewAspect: number): TTray {
 		({ hex }) => trays.filter((t) => t.color.toLowerCase() === hex).length,
 	);
 	const color = TRAY_COLORS[uses.indexOf(Math.min(...uses))].hex;
-	const tray: TTray = {
+	return {
 		id: Math.max(0, ...trays.map((t) => t.id)) + 1,
 		name: `Tray ${number}`,
 		color,
@@ -312,8 +311,15 @@ export function addTray(puzzle: TPuzzle, viewAspect: number): TTray {
 		y: 0,
 		width: 0,
 		height: 0,
+		pin: null,
 	};
-	trays.push(tray);
+}
+
+/** Adds an empty tray to the table. */
+export function addTray(puzzle: TPuzzle, viewAspect: number): TTray {
+	const contents = trayContents(puzzle);
+	const tray = createTray(puzzle);
+	puzzle.trays.push(tray);
 	arrangeTrays(puzzle, contents, viewAspect);
 	return tray;
 }
@@ -326,10 +332,11 @@ export function setTrayWide(
 ) {
 	const contents = trayContents(puzzle);
 	tray.wide = wide;
-	if (tray.fixed) {
+	if (tray.fixed || tray.pin) {
 		// Those laid out get this width from arranging
 		const { width, gap } = trayMetrics(puzzle.grid);
-		tray.width = wide ? width * 2 + gap : width;
+		if (tray.pin) tray.width *= wide ? 2 : 0.5;
+		else tray.width = wide ? width * 2 + gap : width;
 		for (const [group, holder] of contents) {
 			if (holder === tray) keepInside(puzzle.grid, group, tray);
 		}
@@ -337,13 +344,32 @@ export function setTrayWide(
 	arrangeTrays(puzzle, contents, viewAspect);
 }
 
+/** Makes room for a tray past the edge of the table. */
+export function growTable(puzzle: TPuzzle, tray: TTray, table = puzzle.table) {
+	const margin = tableMargin(puzzle.grid);
+	const { label } = trayMetrics(puzzle.grid);
+	const x = Math.min(table.x, tray.x - margin);
+	const y = Math.min(table.y, tray.y - label - margin);
+	const right = Math.max(table.x + table.width, tray.x + tray.width + margin);
+	const bottom = Math.max(
+		table.y + table.height,
+		tray.y + tray.height + margin,
+	);
+	puzzle.table = { x, y, width: right - x, height: bottom - y };
+}
+
 export type TTrayChange = ReturnType<typeof changeTray>;
 
 /**
  * Starts moving or resizing a tray by hand, by how far the pointer has gone.
- * Its pieces go along, and stay in it as it shrinks.
+ * Its pieces go along, and stay in it as it shrinks. How far is in CSS px for a
+ * pinned tray, and in table units for others.
  */
-export function changeTray(puzzle: TPuzzle, tray: TTray) {
+export function changeTray(
+	puzzle: TPuzzle,
+	tray: TTray,
+	minSize = { width: 0, height: 0 },
+) {
 	const { grid } = puzzle;
 	const { w, h } = cellSize(grid);
 	const from: TRect = {
@@ -352,6 +378,7 @@ export function changeTray(puzzle: TPuzzle, tray: TTray) {
 		width: tray.width,
 		height: tray.height,
 	};
+	const pin = tray.pin && { ...tray.pin };
 	const held = puzzle.groups
 		.filter((group) => trayOf(puzzle, group) === tray)
 		.map((group) => ({ group, x: group.x, y: group.y }));
@@ -359,53 +386,53 @@ export function changeTray(puzzle: TPuzzle, tray: TTray) {
 		for (const { group, x, y } of held) Object.assign(group, { x, y });
 	};
 	const { table } = puzzle;
-	/** Makes room as the tray goes past the edge, so that never stops it */
-	const growTable = () => {
-		const margin = tableMargin(grid);
-		const { label } = trayMetrics(grid);
-		const x = Math.min(table.x, tray.x - margin);
-		const y = Math.min(table.y, tray.y - label - margin);
-		const right = Math.max(table.x + table.width, tray.x + tray.width + margin);
-		const bottom = Math.max(
-			table.y + table.height,
-			tray.y + tray.height + margin,
-		);
-		puzzle.table = { x, y, width: right - x, height: bottom - y };
-	};
 	let isResized = false;
 	return {
 		move(dx: number, dy: number) {
+			if (pin) {
+				tray.pin = { ...pin, x: pin.x + dx, y: pin.y + dy };
+				return;
+			}
 			tray.x = from.x + dx;
 			tray.y = from.y + dy;
 			for (const { group, x, y } of held) {
 				group.x = x + dx;
 				group.y = y + dy;
 			}
-			growTable();
+			// The edge never stops it
+			growTable(puzzle, tray, table);
 		},
 		resize(dw: number, dh: number) {
 			isResized = true;
+			const scale = pin?.scale ?? 1;
 			// Room for one piece, tabs and all
-			tray.width = Math.max(from.width + dw, w * (1 + PIECE_GAP * 2));
-			tray.height = Math.max(from.height + dh, h * (1 + PIECE_GAP * 2));
+			tray.width = Math.max(
+				from.width + dw / scale,
+				w * (1 + PIECE_GAP * 2),
+				minSize.width / scale,
+			);
+			tray.height = Math.max(
+				from.height + dh / scale,
+				h * (1 + PIECE_GAP * 2),
+				minSize.height / scale,
+			);
 			// From where they were, so they spread out again as it grows back
 			putBack();
 			for (const { group } of held) keepInside(grid, group, tray);
-			growTable();
+			if (!pin) growTable(puzzle, tray, table);
 		},
 		tray,
 		cancel() {
-			Object.assign(tray, from);
+			Object.assign(tray, from, { pin });
 			putBack();
 			puzzle.table = table;
 		},
 		/** Leaves every tray where it is from now on, and fits the table to them. */
 		finish(viewAspect: number) {
+			if (isResized && tray.linedUp) setTrayLinedUp(puzzle, tray, true);
+			if (pin) return;
 			for (const other of puzzle.trays) other.fixed = true;
-			if (isResized) {
-				tray.wide = tray.width > trayMetrics(grid).width * 1.5;
-				if (tray.linedUp) setTrayLinedUp(puzzle, tray, true);
-			}
+			if (isResized) tray.wide = tray.width > trayMetrics(grid).width * 1.5;
 			arrangeTrays(puzzle, trayContents(puzzle), viewAspect);
 		},
 	};

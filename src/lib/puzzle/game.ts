@@ -37,6 +37,11 @@ export interface TTray extends TRect {
 	linedUp: boolean;
 	/** Stays where it is, as trays were moved by hand. Others go around it. */
 	fixed: boolean;
+	/**
+	 * Where it's held on the screen, by its top left corner and in CSS px, while
+	 * the table moves underneath. Null while it lies on the table. See pins.ts.
+	 */
+	pin: { x: number; y: number; scale: number } | null;
 }
 
 export interface TPuzzle {
@@ -69,6 +74,17 @@ export function countJoined(puzzle: TPuzzle) {
 			sum + (isPlaced(g) || g.pieces.length > 1 ? g.pieces.length : 0),
 		0,
 	);
+}
+
+/** As 4:05 or 1:04:05 */
+export function formatDuration(ms: number) {
+	const seconds = Math.floor(ms / 1000);
+	const pad = (n: number) => String(n).padStart(2, "0");
+	const hours = Math.floor(seconds / 3600);
+	const minutes = Math.floor(seconds / 60) % 60;
+	return hours
+		? `${hours}:${pad(minutes)}:${pad(seconds % 60)}`
+		: `${minutes}:${pad(seconds % 60)}`;
 }
 
 export const isComplete = (puzzle: TPuzzle) => puzzle.groups.every(isPlaced);
