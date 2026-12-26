@@ -16,6 +16,7 @@ import { Route as PuzzleIndexRouteImport } from './routes/puzzle/index'
 import { Route as PaintIndexRouteImport } from './routes/paint/index'
 import { Route as GamesIndexRouteImport } from './routes/games/index'
 import { Route as DefyIndexRouteImport } from './routes/defy/index'
+import { Route as PuzzleChar123fileChar125DotwebpRouteImport } from './routes/puzzle/{$file}[.]webp'
 import { Route as PuzzleImageIdRouteImport } from './routes/puzzle/$imageId'
 import { Route as PaintCanvasIdRouteImport } from './routes/paint/$canvasId'
 import { Route as GamesTicTacToeRouteImport } from './routes/games/tic-tac-toe'
@@ -62,6 +63,12 @@ const DefyIndexRoute = DefyIndexRouteImport.update({
   path: '/defy/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PuzzleChar123fileChar125DotwebpRoute =
+  PuzzleChar123fileChar125DotwebpRouteImport.update({
+    id: '/puzzle/{$file}.webp',
+    path: '/puzzle/{$file}.webp',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const PuzzleImageIdRoute = PuzzleImageIdRouteImport.update({
   id: '/puzzle/$imageId',
   path: '/puzzle/$imageId',
@@ -125,6 +132,7 @@ export interface FileRoutesByFullPath {
   '/games/tic-tac-toe': typeof GamesTicTacToeRoute
   '/paint/$canvasId': typeof PaintCanvasIdRoute
   '/puzzle/$imageId': typeof PuzzleImageIdRoute
+  '/puzzle/{$file}.webp': typeof PuzzleChar123fileChar125DotwebpRoute
   '/defy/': typeof DefyIndexRoute
   '/games/': typeof GamesIndexRoute
   '/paint/': typeof PaintIndexRoute
@@ -144,6 +152,7 @@ export interface FileRoutesByTo {
   '/games/tic-tac-toe': typeof GamesTicTacToeRoute
   '/paint/$canvasId': typeof PaintCanvasIdRoute
   '/puzzle/$imageId': typeof PuzzleImageIdRoute
+  '/puzzle/{$file}.webp': typeof PuzzleChar123fileChar125DotwebpRoute
   '/defy': typeof DefyIndexRoute
   '/games': typeof GamesIndexRoute
   '/paint': typeof PaintIndexRoute
@@ -164,6 +173,7 @@ export interface FileRoutesById {
   '/games/tic-tac-toe': typeof GamesTicTacToeRoute
   '/paint/$canvasId': typeof PaintCanvasIdRoute
   '/puzzle/$imageId': typeof PuzzleImageIdRoute
+  '/puzzle/{$file}.webp': typeof PuzzleChar123fileChar125DotwebpRoute
   '/defy/': typeof DefyIndexRoute
   '/games/': typeof GamesIndexRoute
   '/paint/': typeof PaintIndexRoute
@@ -185,6 +195,7 @@ export interface FileRouteTypes {
     | '/games/tic-tac-toe'
     | '/paint/$canvasId'
     | '/puzzle/$imageId'
+    | '/puzzle/{$file}.webp'
     | '/defy/'
     | '/games/'
     | '/paint/'
@@ -204,6 +215,7 @@ export interface FileRouteTypes {
     | '/games/tic-tac-toe'
     | '/paint/$canvasId'
     | '/puzzle/$imageId'
+    | '/puzzle/{$file}.webp'
     | '/defy'
     | '/games'
     | '/paint'
@@ -223,6 +235,7 @@ export interface FileRouteTypes {
     | '/games/tic-tac-toe'
     | '/paint/$canvasId'
     | '/puzzle/$imageId'
+    | '/puzzle/{$file}.webp'
     | '/defy/'
     | '/games/'
     | '/paint/'
@@ -243,6 +256,7 @@ export interface RootRouteChildren {
   GamesTicTacToeRoute: typeof GamesTicTacToeRoute
   PaintCanvasIdRoute: typeof PaintCanvasIdRoute
   PuzzleImageIdRoute: typeof PuzzleImageIdRoute
+  PuzzleChar123fileChar125DotwebpRoute: typeof PuzzleChar123fileChar125DotwebpRoute
   DefyIndexRoute: typeof DefyIndexRoute
   GamesIndexRoute: typeof GamesIndexRoute
   PaintIndexRoute: typeof PaintIndexRoute
@@ -300,6 +314,13 @@ declare module '@tanstack/react-router' {
       path: '/defy'
       fullPath: '/defy/'
       preLoaderRoute: typeof DefyIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/puzzle/{$file}.webp': {
+      id: '/puzzle/{$file}.webp'
+      path: '/puzzle/{$file}.webp'
+      fullPath: '/puzzle/{$file}.webp'
+      preLoaderRoute: typeof PuzzleChar123fileChar125DotwebpRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/puzzle/$imageId': {
@@ -387,6 +408,7 @@ const rootRouteChildren: RootRouteChildren = {
   GamesTicTacToeRoute: GamesTicTacToeRoute,
   PaintCanvasIdRoute: PaintCanvasIdRoute,
   PuzzleImageIdRoute: PuzzleImageIdRoute,
+  PuzzleChar123fileChar125DotwebpRoute: PuzzleChar123fileChar125DotwebpRoute,
   DefyIndexRoute: DefyIndexRoute,
   GamesIndexRoute: GamesIndexRoute,
   PaintIndexRoute: PaintIndexRoute,

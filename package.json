@@ -18,7 +18,8 @@
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",
     "db:pull": "drizzle-kit pull",
-    "db:studio": "drizzle-kit studio"
+    "db:studio": "drizzle-kit studio",
+    "puzzle:add": "tsx scripts/add-puzzle-picture.ts"
   },
   "dependencies": {
     "@libsql/client": "^0.17.2",
@@ -74,6 +75,7 @@
     "dotenv": "^17.3.1",
     "jsdom": "^28.1.0",
     "remark-gfm": "^4.0.1",
+    "sharp": "^0.35.6",
     "tsx": "^4.0.0",
     "typescript": "^5.7.2",
     "vite": "^7.1.7",

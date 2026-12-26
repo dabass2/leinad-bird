@@ -60,6 +60,30 @@ pnpm dlx shadcn@latest add button
 
 
 
+## Puzzle pictures
+
+New pictures for `/puzzle` go in a folder on the server, not in this repository, so they don't add to every deploy. The app reads them from `puzzle-pictures` in the folder it runs from, or from `PUZZLE_PICTURES_DIR`. Anything in `public/puzzle` is used first.
+
+To set it up once, mount a folder on the server into the container, for example in `docker-compose.yml`:
+
+```yaml
+volumes:
+  - ./puzzle-pictures:/app/puzzle-pictures:ro
+```
+
+To add a picture:
+
+1. Make its three sizes from a file or a link. `--crop left,top,width,height` cuts off a frame or border.
+
+   ```bash
+   npm run puzzle:add -- great-wave-2 https://example.com/scan.jpg
+   ```
+
+2. Copy the new files in `puzzle-pictures` to the folder on the server. They need to be readable by everyone, as the app doesn't run as root.
+3. Add the entry it prints to `src/lib/puzzle/images.ts`, and deploy.
+
+Browsers keep pictures for a year, and saved puzzles depend on their exact size, so give a changed picture a new id. Back up the folder on the server: it has the only copy.
+
 ## Routing
 
 This project uses [TanStack Router](https://tanstack.com/router) with file-based routing. Routes are managed as files in `src/routes`.
