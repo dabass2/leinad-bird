@@ -23,6 +23,12 @@ export function serializePuzzle(puzzle: TPuzzle): string {
 			y: round(tray.y),
 			width: round(tray.width),
 			height: round(tray.height),
+			pin: tray.pin && {
+				x: round(tray.pin.x),
+				y: round(tray.pin.y),
+				// Can be well below 1, so it needs more digits
+				scale: Number(tray.pin.scale.toPrecision(6)),
+			},
 		})),
 		elapsedMs: Math.round(elapsedMs),
 	});
@@ -49,6 +55,9 @@ function parseTrays(saved: unknown): TTray[] {
 			return [];
 		}
 		ids.add(id);
+		const { pin } = tray;
+		const isPinned =
+			[pin?.x, pin?.y, pin?.scale].every(isNumber) && pin.scale > 0;
 		return {
 			id,
 			name: name.slice(0, MAX_TRAY_NAME),
@@ -60,6 +69,7 @@ function parseTrays(saved: unknown): TTray[] {
 			y,
 			width,
 			height,
+			pin: isPinned ? { x: pin.x, y: pin.y, scale: pin.scale } : null,
 		};
 	});
 }

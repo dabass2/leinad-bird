@@ -643,6 +643,17 @@ a {
   --puzzle-flash: #20201d;
 }
 
+/* The table that puzzles are done on, in the site's own colours */
+.puzzle-playing {
+  --puzzle-table: #dbe2c4;
+  --puzzle-surface: #fffdf4;
+  --puzzle-dots: #e6e3d0;
+  --puzzle-board: #ffffff;
+  --puzzle-line: #d2cdb7;
+  --puzzle-tray: #ffffff;
+  --puzzle-shadow: 0 2px 10px rgb(60 55 25 / 0.18);
+}
+
 .dark .puzzle-page {
   --bg-base: #191812;
   --header-bg: rgba(25, 24, 18, 0.84);
@@ -657,6 +668,16 @@ a {
   --puzzle-line: #4a463a;
   --puzzle-control: #2a2820;
   --puzzle-flash: #faedcd;
+}
+
+.dark .puzzle-playing {
+  --puzzle-table: #14150f;
+  --puzzle-surface: #26251d;
+  --puzzle-dots: #3a382d;
+  --puzzle-board: #17160f;
+  --puzzle-line: #4a463a;
+  --puzzle-tray: #1c1b14;
+  --puzzle-shadow: 0 2px 10px rgb(0 0 0 / 0.5);
 }
 
 /* A puzzle takes over the whole screen, so the site chrome goes away and the

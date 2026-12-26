@@ -37,6 +37,11 @@ export interface TTray extends TRect {
 	linedUp: boolean;
 	/** Stays where it is, as trays were moved by hand. Others go around it. */
 	fixed: boolean;
+	/**
+	 * Where it's held on the screen, by its top left corner and in CSS px, while
+	 * the table moves underneath. Null while it lies on the table. See pins.ts.
+	 */
+	pin: { x: number; y: number; scale: number } | null;
 }
 
 export interface TPuzzle {

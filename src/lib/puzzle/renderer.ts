@@ -27,20 +27,38 @@ interface TRenderTray {
 	/** Height of the bar on top of it, in CSS px */
 	bar: number;
 	color: TColor;
+	/** Behind its pieces */
+	fill: TColor;
 	isTarget: boolean;
+	/** Casts a shadow, as it lies over the table rather than on it */
+	isRaised: boolean;
 }
 
-export interface TRenderView {
+/** What's drawn with one camera, on top of the layers before it. */
+export interface TRenderLayer {
 	camera: TCamera;
-	dpr: number;
-	board: TColor;
-	line: TColor;
-	accent: TColor;
+	/** Where to draw the table with the board on it, if it has them */
+	table: TRect | null;
+	/** From bottom to top */
+	groups: TRenderGroup[];
 	/** Boxes over the board and what's on it, but beneath loose pieces */
 	trays: TRenderTray[];
 	/** Outlines to draw on top */
 	flashes: { pieces: number[]; x: number; y: number; alpha: number }[];
+	/** Pieces only show within this area, which has round lower corners */
+	clip: TRect | null;
 }
+
+export interface TRenderStyle {
+	dpr: number;
+	surface: TColor;
+	dots: TColor;
+	board: TColor;
+	line: TColor;
+	accent: TColor;
+}
+
+type TRenderView = TRenderLayer & TRenderStyle;
 
 const VERTEX_SHADER = `#version 300 es
 precision highp float;
@@ -159,12 +177,71 @@ const UNIFORMS = [
 	"uFlash",
 ] as const;
 
+/** One rectangle with round corners, sharp or blurred, on two triangles. */
+const BOX_VERTEX_SHADER = `#version 300 es
+precision highp float;
+uniform vec4 uBox; // left, top, width, height; in canvas pixels
+uniform float uBlur;
+uniform vec2 uCanvas;
+out vec2 vAt;
+
+void main() {
+	vec2 corner = vec2(gl_VertexID % 2, gl_VertexID / 2);
+	vec2 at = uBox.xy - uBlur - 1.0 + corner * (uBox.zw + uBlur * 2.0 + 2.0);
+	vAt = at;
+	gl_Position = vec4(at / uCanvas * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
+}`;
+
+const BOX_FRAGMENT_SHADER = `#version 300 es
+precision highp float;
+in vec2 vAt;
+uniform vec4 uBox;
+uniform vec2 uRadius; // of the top and bottom corners
+uniform float uBlur;
+uniform vec4 uColor;
+uniform vec4 uDots; // where one is, how far apart, radius; none if that's 0
+uniform vec4 uDotColor;
+out vec4 color;
+
+void main() {
+	vec2 fromMiddle = vAt - uBox.xy - uBox.zw * 0.5;
+	float radius = fromMiddle.y < 0.0 ? uRadius.x : uRadius.y;
+	vec2 past = abs(fromMiddle) - uBox.zw * 0.5 + radius;
+	float outside = length(max(past, 0.0)) + min(max(past.x, past.y), 0.0) - radius;
+	float cover = uBlur > 0.0
+		? 1.0 - smoothstep(-uBlur, uBlur, outside)
+		: clamp(0.5 - outside, 0.0, 1.0);
+	vec4 fill = uColor;
+	if (uDots.w > 0.0) {
+		vec2 toDot = (fract((vAt - uDots.xy) / uDots.z + 0.5) - 0.5) * uDots.z;
+		fill = mix(fill, uDotColor, clamp(uDots.w + 0.5 - length(toDot), 0.0, 1.0));
+	}
+	float alpha = fill.a * cover;
+	color = vec4(fill.rgb * alpha, alpha);
+}`;
+
+const BOX_UNIFORMS = [
+	"uBox",
+	"uRadius",
+	"uBlur",
+	"uColor",
+	"uDots",
+	"uDotColor",
+	"uCanvas",
+] as const;
+
 const FLASH_WIDTH_PX = 3;
 const BORDER_PX = 2;
 /** For the tray a held piece would go in */
 const TARGET_BORDER_PX = 4;
-/** The mark in a tray's corner that it's resized by */
-const GRIP = { length: 12, thickness: 3, inset: 4 };
+/** Round corners, in CSS px */
+const TABLE_RADIUS = 32;
+const TRAY_RADIUS = 14;
+const BOARD_RADIUS = 2;
+/** Under the table and pinned trays, in CSS px */
+const SHADOW = { blur: 18, drop: 5 };
+/** On the table, so you can tell it moves. In CSS px, up to twice as far apart */
+const DOTS = { apart: 18, radius: 1 };
 const BEVEL_STRENGTH = 0.38;
 /** What's sent per piece each frame: its number, x, y, lift, place, flash */
 const INSTANCE_FIELDS = 6;
@@ -190,6 +267,13 @@ export const levelsFor = (count: number) =>
 interface TResources {
 	program: WebGLProgram;
 	uniforms: Record<(typeof UNIFORMS)[number], WebGLUniformLocation | null>;
+	boxProgram: WebGLProgram;
+	boxUniforms: Record<
+		(typeof BOX_UNIFORMS)[number],
+		WebGLUniformLocation | null
+	>;
+	/** Empty, as boxes need no data */
+	boxVertexArray: WebGLVertexArrayObject;
 	/** One per level of detail */
 	shapes: { outlines: WebGLTexture; faces: WebGLTexture }[];
 	vertexArray: WebGLVertexArrayObject;
@@ -306,42 +390,54 @@ export class PuzzleRenderer {
 		};
 	}
 
-	/** Draws the given groups, from bottom to top, and no other pieces. */
-	render(groups: TRenderGroup[], view: TRenderView) {
+	/** Draws layers on top of each other, and no pieces but those in them. */
+	render(layers: TRenderLayer[], style: TRenderStyle) {
 		if (this.gl.isContextLost()) return;
-		if (this.gpuTimer) this.gpuTimer.time(() => this.paint(groups, view));
-		else this.paint(groups, view);
+		if (this.gpuTimer) this.gpuTimer.time(() => this.paint(layers, style));
+		else this.paint(layers, style);
 	}
 
-	private paint(groups: TRenderGroup[], view: TRenderView) {
-		const { gl } = this;
-		const canvas = this.canvas;
-		const cuts = this.cuts;
-		const { uniforms } = this.resources;
-		const { camera, dpr } = view;
+	private paint(layers: TRenderLayer[], style: TRenderStyle) {
+		const { gl, canvas } = this;
+		this.counts = {
+			drawCalls: 0,
+			fills: 0,
+			triangles: 0,
+			pieces: 0,
+			outlinePoints: 0,
+		};
+		gl.viewport(0, 0, canvas.width, canvas.height);
+		gl.clearColor(0, 0, 0, 0);
+		gl.clear(gl.COLOR_BUFFER_BIT);
+		for (const layer of layers) this.paintLayer({ ...layer, ...style });
+	}
+
+	private paintLayer(view: TRenderView) {
+		const { gl, canvas, cuts } = this;
+		const { program, vertexArray, uniforms } = this.resources;
+		const { camera, dpr, groups } = view;
 		const scale = camera.scale * dpr;
 
 		const cell = cellSize(cuts.grid);
 		const cellPixels = cell.min * scale;
 
 		const { visible, lifted, flashing } = this.collect(groups, view);
-		this.counts.drawCalls = 0;
-		this.counts.fills = 0;
-		this.counts.triangles = 0;
-
-		gl.viewport(0, 0, canvas.width, canvas.height);
-		gl.clearColor(0, 0, 0, 0);
-		gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-		const board = { x: 0, y: 0, ...cuts.grid };
-		this.fillRect(view, board, BORDER_PX * dpr, view.line);
-		this.fillRect(view, board, 0, view.board);
+		// Pieces of one layer never hide behind those of another
+		gl.clear(gl.DEPTH_BUFFER_BIT);
+		if (view.table) this.drawTable(view, view.table);
+		const drawWithPieces = () => {
+			// biome-ignore lint/correctness/useHookAtTopLevel: WebGL's, not a React hook
+			gl.useProgram(program);
+			gl.bindVertexArray(vertexArray);
+		};
+		drawWithPieces();
 
 		const wanted = DETAIL.findIndex(({ maxPx }) => cellPixels <= maxPx);
 		const level = Math.min(wanted, this.shapes.length - 1);
 		const { points, corners, perRow } = this.shapes[level];
 		const rimCorners = points * 6;
-		this.counts.pieces = visible;
-		this.counts.outlinePoints = points;
+		this.counts.pieces += visible;
+		this.counts.outlinePoints = Math.max(this.counts.outlinePoints, points);
 		gl.activeTexture(gl.TEXTURE1);
 		gl.bindTexture(gl.TEXTURE_2D, this.resources.shapes[level].outlines);
 		gl.activeTexture(gl.TEXTURE2);
@@ -362,6 +458,7 @@ export class PuzzleRenderer {
 		gl.depthMask(true);
 		gl.disable(gl.BLEND);
 		const drawPieces = (count: number) => {
+			if (!count) return;
 			gl.uniform1i(uniforms.uRim, 0);
 			this.drawInstances(corners, count);
 			gl.uniform1i(uniforms.uRim, 1);
@@ -371,25 +468,43 @@ export class PuzzleRenderer {
 		this.pointAtInstance(lifted);
 		drawPieces(visible - lifted);
 		this.pointAtInstance(0);
-		for (const tray of view.trays) this.drawTray(view, tray);
+		if (view.trays.length) {
+			gl.disable(gl.DEPTH_TEST);
+			for (const tray of view.trays) this.drawTray(view, tray);
+			gl.enable(gl.DEPTH_TEST);
+			gl.disable(gl.BLEND);
+			drawWithPieces();
+		}
+		if (view.clip) this.clipTo(view, view.clip);
 		drawPieces(lifted);
 		// Then darken whatever ended up visible beneath each shadow
 		gl.uniform1i(uniforms.uRim, 0);
 		gl.uniform1f(uniforms.uShadow, 1);
 		gl.depthMask(false);
 		gl.enable(gl.BLEND);
-		this.drawInstances(corners, lifted);
+		if (lifted) this.drawInstances(corners, lifted);
 		gl.disable(gl.DEPTH_TEST);
 		// Clearing the depths needs this on
 		gl.depthMask(true);
 
-		if (!flashing) return;
-		this.pointAtInstance(visible);
+		if (flashing) this.drawFlashes(view, rimCorners, visible, flashing);
+		gl.disable(gl.SCISSOR_TEST);
+	}
+
+	private drawFlashes(
+		{ camera, accent }: TRenderView,
+		rimCorners: number,
+		first: number,
+		count: number,
+	) {
+		const { gl } = this;
+		const { uniforms } = this.resources;
+		this.pointAtInstance(first);
 		gl.uniform1i(uniforms.uRim, 1);
 		gl.uniform1f(uniforms.uShadow, 0);
-		gl.uniform1f(uniforms.uInset, (FLASH_WIDTH_PX * dpr) / scale);
-		gl.uniform4f(uniforms.uFlash, ...view.accent);
-		this.drawInstances(rimCorners, flashing);
+		gl.uniform1f(uniforms.uInset, FLASH_WIDTH_PX / camera.scale);
+		gl.uniform4f(uniforms.uFlash, ...accent);
+		this.drawInstances(rimCorners, count);
 		this.pointAtInstance(0);
 	}
 
@@ -405,6 +520,8 @@ export class PuzzleRenderer {
 		gl.deleteBuffer(resources.instances);
 		gl.deleteVertexArray(resources.vertexArray);
 		gl.deleteProgram(resources.program);
+		gl.deleteVertexArray(resources.boxVertexArray);
+		gl.deleteProgram(resources.boxProgram);
 		// iOS is slow to free a removed canvas, and runs out if a few pile up
 		this.canvas.width = 0;
 		this.canvas.height = 0;
@@ -493,71 +610,129 @@ export class PuzzleRenderer {
 		counts.triangles += (corners / 3) * count;
 	}
 
+	private drawTable(view: TRenderView, table: TRect) {
+		const { dpr, surface, dots, board, line } = view;
+		const radius = TABLE_RADIUS * dpr;
+		this.drawBox(view, table, {
+			color: [0, 0, 0, 0.14],
+			radius,
+			isShadow: true,
+		});
+		this.drawBox(view, table, { color: surface, radius, dots });
+		const { width, height } = this.cuts.grid;
+		const rect = { x: 0, y: 0, width, height };
+		const rounded = BOARD_RADIUS * dpr;
+		this.drawBox(view, rect, { color: line, radius: rounded, grow: dpr });
+		this.drawBox(view, rect, { color: board, radius: rounded });
+	}
+
 	private drawTray(
 		view: TRenderView,
-		{ rect, bar, color, isTarget }: TRenderTray,
+		{ rect, bar, color, fill, isTarget, isRaised }: TRenderTray,
 	) {
-		const [r, g, b] = color;
-		const border = (isTarget ? TARGET_BORDER_PX : BORDER_PX) * view.dpr;
-		const height = bar / view.camera.scale;
-		this.fillRect(
-			view,
-			{ ...rect, y: rect.y - height, height: rect.height + height },
-			border,
-			color,
-		);
-		// This replaces what's there rather than tinting it, so nothing on the
-		// board shows through
-		this.fillRect(view, rect, 0, [r, g, b, isTarget ? 0.4 : 0.12]);
-		this.drawGrip(view, rect, color);
+		const { dpr, camera } = view;
+		const height = bar / camera.scale;
+		const whole = { ...rect, y: rect.y - height, height: rect.height + height };
+		// Seen from far away, they're too small for corners this round
+		const radius =
+			Math.min(TRAY_RADIUS, (rect.width * camera.scale) / 6, bar / 2) * dpr;
+		if (isRaised) {
+			const shadow: TColor = [0, 0, 0, 0.3];
+			this.drawBox(view, whole, { color: shadow, radius, isShadow: true });
+		}
+		const grow = (isTarget ? TARGET_BORDER_PX : BORDER_PX) * dpr;
+		this.drawBox(view, whole, { color, radius: radius + grow, grow });
+		// Solid, so nothing on the board shows through
+		this.drawBox(view, rect, { color: fill, radius, topRadius: 0 });
 	}
 
-	/** An L in the bottom right corner, if the tray is big enough to show it. */
-	private drawGrip(view: TRenderView, rect: TRect, color: TColor) {
-		const { scale } = view.camera;
-		const { length, thickness, inset } = GRIP;
-		const room = (length + inset) * 3;
-		if (rect.width * scale < room || rect.height * scale < room) return;
-		const right = rect.x + rect.width - inset / scale;
-		const bottom = rect.y + rect.height - inset / scale;
-		const long = length / scale;
-		const thick = thickness / scale;
-		this.fillRect(
-			view,
-			{ x: right - long, y: bottom - thick, width: long, height: thick },
-			0,
-			color,
-		);
-		this.fillRect(
-			view,
-			{ x: right - thick, y: bottom - long, width: thick, height: long },
-			0,
-			color,
-		);
-	}
-
-	/** Fills an area of the table, grown by `margin` canvas pixels. */
-	private fillRect(
-		{ camera, dpr }: TRenderView,
-		{ x, y, width, height }: TRect,
-		margin: number,
-		[r, g, b, a]: TColor,
-	) {
-		const { gl } = this;
-		this.counts.fills++;
-		const canvas = this.canvas;
+	/** Where part of the table is on the canvas, in whole pixels. */
+	private toPixels({ camera, dpr }: TRenderView, rect: TRect) {
 		const scale = camera.scale * dpr;
-		const fromLeft = camera.x * dpr + x * scale;
-		const fromTop = camera.y * dpr + y * scale;
-		const left = Math.round(fromLeft - margin);
-		const top = Math.round(fromTop - margin);
-		const right = Math.round(fromLeft + width * scale + margin);
-		const bottom = Math.round(fromTop + height * scale + margin);
+		const left = Math.round(camera.x * dpr + rect.x * scale);
+		const top = Math.round(camera.y * dpr + rect.y * scale);
+		const right = Math.round(camera.x * dpr + (rect.x + rect.width) * scale);
+		const bottom = Math.round(camera.y * dpr + (rect.y + rect.height) * scale);
+		return { left, top, width: right - left, height: bottom - top };
+	}
+
+	private clipTo(view: TRenderView, rect: TRect) {
+		const { gl, canvas } = this;
+		const { left, top, width, height } = this.toPixels(view, rect);
 		gl.enable(gl.SCISSOR_TEST);
-		gl.scissor(left, canvas.height - bottom, right - left, bottom - top);
-		gl.clearColor(r * a, g * a, b * a, a);
-		gl.clear(gl.COLOR_BUFFER_BIT);
-		gl.disable(gl.SCISSOR_TEST);
+		gl.scissor(
+			left,
+			canvas.height - top - height,
+			Math.max(0, width),
+			Math.max(0, height),
+		);
+	}
+
+	/** Fills an area of the table. All sizes are in canvas pixels. */
+	private drawBox(
+		view: TRenderView,
+		rect: TRect,
+		{
+			color,
+			radius,
+			topRadius = radius,
+			grow = 0,
+			isShadow = false,
+			dots,
+		}: {
+			color: TColor;
+			radius: number;
+			topRadius?: number;
+			grow?: number;
+			isShadow?: boolean;
+			dots?: TColor;
+		},
+	) {
+		const { gl, canvas } = this;
+		const { boxProgram, boxUniforms, boxVertexArray } = this.resources;
+		const { camera, dpr } = view;
+		const { left, top, width, height } = this.toPixels(view, rect);
+		const blur = isShadow ? SHADOW.blur * dpr : 0;
+		const drop = isShadow ? SHADOW.drop * dpr : 0;
+		const most = Math.min(width, height) / 2 + grow;
+		// biome-ignore lint/correctness/useHookAtTopLevel: WebGL's, not a React hook
+		gl.useProgram(boxProgram);
+		gl.bindVertexArray(boxVertexArray);
+		gl.uniform2f(boxUniforms.uCanvas, canvas.width, canvas.height);
+		gl.uniform4f(
+			boxUniforms.uBox,
+			left - grow,
+			top - grow + drop,
+			width + grow * 2,
+			height + grow * 2,
+		);
+		gl.uniform2f(
+			boxUniforms.uRadius,
+			Math.min(topRadius, most),
+			Math.min(radius, most),
+		);
+		gl.uniform1f(boxUniforms.uBlur, blur);
+		gl.uniform4f(boxUniforms.uColor, ...color);
+		if (dots) {
+			// Twice as far apart, or half as far, whenever they'd get too dense or
+			// too sparse. The ones that stay don't move.
+			let apart = camera.scale;
+			while (apart < DOTS.apart) apart *= 2;
+			while (apart >= DOTS.apart * 2) apart /= 2;
+			gl.uniform4f(
+				boxUniforms.uDots,
+				camera.x * dpr,
+				camera.y * dpr,
+				apart * dpr,
+				DOTS.radius * dpr,
+			);
+			gl.uniform4f(boxUniforms.uDotColor, ...dots);
+		} else {
+			gl.uniform4f(boxUniforms.uDots, 0, 0, 1, 0);
+		}
+		gl.enable(gl.BLEND);
+		gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+		this.counts.fills++;
 	}
 
 	private uploadPicture(source: TexImageSource) {
@@ -567,12 +742,16 @@ export class PuzzleRenderer {
 		gl.generateMipmap(gl.TEXTURE_2D);
 	}
 
-	private createResources(): TResources {
+	private createProgram<T extends string>(
+		vertex: string,
+		fragment: string,
+		names: readonly T[],
+	) {
 		const { gl } = this;
 		const program = gl.createProgram();
 		for (const [type, source] of [
-			[gl.VERTEX_SHADER, VERTEX_SHADER],
-			[gl.FRAGMENT_SHADER, FRAGMENT_SHADER],
+			[gl.VERTEX_SHADER, vertex],
+			[gl.FRAGMENT_SHADER, fragment],
 		] as const) {
 			const shader = gl.createShader(type);
 			if (!shader) continue;
@@ -588,11 +767,26 @@ export class PuzzleRenderer {
 		) {
 			throw new Error(`Shader error: ${gl.getProgramInfoLog(program)}`);
 		}
+		const uniforms = Object.fromEntries(
+			names.map((name) => [name, gl.getUniformLocation(program, name)]),
+		) as Record<T, WebGLUniformLocation | null>;
+		return [program, uniforms] as const;
+	}
+
+	private createResources(): TResources {
+		const { gl } = this;
+		const [boxProgram, boxUniforms] = this.createProgram(
+			BOX_VERTEX_SHADER,
+			BOX_FRAGMENT_SHADER,
+			BOX_UNIFORMS,
+		);
+		const [program, uniforms] = this.createProgram(
+			VERTEX_SHADER,
+			FRAGMENT_SHADER,
+			UNIFORMS,
+		);
 		// biome-ignore lint/correctness/useHookAtTopLevel: WebGL's, not a React hook
 		gl.useProgram(program);
-		const uniforms = Object.fromEntries(
-			UNIFORMS.map((name) => [name, gl.getUniformLocation(program, name)]),
-		) as TResources["uniforms"];
 		gl.uniform1i(uniforms.uPicture, 0);
 		gl.uniform1i(uniforms.uOutlines, 1);
 		gl.uniform1i(uniforms.uFaces, 2);
@@ -657,6 +851,16 @@ export class PuzzleRenderer {
 
 		gl.depthFunc(gl.LEQUAL);
 		gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-		return { program, uniforms, shapes, vertexArray, instances, picture };
+		return {
+			program,
+			uniforms,
+			boxProgram,
+			boxUniforms,
+			boxVertexArray: gl.createVertexArray(),
+			shapes,
+			vertexArray,
+			instances,
+			picture,
+		};
 	}
 }

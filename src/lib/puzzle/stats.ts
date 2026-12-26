@@ -1,7 +1,7 @@
 /** What it took to draw one frame. */
 export interface TFrameCounts {
 	drawCalls: number;
-	/** Areas filled by clearing them, like trays and the board */
+	/** Rectangles, like the table, the board and parts of trays */
 	fills: number;
 	triangles: number;
 	/** Pieces on screen */

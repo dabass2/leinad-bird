@@ -9,7 +9,24 @@ import {
 	type TTray,
 } from "./game";
 import type { TShapes } from "./mesh";
-import { PuzzleRenderer, type TCamera, type TColor } from "./renderer";
+import {
+	addPinnedTray,
+	keepOnScreen,
+	PIN_BAR,
+	PIN_GAP,
+	PIN_MIN,
+	pinCamera,
+	pinnedRect,
+	pinnedTrayOf,
+	pinTray,
+	unpinTray,
+} from "./pins";
+import {
+	PuzzleRenderer,
+	type TCamera,
+	type TColor,
+	type TRenderLayer,
+} from "./renderer";
 import {
 	cellSize,
 	cutPieces,
@@ -19,11 +36,10 @@ import {
 } from "./shapes";
 import { FrameTimes, type TSceneStats } from "./stats";
 import {
-	addTray,
 	changeTray,
 	gatherAroundTrays,
+	keepInside,
 	nudgeIntoTray,
-	putInTray,
 	removeTray,
 	setTrayLinedUp,
 	setTrayWide,
@@ -34,9 +50,13 @@ import {
 } from "./trays";
 
 export interface TSceneColors {
+	surface: string;
+	dots: string;
 	board: string;
 	line: string;
 	accent: string;
+	/** What tray colors are mixed with behind the pieces */
+	tray: string;
 }
 
 export interface TSceneEvents {
@@ -46,22 +66,43 @@ export interface TSceneEvents {
 	onPenDetected: () => void;
 	/** The camera moved. `visible` is in shares of the board, so 0–1 is on it */
 	onViewChange: (visible: TRect, isZoomedIn: boolean, camera: TCamera) => void;
-	/** Finds the tray whose button is at a spot in the window, if any */
-	findTrayButton: (clientX: number, clientY: number) => number | null;
-	/** A held piece came over a tray's button, or left it */
-	onTrayButtonHover: (trayId: number | null) => void;
 	/** A tray is being moved or resized, which `onChange` follows when done */
 	onTrayMove: () => void;
 }
 
-/** Room left for the floating toolbars when fitting the table, in CSS px */
-export const VIEW_INSETS = { top: 68, right: 12, bottom: 84, left: 12 };
+type TView = { width: number; height: number };
 
-/** Shape of the area left between the toolbars */
+/** From here on the picture in the corner is bigger, and lies over the table */
+const WIDE_VIEW = 768;
+
+/** The bottom right corner, where the finished picture is, in CSS px */
+const pictureCorner = (view: TView) =>
+	view.width < WIDE_VIEW
+		? { width: 116, height: 84 }
+		: { width: 200, height: 156 };
+
+/** Room left around the table when fitting it, for the toolbar, in CSS px */
+const viewInsets = (view: TView) => ({
+	top: 72,
+	right: 12,
+	bottom: view.width < WIDE_VIEW ? 84 : 20,
+	left: 12,
+});
+
+/** Shape of the area left for the table */
 export const viewAspect = (
-	view: { width: number; height: number },
-	{ top, right, bottom, left } = VIEW_INSETS,
+	view: TView,
+	{ top, right, bottom, left } = viewInsets(view),
 ) => (view.width - left - right) / Math.max(1, view.height - top - bottom);
+
+/** At most this much of the screen is kept clear for trays pinned at the bottom */
+const MAX_DOCK = 0.4;
+/** Trays pinned this close to an edge count as being there, in CSS px */
+const DOCK_REACH = 40;
+/** How large to show pieces in a new tray, at least, in CSS px */
+const TRAY_PIECE_PX = 26;
+/** How much of a tray's color there is behind its pieces */
+const TRAY_TINT = 0.3;
 
 /** Extra reach around a finger/pen when nothing is directly under it, in CSS px */
 const TOUCH_SLOP = { touch: 16, pen: 6, mouse: 0 } as Record<string, number>;
@@ -92,6 +133,7 @@ type TGesture =
 			group: TGroup;
 			/** Pointer position relative to the group's offset, in world units */
 			grab: TPoint;
+			/** Where to put it back, in table units */
 			origin: TPoint;
 			start: TPoint;
 			point: TPoint;
@@ -105,13 +147,15 @@ type TGesture =
 			resize: boolean;
 			/** Where the pointer went down, in world units */
 			from: TPoint;
+			start: TPoint;
 			point: TPoint;
 			/** Whether to show the whole table again afterwards */
 			wasFitted: boolean;
 			canEdgePan: boolean;
 	  }
 	| { kind: "pan"; pointerId: number }
-	| { kind: "pinch" };
+	/** Zooms the table, or a pinned tray if that's where both fingers are */
+	| { kind: "pinch"; tray: TTray | null };
 
 const clamp = (value: number, min: number, max: number) =>
 	Math.min(max, Math.max(min, value));
@@ -131,6 +175,9 @@ export class PuzzleScene {
 	private readonly resizeObserver: ResizeObserver;
 
 	private colors: Record<keyof TSceneColors, TColor> = {
+		surface: [1, 1, 1, 1],
+		dots: [0.9, 0.9, 0.9, 1],
+		tray: [1, 1, 1, 1],
 		board: [1, 1, 1, 1],
 		line: [0.8, 0.8, 0.8, 1],
 		accent: [0, 0, 0, 1],
@@ -138,12 +185,7 @@ export class PuzzleScene {
 	private readonly trayColors = new Map<string, TColor>();
 	private camera: TCamera = { x: 0, y: 0, scale: 1 };
 	private view = { width: 0, height: 0, dpr: 1 };
-	private insets = VIEW_INSETS;
 	private isFitted = true;
-	/** Where the view was before looking at a tray */
-	private returnTo: { camera: TCamera; isFitted: boolean } | null = null;
-	/** The tray whose button a held piece is over */
-	private buttonTray: TTray | null = null;
 	private gesture: TGesture | null = null;
 	private frame = 0;
 	/** Only there while measuring */
@@ -211,6 +253,9 @@ export class PuzzleScene {
 
 	setColors(colors: TSceneColors) {
 		this.colors = {
+			surface: this.parseColor(colors.surface),
+			dots: this.parseColor(colors.dots),
+			tray: this.parseColor(colors.tray),
 			board: this.parseColor(colors.board),
 			line: this.parseColor(colors.line),
 			accent: this.parseColor(colors.accent),
@@ -246,7 +291,27 @@ export class PuzzleScene {
 
 	addTray() {
 		this.cancelDrag();
-		addTray(this.puzzle, this.aspect());
+		const { min } = cellSize(this.puzzle.grid);
+		const scale = Math.min(
+			Math.max(this.camera.scale, TRAY_PIECE_PX / min),
+			// Zoomed far in, a few pieces should still fit
+			(TRAY_PIECE_PX * 2) / min,
+		);
+		addPinnedTray(this.puzzle, this.view, scale, pictureCorner(this.view));
+		this.handleTraysChanged();
+	}
+
+	/** Holds a tray on the screen, or lays it on the table. */
+	setTrayPinned(id: number, pinned: boolean) {
+		const tray = this.findTray(id);
+		if (!tray) return;
+		this.cancelDrag();
+		if (pinned) {
+			pinTray(this.puzzle, tray, this.camera);
+			keepOnScreen(this.puzzle, tray, this.view);
+		} else {
+			unpinTray(this.puzzle, tray, this.camera);
+		}
 		this.handleTraysChanged();
 	}
 
@@ -263,6 +328,7 @@ export class PuzzleScene {
 		if (!tray) return;
 		this.cancelDrag();
 		setTrayWide(this.puzzle, tray, wide, this.aspect());
+		keepOnScreen(this.puzzle, tray, this.view);
 		this.handleTraysChanged();
 	}
 
@@ -284,53 +350,6 @@ export class PuzzleScene {
 		this.handleTraysChanged();
 	}
 
-	/** Fills the screen with a tray. */
-	showTray(id: number) {
-		const tray = this.findTray(id);
-		if (!tray) return;
-		if (!this.returnTo)
-			this.returnTo = { camera: { ...this.camera }, isFitted: this.isFitted };
-		const { top, right, bottom, left } = this.insets;
-		const { gap, label } = trayMetrics(this.puzzle.grid);
-		const width = this.view.width - left - right;
-		const height = this.view.height - top - bottom;
-		const scale = clamp(
-			Math.min(
-				width / (tray.width + gap),
-				height / (tray.height + label + gap),
-			),
-			this.fitScale(),
-			this.maxScale(),
-		);
-		this.camera = {
-			scale,
-			x: left + width / 2 - (tray.x + tray.width / 2) * scale,
-			y: top + height / 2 - (tray.y + (tray.height - label) / 2) * scale,
-		};
-		this.panBy(0, 0);
-		this.moveDragged();
-	}
-
-	/** Goes back to where the view was before `showTray`. */
-	leaveTray() {
-		const { returnTo } = this;
-		this.returnTo = null;
-		if (!returnTo || returnTo.isFitted) {
-			this.fitView();
-			return;
-		}
-		this.camera = returnTo.camera;
-		this.panBy(0, 0);
-		this.moveDragged();
-	}
-
-	/** Sets how much of the bottom of the screen the toolbars take up. */
-	setBottomInset(bottom: number) {
-		if (bottom === this.insets.bottom) return;
-		this.insets = { ...VIEW_INSETS, bottom };
-		if (this.isFitted) this.fitView();
-	}
-
 	private findTray(id: number | null) {
 		return this.puzzle.trays.find((tray) => tray.id === id) ?? null;
 	}
@@ -347,14 +366,13 @@ export class PuzzleScene {
 		const { width, height } = this.view;
 		if (!width || !height) return;
 		const scale = this.fitScale();
-		const { top, right, bottom, left } = this.insets;
+		const { top, right, bottom, left } = this.insets();
 		this.camera = {
 			scale,
 			x: (left + width - right) / 2 - (table.x + table.width / 2) * scale,
 			y: (top + height - bottom) / 2 - (table.y + table.height / 2) * scale,
 		};
 		this.isFitted = true;
-		this.returnTo = null;
 		this.moveDragged();
 		this.requestDraw();
 	}
@@ -377,12 +395,26 @@ export class PuzzleScene {
 	// --- Camera ---------------------------------------------------------------
 
 	private aspect() {
-		return viewAspect(this.view, this.insets);
+		return viewAspect(this.view, this.insets());
+	}
+
+	/** Trays pinned along the bottom get the table to make way for them. */
+	private insets() {
+		const { view } = this;
+		const insets = viewInsets(view);
+		for (const tray of this.puzzle.trays) {
+			const rect = pinnedRect(tray);
+			if (!rect || rect.y + rect.height < view.height - DOCK_REACH) continue;
+			const needed = view.height - rect.y + PIN_BAR + PIN_GAP;
+			if (needed > view.height * MAX_DOCK) continue;
+			insets.bottom = Math.max(insets.bottom, needed);
+		}
+		return insets;
 	}
 
 	private fitScale() {
 		const { table } = this.puzzle;
-		const { top, right, bottom, left } = this.insets;
+		const { top, right, bottom, left } = this.insets();
 		return Math.max(
 			0.01,
 			Math.min(
@@ -427,6 +459,19 @@ export class PuzzleScene {
 		this.view = { width, height, dpr };
 		this.canvas.width = Math.round(width * dpr);
 		this.canvas.height = Math.round(height * dpr);
+		for (const tray of this.puzzle.trays) {
+			const rect = pinnedRect(tray);
+			if (tray.pin && rect && prev.width) {
+				// Those along the right or bottom edge stay there
+				const right = rect.x + rect.width;
+				const bottom = rect.y + rect.height;
+				if (right > prev.width - DOCK_REACH) tray.pin.x += width - prev.width;
+				if (bottom > prev.height - DOCK_REACH) {
+					tray.pin.y += height - prev.height;
+				}
+			}
+			keepOnScreen(this.puzzle, tray, this.view);
+		}
 		if (this.isFitted) {
 			this.fitView();
 		} else {
@@ -436,8 +481,7 @@ export class PuzzleScene {
 		this.draw(performance.now());
 	}
 
-	private toWorld({ x, y }: TPoint): TPoint {
-		const { camera } = this;
+	private toWorld({ x, y }: TPoint, camera = this.camera): TPoint {
 		return {
 			x: (x - camera.x) / camera.scale,
 			y: (y - camera.y) / camera.scale,
@@ -476,6 +520,37 @@ export class PuzzleScene {
 		this.moveDragged();
 	}
 
+	/** Shows a pinned tray and its pieces larger or smaller. */
+	private zoomTray(tray: TTray, point: TPoint, factor: number) {
+		const { pin } = tray;
+		if (!pin) return;
+		const { min } = cellSize(this.puzzle.grid);
+		const { width, height } = this.view;
+		const largest = Math.min(
+			110 / min,
+			(width - PIN_GAP * 2) / tray.width,
+			(height - PIN_BAR - PIN_GAP * 2) / tray.height,
+		);
+		const smallest = Math.max(
+			8 / min,
+			PIN_MIN.width / tray.width,
+			PIN_MIN.height / tray.height,
+		);
+		const scale = Math.max(
+			Math.min(pin.scale * factor, largest),
+			Math.min(smallest, largest),
+		);
+		const change = scale / pin.scale;
+		tray.pin = {
+			x: point.x - (point.x - pin.x) * change,
+			y: point.y - (point.y - pin.y) * change,
+			scale,
+		};
+		keepOnScreen(this.puzzle, tray, this.view);
+		this.events.onTrayMove();
+		this.requestDraw();
+	}
+
 	// --- Input ----------------------------------------------------------------
 
 	private toLocal(e: MouseEvent): TPoint {
@@ -501,12 +576,34 @@ export class PuzzleScene {
 		return path;
 	}
 
+	/** The pinned tray at a screen point, if any, which hides all under it. */
+	private pinnedTrayAt({ x, y }: TPoint) {
+		return (
+			this.puzzle.trays.findLast((tray) => {
+				const rect = pinnedRect(tray);
+				return (
+					rect !== null &&
+					x >= rect.x &&
+					x <= rect.x + rect.width &&
+					y >= rect.y - PIN_BAR &&
+					y <= rect.y + rect.height
+				);
+			}) ?? null
+		);
+	}
+
 	/** Topmost piece at a screen point, then anything within `slop` px of it. */
 	private pick(screen: TPoint, slop: number): TGroup | null {
 		const { groups, grid } = this.puzzle;
 		const { w, h } = cellSize(grid);
-		const point = this.toWorld(screen);
-		const reach = slop / this.camera.scale;
+		// Pieces in a pinned tray are far off the table, so only the right ones
+		// can be near this
+		const tray = this.pinnedTrayAt(screen);
+		const camera = (tray && pinCamera(tray)) ?? this.camera;
+		// Its bar is for moving it
+		if (tray?.pin && screen.y < tray.pin.y) return null;
+		const point = this.toWorld(screen, camera);
+		const reach = slop / camera.scale;
 
 		// One pass finds the few pieces nearby; outlines are slow to test by the thousand
 		const nearby: { group: TGroup; piece: number }[] = [];
@@ -546,13 +643,22 @@ export class PuzzleScene {
 	 * A tray by its corner, to resize it, or by the bar on top, to move it. Later trays are drawn on top, so they're found first.
 	 */
 	private pickTray(screen: TPoint, slop: number) {
-		const { x, y } = this.toWorld(screen);
-		const { scale } = this.camera;
 		const { label } = trayMetrics(this.puzzle.grid);
-		const bar = trayBarHeight(label, scale) / scale;
-		const reach = (RESIZE_REACH + slop) / scale;
-		const pad = slop / scale;
-		for (const tray of this.puzzle.trays.toReversed()) {
+		const covering = this.pinnedTrayAt(screen);
+		// Pinned ones lie over the others
+		const trays = this.puzzle.trays.toReversed();
+		const inOrder = [
+			...trays.filter((tray) => tray.pin),
+			...trays.filter((tray) => !tray.pin),
+		];
+		for (const tray of inOrder) {
+			if (covering && tray !== covering) continue;
+			const camera = pinCamera(tray) ?? this.camera;
+			const { x, y } = this.toWorld(screen, camera);
+			const { scale } = camera;
+			const bar = (tray.pin ? PIN_BAR : trayBarHeight(label, scale)) / scale;
+			const reach = (RESIZE_REACH + slop) / scale;
+			const pad = slop / scale;
 			const right = tray.x + tray.width;
 			const bottom = tray.y + tray.height;
 			if (Math.abs(x - right) <= reach && Math.abs(y - bottom) <= reach) {
@@ -607,7 +713,10 @@ export class PuzzleScene {
 		this.canvas.setPointerCapture(e.pointerId);
 
 		if (isTouch && this.pointers.size === 2) {
-			this.gesture = { kind: "pinch" };
+			const [first, second] = [...this.pointers.values()].map((at) =>
+				this.pinnedTrayAt(at),
+			);
+			this.gesture = { kind: "pinch", tray: first === second ? first : null };
 			return;
 		}
 
@@ -620,9 +729,14 @@ export class PuzzleScene {
 			this.gesture = {
 				kind: "tray",
 				pointerId: e.pointerId,
-				change: changeTray(this.puzzle, handle.tray),
+				change: changeTray(
+					this.puzzle,
+					handle.tray,
+					handle.tray.pin ? PIN_MIN : undefined,
+				),
 				resize: handle.resize,
 				from: this.toWorld(point),
+				start: point,
 				point,
 				wasFitted: this.isFitted,
 				canEdgePan: false,
@@ -636,7 +750,11 @@ export class PuzzleScene {
 			return;
 		}
 
-		const world = this.toWorld(point);
+		const holder = pinnedTrayOf(this.puzzle, group);
+		const world = this.toWorld(
+			point,
+			(holder && pinCamera(holder)) ?? undefined,
+		);
 		this.gesture = {
 			kind: "drag",
 			pointerId: e.pointerId,
@@ -652,6 +770,8 @@ export class PuzzleScene {
 		groups.splice(groups.indexOf(group), 1);
 		groups.push(group);
 		this.canvas.style.cursor = "grabbing";
+		// Out of a pinned tray, it shows at the size it has on the table
+		if (holder) this.moveDragged();
 		this.requestDraw();
 	};
 
@@ -677,6 +797,13 @@ export class PuzzleScene {
 			const before = this.pinchShape();
 			this.pointers.set(e.pointerId, point);
 			const after = this.pinchShape();
+			const { tray } = gesture;
+			if (tray?.pin) {
+				tray.pin.x += after.x - before.x;
+				tray.pin.y += after.y - before.y;
+				this.zoomTray(tray, after, after.distance / before.distance);
+				return;
+			}
 			this.panBy(after.x - before.x, after.y - before.y);
 			this.zoomAt(after, after.distance / before.distance);
 			return;
@@ -692,9 +819,6 @@ export class PuzzleScene {
 		} else {
 			gesture.point = point;
 			this.moveDragged();
-			this.setButtonTray(
-				this.findTray(this.events.findTrayButton(e.clientX, e.clientY)),
-			);
 		}
 	};
 
@@ -711,6 +835,7 @@ export class PuzzleScene {
 			const [remaining] = this.pointers.keys();
 			this.gesture =
 				remaining === undefined ? null : { kind: "pan", pointerId: remaining };
+			if (gesture.tray) this.handleTraysChanged();
 			return;
 		}
 		if (gesture?.pointerId !== e.pointerId) return;
@@ -721,10 +846,7 @@ export class PuzzleScene {
 			this.isFitted = gesture.wasFitted;
 			this.handleTraysChanged();
 		} else if (gesture.kind === "drag") {
-			const tray = this.buttonTray;
-			this.setButtonTray(null);
-			if (tray) this.dropOnButton(gesture.group, tray);
-			else this.drop(gesture.group);
+			this.drop(gesture.group, gesture.point, gesture.grab);
 		}
 	};
 
@@ -733,7 +855,15 @@ export class PuzzleScene {
 		// Firefox reports lines; trackpad pinches arrive as small ctrl+wheel deltas
 		const pixels = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
 		const speed = e.ctrlKey ? 0.01 : 0.0015;
-		this.zoomAt(this.toLocal(e), Math.exp(-clamp(pixels, -200, 200) * speed));
+		const factor = Math.exp(-clamp(pixels, -200, 200) * speed);
+		const point = this.toLocal(e);
+		const tray = this.pinnedTrayAt(point);
+		if (!tray) {
+			this.zoomAt(point, factor);
+			return;
+		}
+		this.zoomTray(tray, point, factor);
+		this.events.onChange(false);
 	};
 
 	private isPalm() {
@@ -755,11 +885,20 @@ export class PuzzleScene {
 		const { gesture } = this;
 		const { table } = this.puzzle;
 		if (gesture?.kind === "tray") {
-			const world = this.toWorld(gesture.point);
-			const dx = world.x - gesture.from.x;
-			const dy = world.y - gesture.from.y;
-			if (gesture.resize) gesture.change.resize(dx, dy);
-			else gesture.change.move(dx, dy);
+			const { change, from, start, point, resize } = gesture;
+			const { tray } = change;
+			const world = this.toWorld(point);
+			let dx = tray.pin ? point.x - start.x : world.x - from.x;
+			let dy = tray.pin ? point.y - start.y : world.y - from.y;
+			if (tray.pin && resize) {
+				// Stops at the edge, rather than pushing the tray the other way
+				const { width, height } = this.view;
+				dx = Math.min(point.x, width - PIN_GAP) - start.x;
+				dy = Math.min(point.y, height - PIN_GAP) - start.y;
+			}
+			if (resize) change.resize(dx, dy);
+			else change.move(dx, dy);
+			keepOnScreen(this.puzzle, tray, this.view);
 			this.events.onTrayMove();
 			this.requestDraw();
 			return;
@@ -767,9 +906,17 @@ export class PuzzleScene {
 		if (gesture?.kind !== "drag") return;
 		const world = this.toWorld(gesture.point);
 		const { group, grab } = gesture;
-		// The grabbed spot stays on the table, so a piece can't be dropped out of reach
-		group.x = clamp(world.x, table.x, table.x + table.width) - grab.x;
-		group.y = clamp(world.y, table.y, table.y + table.height) - grab.y;
+		// The grabbed spot stays on the table, so a piece can't be dropped out of
+		// reach. Pinned trays may well stick out.
+		const isOverTray = this.pinnedTrayAt(gesture.point) !== null;
+		const { x, y } = isOverTray
+			? world
+			: {
+					x: clamp(world.x, table.x, table.x + table.width),
+					y: clamp(world.y, table.y, table.y + table.height),
+				};
+		group.x = x - grab.x;
+		group.y = y - grab.y;
 		this.requestDraw();
 	}
 
@@ -786,27 +933,23 @@ export class PuzzleScene {
 		if (gesture?.kind !== "drag") return;
 		Object.assign(gesture.group, gesture.origin);
 		this.gesture = null;
-		this.setButtonTray(null);
 		this.requestDraw();
 	}
 
-	private setButtonTray(tray: TTray | null) {
-		if (tray === this.buttonTray) return;
-		this.buttonTray = tray;
-		this.events.onTrayButtonHover(tray?.id ?? null);
-	}
-
-	/** Puts a group in a tray that may well be off screen. */
-	private dropOnButton(group: TGroup, tray: TTray) {
-		putInTray(this.puzzle, group, tray);
-		this.events.onChange(false);
-		this.requestDraw();
-	}
-
-	private drop(group: TGroup) {
-		const { min } = cellSize(this.puzzle.grid);
+	private drop(group: TGroup, at: TPoint, grab: TPoint) {
+		const { grid } = this.puzzle;
+		const { min } = cellSize(grid);
+		const pinned = this.pinnedTrayAt(at);
+		const camera = (pinned && pinCamera(pinned)) ?? this.camera;
+		if (pinned) {
+			const world = this.toWorld(at, camera);
+			group.x = world.x - grab.x;
+			group.y = world.y - grab.y;
+			// All of it, so that it's always found in the tray
+			keepInside(grid, group, pinned);
+		}
 		// Zoomed out, a finger can't hit a fraction of a piece, so allow more
-		const tolerance = clamp(12 / this.camera.scale, min * 0.18, min * 0.35);
+		const tolerance = clamp(12 / camera.scale, min * 0.18, min * 0.35);
 		const pieces = [...group.pieces];
 		// A tray may cover the board, and what's put in it shouldn't end up beneath
 		const canPlace = !trayOf(this.puzzle, group);
@@ -824,9 +967,11 @@ export class PuzzleScene {
 	/** Scrolls the view while a piece is held against the edge of the screen. */
 	private edgePan() {
 		const { gesture, view } = this;
-		// Buttons sit along the edge, so aiming for one mustn't scroll
 		const isHolding = gesture?.kind === "drag" || gesture?.kind === "tray";
-		if (!isHolding || this.buttonTray) return;
+		if (!isHolding) return;
+		if (gesture.kind === "tray" && gesture.change.tray.pin) return;
+		// Trays are often pinned along the edge, so aiming for one mustn't scroll
+		if (gesture.kind === "drag" && this.pinnedTrayAt(gesture.point)) return;
 		const { x, y } = gesture.point;
 		const push = (value: number, size: number) =>
 			clamp((EDGE_PAN_ZONE - value) / EDGE_PAN_ZONE, 0, 1) -
@@ -879,6 +1024,15 @@ export class PuzzleScene {
 		return color;
 	}
 
+	/** The solid color behind the pieces in a tray. */
+	private trayFill(hex: string): TColor {
+		const [r, g, b] = this.trayColor(hex);
+		const [baseR, baseG, baseB] = this.colors.tray;
+		const mix = (base: number, tint: number) =>
+			base + (tint - base) * TRAY_TINT;
+		return [mix(baseR, r), mix(baseG, g), mix(baseB, b), 1];
+	}
+
 	/** Has the browser work out any CSS color. */
 	private parseColor(color: string): TColor {
 		const { hitCtx } = this;
@@ -896,38 +1050,81 @@ export class PuzzleScene {
 		const changed = gesture?.kind === "tray" ? gesture.change.tray : null;
 		const { min } = cellSize(puzzle.grid);
 		const { label } = trayMetrics(puzzle.grid);
-		const target = this.buttonTray ?? (held && trayOf(puzzle, held));
+		const target = held
+			? (gesture?.kind === "drag" && this.pinnedTrayAt(gesture.point)) ||
+				trayOf(puzzle, held)
+			: null;
 		this.flashes = this.flashes.filter(
 			({ startedAt }) => now - startedAt < FLASH_MS,
 		);
-		this.renderer.render(
-			puzzle.groups
-				.filter((group) => !this.isHidden(group))
-				.map((group) => ({
-					pieces: group.pieces,
-					x: group.x,
-					y: group.y,
-					lift: isPlaced(group) ? 0 : min * (group === held ? 0.09 : 0.035),
-				})),
-			{
-				...this.colors,
-				camera: this.camera,
-				dpr: this.view.dpr,
-				trays: puzzle.trays.map((tray) => ({
+
+		const newLayer = (
+			layer: Partial<TRenderLayer> & Pick<TRenderLayer, "camera">,
+		): TRenderLayer => ({
+			table: null,
+			groups: [],
+			trays: [],
+			flashes: [],
+			clip: null,
+			...layer,
+		});
+		const trayLook = (tray: TTray) => ({
+			color: this.trayColor(tray.color),
+			fill: this.trayFill(tray.color),
+			isTarget: tray === target || tray === changed,
+		});
+		const table = newLayer({
+			camera: this.camera,
+			table: puzzle.table,
+			trays: puzzle.trays
+				.filter((tray) => !tray.pin)
+				.map((tray) => ({
+					...trayLook(tray),
 					rect: tray,
 					bar: trayBarHeight(label, this.camera.scale),
-					color: this.trayColor(tray.color),
-					isTarget: tray === target || tray === changed,
+					isRaised: false,
 				})),
-				// A brief outline confirms a connection
-				flashes: this.flashes.map(({ group, pieces, startedAt }) => ({
-					pieces,
-					x: group.x,
-					y: group.y,
-					alpha: clamp(1 - (now - startedAt) / FLASH_MS, 0, 1),
-				})),
-			},
-		);
+		});
+		// Drawn from their own corner, as far away numbers aren't precise enough
+		const pinned = new Map<TTray, TRenderLayer>();
+		for (const tray of puzzle.trays) {
+			if (!tray.pin) continue;
+			const { width, height } = tray;
+			const rect = { x: 0, y: 0, width, height };
+			pinned.set(
+				tray,
+				newLayer({
+					camera: tray.pin,
+					trays: [{ ...trayLook(tray), rect, bar: PIN_BAR, isRaised: true }],
+					clip: rect,
+				}),
+			);
+		}
+		// Only needed to get a held piece above pinned trays
+		const top = pinned.size && held ? newLayer({ camera: this.camera }) : table;
+		const placeOf = (group: TGroup) => {
+			if (group === held) return { layer: top, x: group.x, y: group.y };
+			const tray = pinnedTrayOf(puzzle, group);
+			const layer = tray && pinned.get(tray);
+			return layer
+				? { layer, x: group.x - tray.x, y: group.y - tray.y }
+				: { layer: table, x: group.x, y: group.y };
+		};
+		for (const group of puzzle.groups) {
+			if (this.isHidden(group)) continue;
+			const { layer, x, y } = placeOf(group);
+			const lift = isPlaced(group) ? 0 : min * (group === held ? 0.09 : 0.035);
+			layer.groups.push({ pieces: group.pieces, x, y, lift });
+		}
+		// A brief outline confirms a connection
+		for (const { group, pieces, startedAt } of this.flashes) {
+			const { layer, x, y } = placeOf(group);
+			const alpha = clamp(1 - (now - startedAt) / FLASH_MS, 0, 1);
+			layer.flashes.push({ pieces, x, y, alpha });
+		}
+		const layers = [table, ...pinned.values()];
+		if (top !== table) layers.push(top);
+		this.renderer.render(layers, { ...this.colors, dpr: this.view.dpr });
 		this.frameTimes?.add(now, performance.now() - startedAt);
 		this.reportView();
 		// Edge panning keeps itself going
