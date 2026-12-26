@@ -5,22 +5,30 @@ export type TBrushId = "pen" | "pencil" | "marker" | "crayon" | "airbrush";
 export type TPoint = { x: number; y: number };
 export type TRect = { x: number; y: number; width: number; height: number };
 
-export type TRegion = {
-	id: string;
+/** One blank of a paint-by-number page. */
+export type TNumberArea = {
+	/** Which paint goes here, counting from 1. */
 	number: number;
-	labelPosition: TPoint;
-	points: number[];
+	/** Center of the largest circle that fits, where the number is printed. */
+	x: number;
+	y: number;
+	radius: number;
 };
 
-/** The line art printed on the page. Paint always sits underneath it. */
-export type TArt =
-	| { kind: "blank" }
-	/** A built-in picture, by id. See `pictures.ts`. */
-	| { kind: "picture"; id: string }
-	/** Polygons in page pixels, for the generated patterns. */
-	| { kind: "regions"; regions: TRegion[]; lineWidth: number }
-	/** An image the user brought, as a data URL. */
-	| { kind: "image"; src: string };
+/** A photo turned into paint by number, measured in its own small pixels. */
+export type TNumberArt = {
+	/** Left from when pages could have other kinds of line art. */
+	kind: "numbers";
+	width: number;
+	height: number;
+	/** Hex colors; paint 1 comes first. */
+	colors: string[];
+	areas: TNumberArea[];
+	/** SVG path data for the borders between areas. */
+	lines: string;
+	/** Which area each pixel is in, as flat (index in `areas`, length) pairs. */
+	runs: number[];
+};
 
 export type TStrokeOp = {
 	type: "stroke";
@@ -34,19 +42,11 @@ export type TStrokeOp = {
 	erase?: boolean;
 	/** Width multiplier from how far the pen was laid over. */
 	tilt?: number;
-	/** Only paint inside the line-art region containing this point. */
+	/** Only paint inside the area containing this point. */
 	clip?: [number, number];
 };
 
-/** A bucket fill, stored as the pixels it covered so it replays exactly. */
-export type TFillOp = {
-	type: "fill";
-	color: string;
-	/** Flat y, start x, end x (exclusive) triplets. */
-	spans: number[];
-};
-
-/** Fills the whole line-art region containing a point. */
+/** Fills the whole area containing a point. */
 export type TRegionFillOp = {
 	type: "region";
 	color: string;
@@ -55,41 +55,29 @@ export type TRegionFillOp = {
 
 export type TClearOp = { type: "clear" };
 
-export type TPaintOp = TStrokeOp | TFillOp | TRegionFillOp | TClearOp;
+export type TPaintOp = TStrokeOp | TRegionFillOp | TClearOp;
 
 export type TPaintDocument = {
 	version: 2;
 	width: number;
 	height: number;
-	art: TArt;
-	/** Older paint, flattened to a PNG data URL. `ops` go on top of it. */
-	base?: string;
+	art: TNumberArt;
+	/**
+	 * Older paint, flattened: a PNG data URL as stored, or the canvas with it.
+	 * `ops` go on top.
+	 */
+	base?: string | HTMLCanvasElement;
 	ops: TPaintOp[];
-	/** Small JPEG data URL shown in the gallery. */
-	thumbnail?: string;
-};
-
-/** What the first version of the app saved. Upgraded when it is opened. */
-export type TLegacyPaintState = {
-	strokes: {
-		id: string;
-		regionId: string;
-		points: number[];
-		color: string;
-		strokeWidth: number;
-		isEraser?: boolean;
-	}[];
-	fills: Record<string, string>;
-	regions: TRegion[];
+	/** The stored thumbnail is from before the latest changes. */
+	thumbnailIsOld?: boolean;
 };
 
 export type TSavedCanvas = {
 	id: string;
 	/** epoch ms */
 	updatedAt: number;
+	/** Small JPEG data URL. */
 	thumbnail: string | null;
-	/** Set for canvases that predate thumbnails, so one can be drawn. */
-	legacy: TLegacyPaintState | null;
 };
 
 export type TBrushSettings = { size: number; opacity: number };

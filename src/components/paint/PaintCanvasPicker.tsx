@@ -14,30 +14,15 @@ import {
 } from "#/components/ui/alert-dialog";
 import { Button } from "#/components/ui/button";
 import { Spinner } from "#/components/ui/spinner";
-import { waitForSaves } from "#/lib/paint/autosave";
-import { PATTERNS } from "#/lib/paint/diagrams";
-import { importImage } from "#/lib/paint/import";
-import { PICTURES, pictureSvg, svgDataUrl } from "#/lib/paint/pictures";
+import { deletePainting, listPaintings } from "#/lib/paint/browserPages";
+import { readPhoto, saveNumberPage } from "#/lib/paint/photo";
 import {
-	forgetCanvasId,
-	getKnownCanvasIds,
-	rememberCanvasId,
-} from "#/lib/paint/storage";
-import {
-	deletePaintCanvasById,
-	listPaintCanvases,
-	savePaintDocument,
-} from "#/routes/paint/-paint.functions";
-import type { TSavedCanvas } from "#/types/paint";
-import { PaintThumbnail } from "./PaintThumbnail";
-
-// Size the pattern previews are generated at; the SVG scales them down
-const PREVIEW_SIZE = { width: 800, height: 800 };
-const PICTURE_PREVIEWS = PICTURES.map((picture) => ({
-	id: picture.id,
-	name: picture.name,
-	src: svgDataUrl(pictureSvg(picture, 400)),
-}));
+	PUZZLE_IMAGES,
+	puzzleImageUrl,
+	puzzleThumbUrl,
+} from "#/lib/puzzle/images";
+import type { TNumberArt, TSavedCanvas } from "#/types/paint";
+import { PhotoToNumbers } from "./PhotoToNumbers";
 
 const relativeTime = new Intl.RelativeTimeFormat(undefined, {
 	numeric: "auto",
@@ -87,47 +72,19 @@ const TILE_GRID = "grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4";
 const HEADING =
 	"m-0 mb-3 text-3xl font-extrabold tracking-tight text-(--sea-ink)";
 
-function TemplateTile({
-	name,
-	onClick,
-	children,
-}: {
-	name: string;
-	onClick: () => void;
-	children?: React.ReactNode;
-}) {
-	return (
-		<button type="button" onClick={onClick} className={TILE}>
-			<div className="aspect-square w-full overflow-hidden border-b border-(--line) bg-white">
-				{children}
-			</div>
-			<div className="px-3 py-2.5 font-bold sm:px-4">{name}</div>
-		</button>
-	);
-}
-
 export function PaintCanvasPicker() {
 	const navigate = useNavigate();
-	const [patterns] = useState(() =>
-		PATTERNS.map(({ id, name, generate }) => ({
-			id,
-			name,
-			regions: generate(PREVIEW_SIZE.width, PREVIEW_SIZE.height),
-		})),
-	);
 	const [canvases, setCanvases] = useState<TSavedCanvas[] | null>(null);
 	const [loadError, setLoadError] = useState(false);
-	const [importStatus, setImportStatus] = useState<"idle" | "busy" | "error">(
+	const [photo, setPhoto] = useState<HTMLCanvasElement | null>(null);
+	const [photoStatus, setPhotoStatus] = useState<"idle" | "busy" | "error">(
 		"idle",
 	);
 	const fileInputRef = useRef<HTMLInputElement>(null);
 
 	useEffect(() => {
 		let cancelled = false;
-		waitForSaves()
-			.then(() =>
-				listPaintCanvases({ data: { canvasIds: getKnownCanvasIds() } }),
-			)
+		listPaintings()
 			.then((list) => !cancelled && setCanvases(list))
 			.catch((err) => {
 				console.error("Failed to list paintings", err);
@@ -138,38 +95,30 @@ export function PaintCanvasPicker() {
 		};
 	}, []);
 
-	const handleDelete = async (canvasId: string) => {
+	const handleDelete = async (id: string) => {
 		try {
-			await deletePaintCanvasById({ data: { canvasId } });
-			forgetCanvasId(canvasId);
-			setCanvases((prev) => prev?.filter((c) => c.id !== canvasId) ?? null);
+			await deletePainting(id);
+			setCanvases((prev) => prev?.filter((c) => c.id !== id) ?? null);
 		} catch (err) {
 			console.error("Failed to delete the painting", err);
 		}
 	};
 
-	const start = (template: string) =>
-		navigate({
-			to: "/paint/$canvasId",
-			params: { canvasId: crypto.randomUUID() },
-			search: { template },
-		});
-
-	const handleImport = async (file: File) => {
-		setImportStatus("busy");
+	const choosePhoto = async (source: File | string) => {
+		setPhotoStatus("busy");
 		try {
-			const document = await importImage(file);
-			const canvasId = crypto.randomUUID();
-			// Saved up front: unlike the templates, it can't be recreated from an id
-			await savePaintDocument({
-				data: { canvasId, document },
-			});
-			rememberCanvasId(canvasId);
-			navigate({ to: "/paint/$canvasId", params: { canvasId } });
+			setPhoto(await readPhoto(source));
+			setPhotoStatus("idle");
 		} catch (err) {
-			console.error("Failed to import the image", err);
-			setImportStatus("error");
+			console.error("Failed to open the picture", err);
+			setPhotoStatus("error");
 		}
+	};
+
+	const start = async (art: TNumberArt) => {
+		const canvasId = crypto.randomUUID();
+		await saveNumberPage(canvasId, art);
+		navigate({ to: "/paint/$canvasId", params: { canvasId } });
 	};
 
 	return (
@@ -181,7 +130,7 @@ export function PaintCanvasPicker() {
 						<p className="text-sm">Couldn't load your saved paintings.</p>
 					) : (
 						<div className={TILE_GRID}>
-							{canvases?.map(({ id, thumbnail, legacy, updatedAt }) => (
+							{canvases?.map(({ id, thumbnail, updatedAt }) => (
 								<div key={id} className={TILE}>
 									<Link
 										to="/paint/$canvasId"
@@ -189,14 +138,12 @@ export function PaintCanvasPicker() {
 										className="block aspect-square overflow-hidden border-b border-(--line) bg-white"
 										aria-label={`Open painting from ${formatUpdatedAt(updatedAt)}`}
 									>
-										{thumbnail ? (
+										{thumbnail && (
 											<img
 												src={thumbnail}
 												alt=""
 												className="size-full object-contain"
 											/>
-										) : (
-											legacy && <PaintThumbnail {...legacy} />
 										)}
 									</Link>
 									<div className="flex items-center justify-between gap-1 py-1 pr-1 pl-3 text-sm sm:pl-4">
@@ -210,40 +157,55 @@ export function PaintCanvasPicker() {
 				</section>
 			)}
 
-			<h1 className={HEADING}>Pick a picture</h1>
-			<section className={TILE_GRID}>
-				<TemplateTile name="Blank page" onClick={() => start("blank")} />
-				<button
-					type="button"
-					disabled={importStatus === "busy"}
+			<h1 className={HEADING}>Paint by number</h1>
+			<p className="mt-0 mb-4 max-w-prose">
+				Pick a photo and it becomes a numbered page to color in. Your paintings
+				stay in this browser, on this device.
+			</p>
+			<div className="mb-8 flex flex-wrap items-center gap-3">
+				<Button
+					size="lg"
+					disabled={photoStatus === "busy"}
 					onClick={() => fileInputRef.current?.click()}
-					className={TILE}
 				>
-					<div className="flex aspect-square w-full flex-col items-center justify-center gap-3 border-b border-(--line) bg-(--foam) p-4 text-center text-sm">
-						{importStatus === "busy" ? (
-							<Spinner className="size-8" />
-						) : (
-							<ImagePlus className="size-8" />
-						)}
-						<output>
-							{importStatus === "error"
-								? "That image couldn't be opened. Try another."
-								: "Paint over a photo or your own line art"}
-						</output>
-					</div>
-					<div className="px-3 py-2.5 font-bold sm:px-4">Your own image</div>
-				</button>
-				{PICTURE_PREVIEWS.map(({ id, name, src }) => (
-					<TemplateTile key={id} name={name} onClick={() => start(id)}>
-						<img src={src} alt="" className="size-full" />
-					</TemplateTile>
-				))}
-				{patterns.map(({ id, name, regions }) => (
-					<TemplateTile key={id} name={name} onClick={() => start(id)}>
-						<PaintThumbnail regions={regions} />
-					</TemplateTile>
+					{photoStatus === "busy" ? <Spinner /> : <ImagePlus />}
+					Choose a photo
+				</Button>
+				<output className="text-sm">
+					{photoStatus === "error" &&
+						"That picture couldn't be opened. Try another."}
+				</output>
+			</div>
+			<h2 className="m-0 mb-3 text-lg font-bold text-(--sea-ink)">
+				Or an artwork from The Met
+			</h2>
+			<section className={TILE_GRID}>
+				{PUZZLE_IMAGES.map(({ id, title, artist }) => (
+					<button
+						key={id}
+						type="button"
+						disabled={photoStatus === "busy"}
+						onClick={() => choosePhoto(puzzleImageUrl(id))}
+						className={TILE}
+					>
+						<img
+							src={puzzleThumbUrl(id)}
+							alt=""
+							loading="lazy"
+							className="aspect-square w-full border-b border-(--line) object-cover"
+						/>
+						<div className="px-3 py-2.5 text-sm sm:px-4">
+							<div className="font-bold">{title}</div>
+							{artist}
+						</div>
+					</button>
 				))}
 			</section>
+			<PhotoToNumbers
+				photo={photo}
+				onClose={() => setPhoto(null)}
+				onStart={start}
+			/>
 			<input
 				ref={fileInputRef}
 				type="file"
@@ -253,7 +215,7 @@ export function PaintCanvasPicker() {
 					const file = e.target.files?.[0];
 					// Clear it so choosing the same file again still fires a change
 					e.target.value = "";
-					if (file) void handleImport(file);
+					if (file) void choosePhoto(file);
 				}}
 			/>
 		</main>

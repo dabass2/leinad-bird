@@ -625,22 +625,32 @@ a {
   display: none;
 }
 
-/* Puzzle pages are plain, so that the paintings stand out. Set on <body> by
-   usePuzzleTheme. */
+/* Puzzle pages use the site's colours, but flat, so that the pictures stand
+   out. Set on <body> by usePuzzleTheme. */
 .puzzle-page {
-  --bg-base: #ffffff;
-  --header-bg: rgba(255, 255, 255, 0.88);
-  --muted-foreground: #5d5c55;
+  --bg-base: #fefcef;
+  --header-bg: rgba(251, 255, 248, 0.88);
+  --muted-foreground: #5d5a4d;
   --primary-foreground: #20201d;
   --input: #c9cac1;
   --ring: #20201d;
 
-  --puzzle-panel: #f2f2ef;
-  --puzzle-table: #ecece8;
-  --puzzle-board: #f9f9f7;
-  --puzzle-line: #c6c6be;
+  --puzzle-panel: #e9edc9;
+  --puzzle-band: #ccd5ae;
+  --puzzle-line: #dfdccb;
+  --puzzle-surface: #fffdf4;
   --puzzle-control: #ffffff;
   --puzzle-flash: #20201d;
+}
+
+/* The table that puzzles are done on, in the site's own colours */
+.puzzle-playing {
+  --puzzle-surface: #fffdf4;
+  --puzzle-dots: #e6e3d0;
+  --puzzle-board: #ffffff;
+  --puzzle-line: #d2cdb7;
+  --puzzle-tray: #ffffff;
+  --puzzle-shadow: 0 2px 10px rgb(60 55 25 / 0.18);
 }
 
 .dark .puzzle-page {
@@ -651,12 +661,21 @@ a {
   --input: #46423a;
   --ring: #faedcd;
 
-  --puzzle-panel: #24231c;
-  --puzzle-table: #191812;
-  --puzzle-board: #2c2a22;
-  --puzzle-line: #4a463a;
+  --puzzle-panel: #2f3025;
+  --puzzle-band: #3a3f2e;
+  --puzzle-line: #46423a;
+  --puzzle-surface: #24231c;
   --puzzle-control: #2a2820;
   --puzzle-flash: #faedcd;
+}
+
+.dark .puzzle-playing {
+  --puzzle-surface: #26251d;
+  --puzzle-dots: #3a382d;
+  --puzzle-board: #17160f;
+  --puzzle-line: #4a463a;
+  --puzzle-tray: #1c1b14;
+  --puzzle-shadow: 0 2px 10px rgb(0 0 0 / 0.5);
 }
 
 /* A puzzle takes over the whole screen, so the site chrome goes away and the

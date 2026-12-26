@@ -11,6 +11,7 @@ interface PictureMapProps {
 	/** Outline of what's on screen; the board moves it, as it changes every frame */
 	frameRef: Ref<HTMLSpanElement>;
 	isZoomedIn: boolean;
+	progress: { joined: number; total: number };
 	/** Called with shares of the picture's width and height */
 	onMoveTo: (u: number, v: number) => void;
 }
@@ -25,6 +26,7 @@ export function PictureMap({
 	detailUrl,
 	frameRef,
 	isZoomedIn,
+	progress,
 	onMoveTo,
 }: PictureMapProps) {
 	const [isLarge, setIsLarge] = useState(false);
@@ -42,60 +44,76 @@ export function PictureMap({
 
 	const Icon = isLarge ? Minimize2 : Maximize2;
 	return (
-		<div
-			style={{
-				aspectRatio: ratio,
-				width: `min(var(--map-w), calc(var(--map-h) * ${ratio}))`,
-			}}
-			className={cn(
-				"pointer-events-auto relative shrink-0 overflow-hidden rounded-lg border border-(--puzzle-line) bg-(--puzzle-control) shadow-sm motion-safe:transition-[width] motion-safe:duration-200",
-				isLarge
-					? "[--map-h:min(50dvh,440px)] [--map-w:min(calc(100vw-2.5rem),560px)]"
-					: isMap
-						? "[--map-h:140px] [--map-w:136px] sm:[--map-h:170px] sm:[--map-w:204px]"
-						: "[--map-h:52px] [--map-w:84px]",
-			)}
-		>
-			<img
-				src={puzzleThumbUrl(image.id)}
-				alt={`${image.title}, finished`}
-				draggable={false}
-				className="block h-full w-full"
-			/>
-			{/* Everything outside the outline is dimmed by its shadow */}
+		<div className="pointer-events-auto rounded-2xl bg-(--puzzle-control) p-1.5 shadow-(--puzzle-shadow)">
 			<div
-				hidden={!isMap}
-				className="absolute inset-0 cursor-pointer touch-none"
-				onPointerDown={(e) => {
-					e.currentTarget.setPointerCapture(e.pointerId);
-					follow(e);
+				style={{
+					aspectRatio: ratio,
+					width: `min(var(--map-w), calc(var(--map-h) * ${ratio}))`,
 				}}
-				onPointerMove={(e) => {
-					if (e.currentTarget.hasPointerCapture(e.pointerId)) follow(e);
-				}}
+				className={cn(
+					"relative shrink-0 overflow-hidden rounded-xl motion-safe:transition-[width] motion-safe:duration-200",
+					isLarge
+						? "[--map-h:min(50dvh,440px)] [--map-w:min(calc(100vw-2.5rem),560px)]"
+						: isMap
+							? "[--map-h:130px] [--map-w:128px] md:[--map-h:170px] md:[--map-w:196px]"
+							: "[--map-h:46px] [--map-w:80px] md:[--map-h:120px] md:[--map-w:164px]",
+				)}
 			>
-				<span
-					ref={frameRef}
-					className="absolute border-2 border-white shadow-[0_0_0_999px_rgba(0,0,0,0.5)]"
+				<img
+					src={puzzleThumbUrl(image.id)}
+					alt={`${image.title}, finished`}
+					draggable={false}
+					className="block h-full w-full"
+				/>
+				{/* Everything outside the outline is dimmed by its shadow */}
+				<div
+					hidden={!isMap}
+					className="absolute inset-0 cursor-pointer touch-none"
+					onPointerDown={(e) => {
+						e.currentTarget.setPointerCapture(e.pointerId);
+						follow(e);
+					}}
+					onPointerMove={(e) => {
+						if (e.currentTarget.hasPointerCapture(e.pointerId)) follow(e);
+					}}
+				>
+					<span
+						ref={frameRef}
+						className="absolute border-2 border-white shadow-[0_0_0_999px_rgba(0,0,0,0.5)]"
+					/>
+				</div>
+				{isLarge && <PictureViewer image={image} detailUrl={detailUrl} />}
+				<button
+					type="button"
+					aria-label={isLarge ? "Shrink picture" : "Enlarge picture"}
+					aria-expanded={isLarge}
+					onClick={() => setIsLarge(!isLarge)}
+					className={cn(
+						"absolute flex cursor-pointer items-start justify-end focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-(--ring)",
+						isMap || isLarge ? "top-0 right-0 size-11" : "inset-0",
+					)}
+				>
+					{(isMap || isLarge) && (
+						<span className="m-1 grid size-7 place-items-center rounded-full bg-(--puzzle-control)">
+							<Icon className="size-3.5" aria-hidden />
+						</span>
+					)}
+				</button>
+			</div>
+			<div
+				role="progressbar"
+				aria-label="Pieces joined"
+				aria-valuemin={0}
+				aria-valuemax={progress.total}
+				aria-valuenow={progress.joined}
+				title={`${progress.joined.toLocaleString()} of ${progress.total.toLocaleString()} pieces`}
+				className="mx-1 mt-1.5 h-1 overflow-hidden rounded-full bg-(--puzzle-dots)"
+			>
+				<div
+					style={{ width: `${(progress.joined / progress.total) * 100}%` }}
+					className="h-full rounded-full bg-(--primary)"
 				/>
 			</div>
-			{isLarge && <PictureViewer image={image} detailUrl={detailUrl} />}
-			<button
-				type="button"
-				aria-label={isLarge ? "Shrink picture" : "Enlarge picture"}
-				aria-expanded={isLarge}
-				onClick={() => setIsLarge(!isLarge)}
-				className={cn(
-					"absolute flex cursor-pointer items-start justify-end focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-(--ring)",
-					isMap || isLarge ? "top-0 right-0 size-11" : "inset-0",
-				)}
-			>
-				{(isMap || isLarge) && (
-					<span className="m-1 grid size-7 place-items-center rounded-full bg-(--puzzle-control)">
-						<Icon className="size-3.5" aria-hidden />
-					</span>
-				)}
-			</button>
 		</div>
 	);
 }

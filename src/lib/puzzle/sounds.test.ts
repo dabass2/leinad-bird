@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { createPuzzle, isInHeap } from "./game";
+import { createPuzzle } from "./game";
 import { SOUND_CUES, type TSoundStyle } from "./soundCues";
 import { createStreak, slideLevel } from "./sounds";
+import { isInHeap } from "./trays";
 
 describe("sound files", () => {
 	it.each(

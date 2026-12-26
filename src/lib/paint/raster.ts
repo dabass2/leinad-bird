@@ -1,16 +1,10 @@
 /**
- * Pixel work behind the bucket and "stay in the lines". These functions only
- * touch typed arrays, so they run (and are tested) without a canvas.
+ * Pixel work behind finding the areas of a page. These functions only touch
+ * typed arrays, so they run (and are tested) without a canvas.
  */
 
-/** Pixels darker than this count as line art, i.e. walls paint can't cross. */
+/** Pixels darker than this count as lines, i.e. walls paint can't cross. */
 const LINE_LUMINANCE = 150;
-/** How different a pixel may be from the one clicked and still be filled. */
-const FILL_TOLERANCE = 42;
-/** How far a fill tucks under the line art, hiding the soft edge of the line. */
-const GROW_UNDER_LINES = 9;
-/** How far a fill creeps into neighboring paint, for the same reason. */
-const GROW_UNDER_PAINT = 2;
 
 /** Marks the line-art pixels in RGBA data, treating transparency as white. */
 export function findLines(rgba: Uint8ClampedArray): Uint8Array {
@@ -115,143 +109,33 @@ export function labelRegions(
 	return labels;
 }
 
-/** The closest pixel to (x, y) that isn't line art, staying in its region. */
-function nearestOpenPixel(
-	x: number,
-	y: number,
-	width: number,
-	height: number,
-	lines: Uint8Array,
-	labels: Int32Array,
-) {
-	const start = y * width + x;
-	if (!lines[start]) return start;
-	let best = -1;
-	let bestDistance = Number.POSITIVE_INFINITY;
-	const reach = 40;
-	for (let py = Math.max(0, y - reach); py <= y + reach && py < height; py++) {
-		for (let px = Math.max(0, x - reach); px <= x + reach && px < width; px++) {
-			const i = py * width + px;
-			const distance = (px - x) ** 2 + (py - y) ** 2;
-			if (distance < bestDistance && !lines[i] && labels[i] === labels[start]) {
-				best = i;
-				bestDistance = distance;
-			}
-		}
-	}
-	return best;
-}
-
-export type TFloodInput = {
-	/** The paint layer. */
-	rgba: Uint8ClampedArray;
-	width: number;
-	height: number;
-	x: number;
-	y: number;
-	/** Null when the page has no line art. */
-	regions: { lines: Uint8Array; labels: Int32Array } | null;
-};
-
 /**
- * Paint-bucket fill: spreads through similar color until it meets the line art
- * or other paint. Returns flat [y, start x, end x (exclusive)] triplets.
+ * The smallest rectangle around the pixels of each label, as flat left, top,
+ * right, bottom (inclusive), indexed by label.
  */
-export function floodFill({
-	rgba,
-	width,
-	height,
-	x,
-	y,
-	regions,
-}: TFloodInput): number[] {
-	const start = regions
-		? nearestOpenPixel(x, y, width, height, regions.lines, regions.labels)
-		: y * width + x;
-	if (start < 0) return [];
-
-	// Compare colors as they look on the white page
-	const channel = (i: number, c: number) =>
-		255 - ((255 - rgba[i * 4 + c]) * rgba[i * 4 + 3]) / 255;
-	const r = channel(start, 0);
-	const g = channel(start, 1);
-	const b = channel(start, 2);
-
-	const filled = new Uint8Array(width * height);
-	const lines = regions?.lines;
-	const canClaim = (i: number) =>
-		!filled[i] &&
-		!lines?.[i] &&
-		Math.abs(channel(i, 0) - r) <= FILL_TOLERANCE &&
-		Math.abs(channel(i, 1) - g) <= FILL_TOLERANCE &&
-		Math.abs(channel(i, 2) - b) <= FILL_TOLERANCE;
-	scanlineFill(
-		start,
-		width,
-		height,
-		(i) => {
-			if (!canClaim(i)) return false;
-			filled[i] = 1;
-			return true;
-		},
-		canClaim,
-	);
-
-	growFill(filled, width, height, regions, start);
-
-	const spans: number[] = [];
-	for (let row = 0; row < height; row++) {
-		const offset = row * width;
-		for (let col = 0; col < width; col++) {
-			if (!filled[offset + col]) continue;
-			const from = col;
-			while (col < width && filled[offset + col]) col++;
-			spans.push(row, from, col);
-		}
-	}
-	return spans;
-}
-
-function growFill(
-	filled: Uint8Array,
+export function boundsOfLabels(
+	labels: Int32Array,
 	width: number,
 	height: number,
-	regions: TFloodInput["regions"],
-	start: number,
-) {
-	const label = regions?.labels[start];
-	// Only pixels with an empty neighbor can spread; the rest are interior
-	let frontier: number[] = [];
-	for (let i = 0; i < filled.length; i++) {
-		if (
-			filled[i] &&
-			!(
-				filled[i - 1] &&
-				filled[i + 1] &&
-				filled[i - width] &&
-				filled[i + width]
-			)
-		) {
-			frontier.push(i);
+): Int32Array {
+	let count = 0;
+	for (let i = 0; i < labels.length; i++) {
+		if (labels[i] >= count) count = labels[i] + 1;
+	}
+	const bounds = new Int32Array(count * 4);
+	for (let b = 0; b < bounds.length; b += 4) {
+		bounds[b] = width;
+		bounds[b + 1] = height;
+		bounds[b + 2] = bounds[b + 3] = -1;
+	}
+	for (let i = 0, y = 0; y < height; y++) {
+		for (let x = 0; x < width; x++, i++) {
+			const b = labels[i] * 4;
+			if (x < bounds[b]) bounds[b] = x;
+			if (y < bounds[b + 1]) bounds[b + 1] = y;
+			if (x > bounds[b + 2]) bounds[b + 2] = x;
+			if (y > bounds[b + 3]) bounds[b + 3] = y;
 		}
 	}
-
-	for (let step = 1; step <= GROW_UNDER_LINES && frontier.length > 0; step++) {
-		const next: number[] = [];
-		const visit = (i: number) => {
-			if (filled[i]) return;
-			if (regions && regions.labels[i] !== label) return;
-			if (!regions?.lines[i] && step > GROW_UNDER_PAINT) return;
-			filled[i] = 1;
-			next.push(i);
-		};
-		for (const i of frontier) {
-			const x = i % width;
-			if (x > 0) visit(i - 1);
-			if (x < width - 1) visit(i + 1);
-			if (i >= width) visit(i - width);
-			if (i < width * (height - 1)) visit(i + width);
-		}
-		frontier = next;
-	}
+	return bounds;
 }

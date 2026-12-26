@@ -103,20 +103,7 @@ export function context2d(canvas: HTMLCanvasElement) {
 	return ctx;
 }
 
-const THUMBNAIL_SIZE = 480;
-
-/** A small JPEG data URL of the canvas, for the gallery. */
-export function makeThumbnail(canvas: HTMLCanvasElement) {
-	const scale = THUMBNAIL_SIZE / Math.max(canvas.width, canvas.height);
-	const small = createCanvas(
-		Math.round(canvas.width * scale),
-		Math.round(canvas.height * scale),
-	);
-	const ctx = context2d(small);
-	ctx.imageSmoothingQuality = "high";
-	ctx.drawImage(canvas, 0, 0, small.width, small.height);
-	return small.toDataURL("image/jpeg", 0.8);
-}
+export const THUMBNAIL_SIZE = 480;
 
 export const unionRect = (a: TRect | null, b: TRect | null): TRect | null => {
 	if (!a || !b) return a ?? b;
@@ -243,6 +230,8 @@ export class StrokeRenderer {
 	constructor(
 		private readonly ctx: CanvasRenderingContext2D,
 		stroke: Omit<TStrokeOp, "points" | "type">,
+		/** Length of the straight pieces that make up a curve. */
+		private readonly step = 4,
 	) {
 		this.brush = getBrush(stroke.brush);
 		this.size = stroke.size * (this.brush.tilts ? (stroke.tilt ?? 1) : 1);
@@ -323,7 +312,7 @@ export class StrokeRenderer {
 		const length =
 			Math.hypot(control.x - from.x, control.y - from.y) +
 			Math.hypot(to.x - control.x, to.y - control.y);
-		const steps = Math.min(64, Math.max(1, Math.ceil(length / 4)));
+		const steps = Math.min(64, Math.max(1, Math.ceil(length / this.step)));
 		let previous = from;
 		for (let i = 1; i <= steps; i++) {
 			const t = i / steps;

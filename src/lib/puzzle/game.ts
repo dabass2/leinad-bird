@@ -37,6 +37,11 @@ export interface TTray extends TRect {
 	linedUp: boolean;
 	/** Stays where it is, as trays were moved by hand. Others go around it. */
 	fixed: boolean;
+	/**
+	 * Where it's held on the screen, by its top left corner and in CSS px, while
+	 * the table moves underneath. Null while it lies on the table. See pins.ts.
+	 */
+	pin: { x: number; y: number; scale: number } | null;
 }
 
 export interface TPuzzle {
@@ -71,6 +76,17 @@ export function countJoined(puzzle: TPuzzle) {
 	);
 }
 
+/** As 4:05 or 1:04:05 */
+export function formatDuration(ms: number) {
+	const seconds = Math.floor(ms / 1000);
+	const pad = (n: number) => String(n).padStart(2, "0");
+	const hours = Math.floor(seconds / 3600);
+	const minutes = Math.floor(seconds / 60) % 60;
+	return hours
+		? `${hours}:${pad(minutes)}:${pad(seconds % 60)}`
+		: `${minutes}:${pad(seconds % 60)}`;
+}
+
 export const isComplete = (puzzle: TPuzzle) => puzzle.groups.every(isPlaced);
 
 export function isEdgePiece({ cols, rows }: TGrid, piece: number) {
@@ -85,21 +101,6 @@ export function pieceCenter(grid: TGrid, piece: number) {
 		x: ((piece % grid.cols) + 0.5) * w,
 		y: (Math.floor(piece / grid.cols) + 0.5) * h,
 	};
-}
-
-/** Whether a loose piece touches others, rather than lying on its own. */
-export function isInHeap({ grid, groups }: TPuzzle, group: TGroup) {
-	const { min } = cellSize(grid);
-	const spot = ({ x, y, pieces }: TGroup) => {
-		const center = pieceCenter(grid, pieces[0]);
-		return { x: center.x + x, y: center.y + y };
-	};
-	const { x, y } = spot(group);
-	return groups.some((other) => {
-		if (other === group || isPlaced(other)) return false;
-		const near = spot(other);
-		return Math.hypot(near.x - x, near.y - y) < min * 0.95;
-	});
 }
 
 /** The heap: an ellipse that piece centers fall within. */

@@ -13,8 +13,8 @@ export const wordFrequencies = sqliteTable("word_frequencies", {
 	timesUsed: integer("times_used").default(0),
 });
 
-// One row per canvas. `state` is a JSON-encoded TPaintDocument, or the older
-// TLegacyPaintState; it's only ever read/written as a whole blob.
+// Paintings from when the paint page had blank pages and line art. Nothing reads
+// them anymore; the table is declared so `db:push` doesn't drop it.
 export const paintCanvases = sqliteTable("paint_canvases", {
 	id: text("id").primaryKey(),
 	state: text("state").notNull(),

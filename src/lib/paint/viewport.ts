@@ -1,5 +1,5 @@
-import type { TBrushId, TPaintTool, TPoint } from "#/types/paint";
-import { context2d, NEUTRAL_PRESSURE } from "./brushes";
+import type { TBrushId, TPaintTool, TPoint, TRect } from "#/types/paint";
+import { context2d, NEUTRAL_PRESSURE, snapRect, unionRect } from "./brushes";
 import type { PaintSurface } from "./surface";
 import {
 	clampView,
@@ -30,7 +30,6 @@ export type TViewportEvents = {
 	/** The stylus touched the page for the first time. */
 	onPenDetected: () => void;
 	onColorPicked: (color: string) => void;
-	onColorUsed: (color: string) => void;
 	/** Zoom relative to the whole page fitting the screen. */
 	onZoomChange: (zoom: number) => void;
 	/** The painting changed, including by undo and redo. */
@@ -40,11 +39,17 @@ export type TViewportEvents = {
 /** The last finger may move this far, in pixels, and still count as a tap. */
 const TAP_SLOP = 12;
 const TAP_MS = 300;
+/** How far a touch may miss its area, in screen pixels. */
+const AIM_REACH = 14;
+/** Room to leave around an area when moving to it, in screen pixels. */
+const FOCUS_RADIUS = 20;
 /** A second finger this soon after the first means a pinch, not a drawing. */
 const PINCH_GRACE_MS = 250;
 const PINCH_GRACE_DISTANCE = 40;
 /** Touches this soon after the pen was near the screen are the drawing hand. */
 const PALM_MS = 350;
+/** The view counts as still once it hasn't moved for this long. */
+const SETTLE_MS = 140;
 /** Wheel events closer together than this belong to one gesture. */
 const WHEEL_GESTURE_MS = 250;
 
@@ -97,6 +102,15 @@ export class PaintViewport {
 	private view: TView = { scale: 1, x: 0, y: 0 };
 	private screen = { width: 1, height: 1 };
 	private frame = 0;
+	/** Runs while the page is being moved or zoomed. */
+	private settling: ReturnType<typeof setTimeout> | undefined;
+	/** What the next frame has to redraw: everything, or a part of the page. */
+	private redrawAll = true;
+	private dirty: TRect | null = null;
+	/** Where the brush outline is drawn now, on screen. */
+	private outline: TRect | null = null;
+	/** Decided for a whole frame, so that later partial ones match it. */
+	private sharpNumbers = false;
 	/** Keep refitting on resize until the user zooms or pans. */
 	private autoFit = true;
 
@@ -154,10 +168,11 @@ export class PaintViewport {
 			{ signal },
 		);
 
-		surface.onChange = () => {
-			this.invalidate();
-			this.events.onChange();
+		surface.onRedraw = (rect) => {
+			this.dirty = unionRect(this.dirty, rect);
+			this.requestFrame();
 		};
+		surface.onChange = () => this.events.onChange();
 		this.observer = new ResizeObserver(() => this.resize());
 		this.observer.observe(canvas);
 		this.resize();
@@ -168,10 +183,12 @@ export class PaintViewport {
 		this.abort.abort();
 		this.observer.disconnect();
 		cancelAnimationFrame(this.frame);
+		clearTimeout(this.settling);
 	}
 
 	update(settings: TViewportSettings) {
-		const { insets } = this.settings;
+		const previous = this.settings;
+		const { insets } = previous;
 		this.settings = settings;
 		const next = settings.insets;
 		if (
@@ -182,6 +199,14 @@ export class PaintViewport {
 				insets.left !== next.left)
 		) {
 			this.fitToScreen();
+		}
+		// This runs after every change to the toolbar, and few matter here
+		if (
+			previous.tool === settings.tool &&
+			previous.size === settings.size &&
+			previous.color === settings.color
+		) {
+			return;
 		}
 		this.updateCursor();
 		this.invalidate();
@@ -208,17 +233,50 @@ export class PaintViewport {
 		});
 	}
 
+	/** Brings a circle on the page to the middle, zooming in if it's small. */
+	focusOn({ x, y, radius }: TPoint & { radius: number }) {
+		const { insets } = this.settings;
+		const scale = Math.max(this.view.scale, FOCUS_RADIUS / radius);
+		this.autoFit = false;
+		this.zoomAt(scale / this.view.scale, { x: 0, y: 0 });
+		this.setView({
+			scale: this.view.scale,
+			x:
+				(insets.left + this.screen.width - insets.right) / 2 -
+				x * this.view.scale,
+			y:
+				(insets.top + this.screen.height - insets.bottom) / 2 -
+				y * this.view.scale,
+		});
+	}
+
+	/** The page point in the middle of what the toolbars leave free. */
+	get center() {
+		const { insets } = this.settings;
+		return toPage(this.view, {
+			x: (insets.left + this.screen.width - insets.right) / 2,
+			y: (insets.top + this.screen.height - insets.bottom) / 2,
+		});
+	}
+
 	get isDrawing() {
 		return this.action?.kind === "stroke";
 	}
 
-	readonly invalidate = () => {
+	/** Redraws everything in the next frame. */
+	private invalidate() {
+		this.redrawAll = true;
+		this.requestFrame();
+	}
+
+	/** Draws a frame with what changed in the painting or the brush outline. */
+	private requestFrame() {
 		if (this.frame) return;
 		this.frame = requestAnimationFrame(() => {
 			this.frame = 0;
 			this.render();
 		});
-	};
+	}
 
 	// ---- View ----
 
@@ -228,7 +286,14 @@ export class PaintViewport {
 
 	private setView(view: TView) {
 		this.view = clampView(view, this.surface, this.screen);
-		this.events.onZoomChange(this.view.scale / this.fitted().scale);
+		clearTimeout(this.settling);
+		this.settling = setTimeout(() => {
+			this.settling = undefined;
+			this.invalidate();
+		}, SETTLE_MS);
+		// Whole percents, so the toolbar isn't updated for changes it can't show
+		const zoom = this.view.scale / this.fitted().scale;
+		this.events.onZoomChange(Math.round(zoom * 100) / 100);
 		this.invalidate();
 	}
 
@@ -256,35 +321,88 @@ export class PaintViewport {
 		this.canvas.height = Math.round(height * ratio);
 		this.setView(this.autoFit ? this.fitted() : this.view);
 		// Resizing blanks the canvas, so don't wait a frame to redraw it
+		this.redrawAll = true;
 		this.render();
 	}
 
 	private render() {
-		const ctx = this.ctx;
-		const { view } = this;
-		const ratio = this.canvas.width / this.screen.width;
-		ctx.setTransform(1, 0, 0, 1, 0, 0);
-		ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-		ctx.setTransform(
-			view.scale * ratio,
-			0,
-			0,
-			view.scale * ratio,
-			view.x * ratio,
-			view.y * ratio,
-		);
-		ctx.imageSmoothingQuality = "medium";
+		const { ctx, view, screen } = this;
+		const ratio = this.canvas.width / screen.width;
 		const pointer = this.action?.kind === "stroke" ? this.action.raw : null;
-		this.surface.render(ctx, pointer);
+		const changed = unionRect(this.dirty, this.surface.updateLive(pointer));
+		const drawAll = this.redrawAll;
+		const outline =
+			this.hover && this.action?.kind !== "pick" && this.showsBrushOutline()
+				? this.outlineBounds(this.hover)
+				: null;
+
+		let area: TRect | null = { x: 0, y: 0, ...screen };
+		if (!this.redrawAll) {
+			const onScreen = changed && {
+				x: changed.x * view.scale + view.x,
+				y: changed.y * view.scale + view.y,
+				width: changed.width * view.scale,
+				height: changed.height * view.scale,
+			};
+			area = unionRect(onScreen, unionRect(this.outline, outline));
+		}
+		this.redrawAll = false;
+		this.dirty = null;
+		this.outline = outline;
+		if (!area) return;
+		// In whole device pixels, plus one for smoothing across the edge
+		const clip = snapRect(
+			{
+				x: area.x * ratio - 1,
+				y: area.y * ratio - 1,
+				width: area.width * ratio + 2,
+				height: area.height * ratio + 2,
+			},
+			this.canvas.width,
+			this.canvas.height,
+		);
+		if (!clip) return;
+
+		ctx.save();
+		ctx.setTransform(1, 0, 0, 1, 0, 0);
+		ctx.beginPath();
+		ctx.rect(clip.x, clip.y, clip.width, clip.height);
+		ctx.clip();
+		ctx.clearRect(clip.x, clip.y, clip.width, clip.height);
+		const scale = view.scale * ratio;
+		ctx.setTransform(scale, 0, 0, scale, view.x * ratio, view.y * ratio);
+		// Better smoothing takes a set of smaller copies of every layer, made
+		// again whenever one changes. Only a much smaller page needs it.
+		ctx.imageSmoothingQuality = scale < 0.5 ? "medium" : "low";
+		const visible = {
+			x: clip.x / scale - view.x / view.scale,
+			y: clip.y / scale - view.y / view.scale,
+			width: clip.width / scale,
+			height: clip.height / scale,
+		};
+		if (drawAll) {
+			this.sharpNumbers =
+				this.settling === undefined && this.surface.numbers.canBeSharp(visible);
+		}
+		this.surface.show(ctx, visible, this.sharpNumbers);
 		ctx.strokeStyle = "rgba(0, 0, 0, 0.18)";
 		ctx.lineWidth = 1 / view.scale;
 		ctx.strokeRect(0, 0, this.surface.width, this.surface.height);
 
 		ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
 		if (this.action?.kind === "pick") this.drawLoupe(this.action);
-		else if (this.hover && this.showsBrushOutline()) {
-			this.drawBrushOutline(this.hover);
-		}
+		else if (this.hover && outline) this.drawBrushOutline(this.hover);
+		ctx.restore();
+	}
+
+	private get outlineRadius() {
+		return Math.max(2, (this.settings.size * this.view.scale) / 2);
+	}
+
+	private outlineBounds({ x, y }: TPoint): TRect {
+		// Leaves room for the line itself
+		const reach = this.outlineRadius + 2;
+		return { x: x - reach, y: y - reach, width: reach * 2, height: reach * 2 };
 	}
 
 	private showsBrushOutline() {
@@ -294,7 +412,7 @@ export class PaintViewport {
 
 	private drawBrushOutline({ x, y }: TPoint) {
 		const ctx = this.ctx;
-		const radius = Math.max(2, (this.settings.size * this.view.scale) / 2);
+		const radius = this.outlineRadius;
 		ctx.beginPath();
 		ctx.arc(x, y, radius, 0, Math.PI * 2);
 		ctx.lineWidth = 2.5;
@@ -388,6 +506,8 @@ export class PaintViewport {
 			return;
 		}
 
+		// Its end never arrived, as can happen if the page was busy
+		if (this.action && this.action.kind !== "touches") this.commitAction();
 		if (this.action) return;
 		if (e.button === 1) {
 			e.preventDefault();
@@ -432,7 +552,7 @@ export class PaintViewport {
 						...(erase && { erase }),
 						...(isPen && !erase && { tilt: tiltWidth(e) }),
 					},
-					settings.stayInLines ? page : null,
+					settings.stayInLines ? (erase ? page : this.aim(page)) : null,
 				);
 				this.surface.addPoint(page.x, page.y, pressure);
 				this.action = {
@@ -447,7 +567,12 @@ export class PaintViewport {
 			}
 		}
 		this.updateCursor();
-		this.invalidate();
+		if (this.action?.kind === "pick") this.invalidate();
+		else this.requestFrame();
+	}
+
+	private aim(page: TPoint) {
+		return this.surface.aim(page, AIM_REACH / this.view.scale);
 	}
 
 	/** Pens report pressure; everything else draws at a steady middle weight. */
@@ -461,7 +586,7 @@ export class PaintViewport {
 		const at = this.toScreen(e);
 		if (e.pointerType !== "touch") {
 			this.hover = at;
-			this.invalidate();
+			this.requestFrame();
 		}
 		if (e.pointerType === "pen") this.lastPenAt = e.timeStamp;
 
@@ -476,6 +601,10 @@ export class PaintViewport {
 		const { action } = this;
 		if (!action || action.kind === "touches") return;
 		if (action.pointerId !== e.pointerId) return;
+		if (e.pointerType === "mouse" && e.buttons === 0) {
+			this.commitAction();
+			return;
+		}
 		switch (action.kind) {
 			case "pan":
 				this.panBy(at.x - action.last.x, at.y - action.last.y);
@@ -495,7 +624,7 @@ export class PaintViewport {
 				for (const sample of samples.length > 0 ? samples : [e]) {
 					this.extendStroke(action, sample);
 				}
-				this.invalidate();
+				this.requestFrame();
 			}
 		}
 	};
@@ -556,7 +685,7 @@ export class PaintViewport {
 	private readonly onPointerLeave = (e: PointerEvent) => {
 		if (e.pointerType === "touch") return;
 		this.hover = null;
-		this.invalidate();
+		this.requestFrame();
 	};
 
 	/** Finishes the action in progress, as when the pointer lifts. */
@@ -570,23 +699,18 @@ export class PaintViewport {
 				this.surface.addPoint(raw.x, raw.y, pressure);
 			}
 			this.surface.endStroke();
-			if (this.settings.tool === "brush") {
-				this.events.onColorUsed(this.settings.color);
-			}
 		} else if (action?.kind === "fill") {
 			const { start, last } = action;
 			const { color } = this.settings;
-			if (
-				Math.hypot(last.x - start.x, last.y - start.y) <= TAP_SLOP &&
-				this.surface.fill(toPage(this.view, start), color)
-			) {
-				this.events.onColorUsed(color);
+			if (Math.hypot(last.x - start.x, last.y - start.y) <= TAP_SLOP) {
+				this.surface.fill(this.aim(toPage(this.view, start)), color);
 			}
-		} else if (action?.kind === "pick" && action.color) {
-			this.events.onColorPicked(action.color);
+		} else if (action?.kind === "pick") {
+			if (action.color) this.events.onColorPicked(action.color);
+			this.invalidate();
 		}
 		this.updateCursor();
-		this.invalidate();
+		this.requestFrame();
 	}
 
 	private cancelAction() {

@@ -37,9 +37,12 @@ const TOOLS: {
 	{ id: "pan", label: "Move the page", shortcut: "H", Icon: Hand },
 ];
 
-/** The floating card look shared by the toolbars and panels. */
+/**
+ * The floating card look shared by the toolbars and panels. No background blur:
+ * it would have to be redone for every frame of a stroke.
+ */
 export const PAINT_CARD =
-	"border border-(--line) bg-popover/95 text-popover-foreground shadow-lg shadow-black/10 backdrop-blur-md";
+	"border border-(--line) bg-popover/95 text-popover-foreground shadow-lg shadow-black/10";
 
 export function ToolButton({
 	label,
@@ -73,8 +76,7 @@ export type TPaintTools = {
 	onToolChange: (tool: TPaintTool) => void;
 	brush: TBrushId;
 	onBrushChange: (brush: TBrushId) => void;
-	/** Null when the page has no lines to stay inside. */
-	stayInLines: boolean | null;
+	stayInLines: boolean;
 	onStayInLinesChange: (value: boolean) => void;
 };
 
@@ -82,7 +84,6 @@ function LinesToggle({
 	stayInLines,
 	onStayInLinesChange,
 }: Pick<TPaintTools, "stayInLines" | "onStayInLinesChange">) {
-	if (stayInLines === null) return null;
 	return (
 		<ToolButton
 			label={
@@ -140,12 +141,8 @@ export function ToolRail({
 					<Icon />
 				</ToolButton>
 			))}
-			{stayInLines !== null && (
-				<>
-					<hr className="mx-1 my-1 border-(--line)" />
-					<LinesToggle {...{ stayInLines, onStayInLinesChange }} />
-				</>
-			)}
+			<hr className="mx-1 my-1 border-(--line)" />
+			<LinesToggle {...{ stayInLines, onStayInLinesChange }} />
 		</div>
 	);
 }
@@ -159,15 +156,14 @@ export function ToolDock({
 	onStayInLinesChange,
 	size,
 	onSizeChange,
-	color,
-	openPanel,
-	onPanelToggle,
+	optionsOpen,
+	onOptionsToggle,
 }: Omit<TPaintTools, "onBrushChange"> & {
 	size: number;
 	onSizeChange: (size: number) => void;
-	color: string;
-	openPanel: "brush" | "color" | null;
-	onPanelToggle: (panel: "brush" | "color") => void;
+	/** Whether the brush's options are showing. */
+	optionsOpen: boolean;
+	onOptionsToggle: () => void;
 }) {
 	const BrushIcon = BRUSH_ICONS[brush];
 	return (
@@ -186,10 +182,10 @@ export function ToolDock({
 					label="Brush"
 					className="size-11"
 					active={tool === "brush"}
-					aria-expanded={openPanel === "brush"}
+					aria-expanded={optionsOpen}
 					// First tap selects the brush, the next opens its options
 					onClick={() =>
-						tool === "brush" ? onPanelToggle("brush") : onToolChange("brush")
+						tool === "brush" ? onOptionsToggle() : onToolChange("brush")
 					}
 				>
 					<BrushIcon />
@@ -206,14 +202,6 @@ export function ToolDock({
 					</ToolButton>
 				))}
 				<LinesToggle {...{ stayInLines, onStayInLinesChange }} />
-				<button
-					type="button"
-					aria-label="Color"
-					aria-expanded={openPanel === "color"}
-					onClick={() => onPanelToggle("color")}
-					className="mx-0.5 size-10 shrink-0 cursor-pointer touch-manipulation rounded-full border-3 border-white shadow-[0_0_0_1.5px_rgba(0,0,0,0.35)] outline-none focus-visible:ring-4 focus-visible:ring-ring"
-					style={{ backgroundColor: color }}
-				/>
 			</div>
 		</div>
 	);
