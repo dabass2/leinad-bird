@@ -1,4 +1,5 @@
 import type { TNumberArt } from "#/types/paint";
+import { savePainting } from "./browserPages";
 import { context2d, createCanvas } from "./brushes";
 import { convertToNumbers, type TConvertOptions } from "./convert";
 import type { TConvertRequest } from "./convert.worker";
@@ -77,11 +78,11 @@ export async function convertPhoto(
 	}
 }
 
-/** A new page for the art, with its thumbnail for the gallery. */
-export async function createNumberPage(art: TNumberArt) {
+/** Stores a new page for the art, with its thumbnail for the gallery. */
+export async function saveNumberPage(id: string, art: TNumberArt) {
 	const surface = await PaintSurface.open(createDocument(art));
 	try {
-		return surface.toDocument();
+		await savePainting(id, surface.toDocument(), surface.thumbnail());
 	} finally {
 		surface.dispose();
 	}
