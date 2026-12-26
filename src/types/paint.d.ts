@@ -115,6 +115,8 @@ export type TSavedCanvas = {
 	thumbnail: string | null;
 	/** Set for canvases that predate thumbnails, so one can be drawn. */
 	legacy: TLegacyPaintState | null;
+	/** Kept in this browser instead of on the server. */
+	browserOnly?: boolean;
 };
 
 export type TBrushSettings = { size: number; opacity: number };

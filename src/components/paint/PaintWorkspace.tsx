@@ -21,14 +21,10 @@ import {
 } from "#/lib/paint/autosave";
 import { BRUSH_SIZE, BRUSHES } from "#/lib/paint/brushes";
 import { createDocument } from "#/lib/paint/document";
+import { loadPainting, savePainting } from "#/lib/paint/library";
 import type { TNumberProgress } from "#/lib/paint/numbers";
-import { rememberCanvasId } from "#/lib/paint/storage";
 import { PaintSurface } from "#/lib/paint/surface";
 import { PaintViewport, type TViewportSettings } from "#/lib/paint/viewport";
-import {
-	getPaintDocument,
-	savePaintDocument,
-} from "#/routes/paint/-paint.functions";
 import type { TBrushId, TPaintTool } from "#/types/paint";
 import { BrushPanel } from "./BrushPanel";
 import { ColorPanel } from "./ColorPanel";
@@ -165,9 +161,8 @@ export function PaintWorkspace({ canvasId, template }: TPaintWorkspace) {
 		let cancelled = false;
 		const open = async () => {
 			await waitForSaves();
-			const saved = await getPaintDocument({ data: { canvasId } });
+			const saved = await loadPainting(canvasId);
 			if (cancelled) return;
-			if (saved) rememberCanvasId(canvasId);
 			const opened = await PaintSurface.open(
 				saved ?? createDocument(template, height > width),
 			);
@@ -197,10 +192,7 @@ export function PaintWorkspace({ canvasId, template }: TPaintWorkspace) {
 		if (!surface || !canvas) return;
 		const autosaver = new Autosaver({
 			getDocument: () => surface.toDocument(),
-			save: async (document) => {
-				await savePaintDocument({ data: { canvasId, document } });
-				rememberCanvasId(canvasId);
-			},
+			save: (document) => savePainting(canvasId, document),
 			isBusy: () => viewport.isDrawing,
 			onStatus: setSaveStatus,
 		});

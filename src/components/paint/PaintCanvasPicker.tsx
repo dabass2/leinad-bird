@@ -17,18 +17,13 @@ import { Spinner } from "#/components/ui/spinner";
 import { waitForSaves } from "#/lib/paint/autosave";
 import { PATTERNS } from "#/lib/paint/diagrams";
 import { importImage } from "#/lib/paint/import";
+import {
+	deletePainting,
+	listPaintings,
+	savePainting,
+} from "#/lib/paint/library";
 import { createNumberPage } from "#/lib/paint/photo";
 import { PICTURES, pictureSvg, svgDataUrl } from "#/lib/paint/pictures";
-import {
-	forgetCanvasId,
-	getKnownCanvasIds,
-	rememberCanvasId,
-} from "#/lib/paint/storage";
-import {
-	deletePaintCanvasById,
-	listPaintCanvases,
-	savePaintDocument,
-} from "#/routes/paint/-paint.functions";
 import type { TNumberArt, TPaintDocument, TSavedCanvas } from "#/types/paint";
 import { PaintThumbnail } from "./PaintThumbnail";
 import { PhotoToNumbers } from "./PhotoToNumbers";
@@ -128,9 +123,7 @@ export function PaintCanvasPicker() {
 	useEffect(() => {
 		let cancelled = false;
 		waitForSaves()
-			.then(() =>
-				listPaintCanvases({ data: { canvasIds: getKnownCanvasIds() } }),
-			)
+			.then(listPaintings)
 			.then((list) => !cancelled && setCanvases(list))
 			.catch((err) => {
 				console.error("Failed to list paintings", err);
@@ -141,11 +134,10 @@ export function PaintCanvasPicker() {
 		};
 	}, []);
 
-	const handleDelete = async (canvasId: string) => {
+	const handleDelete = async (canvas: TSavedCanvas) => {
 		try {
-			await deletePaintCanvasById({ data: { canvasId } });
-			forgetCanvasId(canvasId);
-			setCanvases((prev) => prev?.filter((c) => c.id !== canvasId) ?? null);
+			await deletePainting(canvas);
+			setCanvases((prev) => prev?.filter((c) => c.id !== canvas.id) ?? null);
 		} catch (err) {
 			console.error("Failed to delete the painting", err);
 		}
@@ -161,8 +153,7 @@ export function PaintCanvasPicker() {
 	/** Saved up front: unlike the templates, it can't be recreated from an id. */
 	const saveAndOpen = async (document: TPaintDocument) => {
 		const canvasId = crypto.randomUUID();
-		await savePaintDocument({ data: { canvasId, document } });
-		rememberCanvasId(canvasId);
+		await savePainting(canvasId, document);
 		navigate({ to: "/paint/$canvasId", params: { canvasId } });
 	};
 
@@ -188,30 +179,43 @@ export function PaintCanvasPicker() {
 						<p className="text-sm">Couldn't load your saved paintings.</p>
 					) : (
 						<div className={TILE_GRID}>
-							{canvases?.map(({ id, thumbnail, legacy, updatedAt }) => (
-								<div key={id} className={TILE}>
-									<Link
-										to="/paint/$canvasId"
-										params={{ canvasId: id }}
-										className="block aspect-square overflow-hidden border-b border-(--line) bg-white"
-										aria-label={`Open painting from ${formatUpdatedAt(updatedAt)}`}
-									>
-										{thumbnail ? (
-											<img
-												src={thumbnail}
-												alt=""
-												className="size-full object-contain"
+							{canvases?.map((canvas) => {
+								const { id, thumbnail, legacy, updatedAt, browserOnly } =
+									canvas;
+								return (
+									<div key={id} className={TILE}>
+										<Link
+											to="/paint/$canvasId"
+											params={{ canvasId: id }}
+											className="block aspect-square overflow-hidden border-b border-(--line) bg-white"
+											aria-label={`Open painting from ${formatUpdatedAt(updatedAt)}`}
+										>
+											{thumbnail ? (
+												<img
+													src={thumbnail}
+													alt=""
+													className="size-full object-contain"
+												/>
+											) : (
+												legacy && <PaintThumbnail {...legacy} />
+											)}
+										</Link>
+										<div className="flex items-center justify-between gap-1 py-1 pr-1 pl-3 text-sm sm:pl-4">
+											<div>
+												{formatUpdatedAt(updatedAt)}
+												{browserOnly && (
+													<div className="text-xs opacity-75">
+														Only on this device
+													</div>
+												)}
+											</div>
+											<DeleteCanvasButton
+												onDelete={() => handleDelete(canvas)}
 											/>
-										) : (
-											legacy && <PaintThumbnail {...legacy} />
-										)}
-									</Link>
-									<div className="flex items-center justify-between gap-1 py-1 pr-1 pl-3 text-sm sm:pl-4">
-										{formatUpdatedAt(updatedAt)}
-										<DeleteCanvasButton onDelete={() => handleDelete(id)} />
+										</div>
 									</div>
-								</div>
-							))}
+								);
+							})}
 						</div>
 					)}
 				</section>

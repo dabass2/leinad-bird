@@ -77,29 +77,6 @@ const opSchema = z.discriminatedUnion("type", [
 	z.object({ type: z.literal("clear") }),
 ]);
 
-const numberArtSchema = z.object({
-	kind: z.literal("numbers"),
-	width: z.int().min(1).max(2048),
-	height: z.int().min(1).max(2048),
-	colors: z.array(colorSchema).min(1).max(100),
-	areas: z
-		.array(
-			z.object({
-				number: z.int().min(1).max(100),
-				x: z.number(),
-				y: z.number(),
-				radius: z.number().positive(),
-			}),
-		)
-		.min(1)
-		.max(20_000),
-	lines: z
-		.string()
-		.max(5_000_000)
-		.regex(/^[MLQ\d. -]*$/),
-	runs: z.array(z.int().min(0)).max(2_000_000),
-});
-
 const documentSchema = z.object({
 	version: z.literal(2),
 	width: z.int().min(1).max(4096),
@@ -113,7 +90,6 @@ const documentSchema = z.object({
 			lineWidth: z.number().positive().max(100),
 		}),
 		z.object({ kind: z.literal("image"), src: imageSchema(6_000_000) }),
-		numberArtSchema,
 	]),
 	base: imageSchema(24_000_000).optional(),
 	ops: z.array(opSchema).max(50_000),

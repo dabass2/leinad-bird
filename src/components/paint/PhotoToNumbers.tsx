@@ -260,7 +260,7 @@ export function PhotoToNumbers({
 					<DialogDescription className={photo ? "sr-only" : undefined}>
 						{photo
 							? "Choose how many colors and how much detail to use."
-							: "Pick a photo and it becomes a numbered page to color in."}
+							: "Pick a photo and it becomes a numbered page to color in. It stays in this browser, on this device."}
 					</DialogDescription>
 				</DialogHeader>
 				{photo ? (
