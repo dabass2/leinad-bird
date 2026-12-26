@@ -1,5 +1,5 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ImagePlus, Trash2 } from "lucide-react";
+import { ImagePlus, Images, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
 	AlertDialog,
@@ -17,6 +17,7 @@ import { Spinner } from "#/components/ui/spinner";
 import { waitForSaves } from "#/lib/paint/autosave";
 import { PATTERNS } from "#/lib/paint/diagrams";
 import { importImage } from "#/lib/paint/import";
+import { createNumberPage } from "#/lib/paint/photo";
 import { PICTURES, pictureSvg, svgDataUrl } from "#/lib/paint/pictures";
 import {
 	forgetCanvasId,
@@ -28,8 +29,9 @@ import {
 	listPaintCanvases,
 	savePaintDocument,
 } from "#/routes/paint/-paint.functions";
-import type { TSavedCanvas } from "#/types/paint";
+import type { TNumberArt, TPaintDocument, TSavedCanvas } from "#/types/paint";
 import { PaintThumbnail } from "./PaintThumbnail";
+import { PhotoToNumbers } from "./PhotoToNumbers";
 
 // Size the pattern previews are generated at; the SVG scales them down
 const PREVIEW_SIZE = { width: 800, height: 800 };
@@ -120,6 +122,7 @@ export function PaintCanvasPicker() {
 	const [importStatus, setImportStatus] = useState<"idle" | "busy" | "error">(
 		"idle",
 	);
+	const [numbersOpen, setNumbersOpen] = useState(false);
 	const fileInputRef = useRef<HTMLInputElement>(null);
 
 	useEffect(() => {
@@ -155,17 +158,21 @@ export function PaintCanvasPicker() {
 			search: { template },
 		});
 
+	/** Saved up front: unlike the templates, it can't be recreated from an id. */
+	const saveAndOpen = async (document: TPaintDocument) => {
+		const canvasId = crypto.randomUUID();
+		await savePaintDocument({ data: { canvasId, document } });
+		rememberCanvasId(canvasId);
+		navigate({ to: "/paint/$canvasId", params: { canvasId } });
+	};
+
+	const startNumbers = async (art: TNumberArt) =>
+		saveAndOpen(await createNumberPage(art));
+
 	const handleImport = async (file: File) => {
 		setImportStatus("busy");
 		try {
-			const document = await importImage(file);
-			const canvasId = crypto.randomUUID();
-			// Saved up front: unlike the templates, it can't be recreated from an id
-			await savePaintDocument({
-				data: { canvasId, document },
-			});
-			rememberCanvasId(canvasId);
-			navigate({ to: "/paint/$canvasId", params: { canvasId } });
+			await saveAndOpen(await importImage(file));
 		} catch (err) {
 			console.error("Failed to import the image", err);
 			setImportStatus("error");
@@ -215,6 +222,17 @@ export function PaintCanvasPicker() {
 				<TemplateTile name="Blank page" onClick={() => start("blank")} />
 				<button
 					type="button"
+					onClick={() => setNumbersOpen(true)}
+					className={TILE}
+				>
+					<div className="flex aspect-square w-full flex-col items-center justify-center gap-3 border-b border-(--line) bg-(--foam) p-4 text-center text-sm">
+						<Images className="size-8" />
+						Turn a photo into numbered areas to color in
+					</div>
+					<div className="px-3 py-2.5 font-bold sm:px-4">Paint by number</div>
+				</button>
+				<button
+					type="button"
 					disabled={importStatus === "busy"}
 					onClick={() => fileInputRef.current?.click()}
 					className={TILE}
@@ -244,6 +262,11 @@ export function PaintCanvasPicker() {
 					</TemplateTile>
 				))}
 			</section>
+			<PhotoToNumbers
+				open={numbersOpen}
+				onOpenChange={setNumbersOpen}
+				onStart={startNumbers}
+			/>
 			<input
 				ref={fileInputRef}
 				type="file"

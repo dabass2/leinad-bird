@@ -20,6 +20,7 @@ import {
 import { rgbToHex } from "./color";
 import { PAINT_OUTLINE_COLOR, regionsToPath } from "./diagrams";
 import { withoutClearedOps } from "./document";
+import { drawNumberLines, NumberLayer } from "./numbers";
 import { getPicture, pictureSvg, svgDataUrl } from "./pictures";
 import { findLines, floodFill, labelRegions } from "./raster";
 
@@ -60,6 +61,7 @@ function loadImage(src: string) {
 function artSource(art: TArt, width: number, height: number): string | null {
 	switch (art.kind) {
 		case "blank":
+		case "numbers":
 			return null;
 		case "image":
 			return art.src;
@@ -101,6 +103,8 @@ export class PaintSurface {
 	readonly width: number;
 	readonly height: number;
 	readonly art: TArt;
+	/** Set on a paint-by-number page. */
+	readonly numbers: NumberLayer | null = null;
 	onChange: (() => void) | null = null;
 
 	/** Paint from before `ops`, which can no longer be undone. */
@@ -121,6 +125,8 @@ export class PaintSurface {
 	private readonly strokeCtx: CanvasRenderingContext2D;
 	private readonly regions: { lines: Uint8Array; labels: Int32Array } | null;
 	private readonly masks = new Map<number, TMask>();
+	/** Left, top, right and bottom pixel of each label; made when needed. */
+	private labelBounds: Int32Array | null = null;
 	private readonly grain = new Map<string, CanvasPattern | null>();
 	private live: TLiveStroke | null = null;
 
@@ -138,7 +144,10 @@ export class PaintSurface {
 		this.inkCtx = context2d(this.ink);
 		this.stroke = createCanvas(doc.width, doc.height);
 		this.strokeCtx = context2d(this.stroke);
-		if (artCanvas) {
+		if (doc.art.kind === "numbers") {
+			this.numbers = new NumberLayer(doc.art, doc.width, doc.height);
+			this.regions = this.numbers.regions;
+		} else if (artCanvas) {
 			const { data } = context2d(artCanvas).getImageData(
 				0,
 				0,
@@ -163,6 +172,7 @@ export class PaintSurface {
 			this.ops.push(op);
 			this.updateCheckpoint();
 		}
+		this.numbers?.refresh(this.paintCtx, this.page);
 	}
 
 	static async open(doc: TPaintDocument) {
@@ -171,8 +181,12 @@ export class PaintSurface {
 			src ? loadImage(src) : null,
 			doc.base ? loadImage(doc.base) : null,
 		]);
-		if (!image) return new PaintSurface(doc, null, base);
+		if (!image && doc.art.kind !== "numbers") {
+			return new PaintSurface(doc, null, base);
+		}
 		const canvas = createCanvas(doc.width, doc.height);
+		if (doc.art.kind === "numbers") drawNumberLines(canvas, doc.art);
+		if (!image) return new PaintSurface(doc, canvas, base);
 		context2d(canvas).drawImage(image, 0, 0, doc.width, doc.height);
 		return new PaintSurface(doc, canvas, base);
 	}
@@ -191,6 +205,11 @@ export class PaintSurface {
 		]) {
 			if (canvas) canvas.width = canvas.height = 0;
 		}
+		this.numbers?.dispose();
+	}
+
+	private get page(): TRect {
+		return { x: 0, y: 0, width: this.width, height: this.height };
 	}
 
 	get canUndo() {
@@ -207,6 +226,13 @@ export class PaintSurface {
 
 	contains({ x, y }: TPoint) {
 		return x >= 0 && y >= 0 && x < this.width && y < this.height;
+	}
+
+	/** Where a touch was meant to land; see `NumberLayer.aim`. */
+	aim(point: TPoint, reach: number) {
+		return this.numbers && this.contains(point)
+			? this.numbers.aim(point, reach)
+			: point;
 	}
 
 	// ---- Strokes ----
@@ -249,8 +275,9 @@ export class PaintSurface {
 		live.renderer.finish();
 		this.refreshStroke(live, null);
 		const rect = snapRect(live.bounds, this.width, this.height);
-		if (rect) {
-			this.record(live.op, rect, () => this.mergeStroke(live.op, rect));
+		const visible = live.mask ? intersectRect(rect, live.mask.rect) : rect;
+		if (visible) {
+			this.record(live.op, visible, () => this.mergeStroke(live.op, visible));
 		}
 		this.clearStroke(rect);
 	}
@@ -358,6 +385,15 @@ export class PaintSurface {
 	/** Bucket fill at a point. Returns false if nothing could be filled. */
 	fill({ x, y }: TPoint, color: string) {
 		if (!this.contains({ x, y })) return false;
+		if (this.numbers) {
+			// The whole area, covering any strokes already in it
+			this.apply({
+				type: "region",
+				color,
+				at: [Math.floor(x), Math.floor(y)],
+			});
+			return true;
+		}
 		const { data } = this.paintCtx.getImageData(0, 0, this.width, this.height);
 		const spans = floodFill({
 			rgba: data,
@@ -376,6 +412,37 @@ export class PaintSurface {
 		this.apply({ type: "clear" });
 	}
 
+	/** The smallest rectangle around every pixel with the label. */
+	private boundsOfLabel(label: number): TRect {
+		const labels = this.regions?.labels ?? new Int32Array();
+		if (!this.labelBounds) {
+			const count = labels.reduce((max, l) => Math.max(max, l), 0) + 1;
+			const bounds = new Int32Array(count * 4);
+			for (let b = 0; b < bounds.length; b += 4) {
+				bounds[b] = this.width;
+				bounds[b + 1] = this.height;
+				bounds[b + 2] = bounds[b + 3] = -1;
+			}
+			for (let i = 0, y = 0; y < this.height; y++) {
+				for (let x = 0; x < this.width; x++, i++) {
+					const b = labels[i] * 4;
+					if (x < bounds[b]) bounds[b] = x;
+					if (y < bounds[b + 1]) bounds[b + 1] = y;
+					if (x > bounds[b + 2]) bounds[b + 2] = x;
+					if (y > bounds[b + 3]) bounds[b + 3] = y;
+				}
+			}
+			this.labelBounds = bounds;
+		}
+		const [left, top, right, bottom] = this.labelBounds.subarray(label * 4);
+		return {
+			x: left,
+			y: top,
+			width: right - left + 1,
+			height: bottom - top + 1,
+		};
+	}
+
 	/** A canvas that is opaque only over the region containing the point. */
 	private maskAt(x: number, y: number): TMask | null {
 		if (!this.regions) return null;
@@ -392,30 +459,12 @@ export class PaintSurface {
 			return cached;
 		}
 
-		let left = this.width;
-		let right = -1;
-		let top = -1;
-		let bottom = -1;
-		for (let i = 0, py = 0; py < this.height; py++) {
-			for (let px = 0; px < this.width; px++, i++) {
-				if (labels[i] !== label) continue;
-				if (top < 0) top = py;
-				bottom = py;
-				if (px < left) left = px;
-				if (px > right) right = px;
-			}
-		}
-		const rect = {
-			x: left,
-			y: top,
-			width: right - left + 1,
-			height: bottom - top + 1,
-		};
+		const rect = this.boundsOfLabel(label);
 		const canvas = createCanvas(rect.width, rect.height);
 		const ctx = context2d(canvas);
 		const image = ctx.createImageData(rect.width, rect.height);
 		for (let py = 0, p = 3; py < rect.height; py++) {
-			let i = (top + py) * this.width + left;
+			let i = (rect.y + py) * this.width + rect.x;
 			for (let px = 0; px < rect.width; px++, i++, p += 4) {
 				if (labels[i] === label) image.data[p] = 255;
 			}
@@ -443,6 +492,7 @@ export class PaintSurface {
 			const { rect, canvas } = patch;
 			this.paintCtx.clearRect(rect.x, rect.y, rect.width, rect.height);
 			this.paintCtx.drawImage(canvas, rect.x, rect.y);
+			this.numbers?.refresh(this.paintCtx, rect);
 		} else {
 			this.paintCtx.clearRect(0, 0, this.width, this.height);
 			const from =
@@ -451,6 +501,7 @@ export class PaintSurface {
 					: { canvas: this.base, count: 0 };
 			if (from.canvas) this.paintCtx.drawImage(from.canvas, 0, 0);
 			for (const earlier of this.ops.slice(from.count)) this.draw(earlier);
+			this.numbers?.refresh(this.paintCtx, this.page);
 		}
 		if (this.checkpoint && this.checkpoint.count > this.ops.length) {
 			this.checkpoint = null;
@@ -489,6 +540,7 @@ export class PaintSurface {
 		}
 
 		draw();
+		this.numbers?.refresh(this.paintCtx, rect);
 		this.ops.push(op);
 		this.updateCheckpoint();
 		if (isNew) this.redoOps = [];
@@ -516,7 +568,6 @@ export class PaintSurface {
 	}
 
 	private boundsOf(op: TPaintOp): TRect | null {
-		const page = { x: 0, y: 0, width: this.width, height: this.height };
 		if (op.type === "stroke") {
 			let rect: TRect | null = null;
 			// Generous: tilt and pressure can widen a stroke past its nominal size
@@ -529,10 +580,13 @@ export class PaintSurface {
 					height: reach * 2,
 				});
 			}
-			return snapRect(rect, this.width, this.height);
+			const mask = op.clip ? this.maskAt(...op.clip) : null;
+			const snapped = snapRect(rect, this.width, this.height);
+			return mask ? intersectRect(snapped, mask.rect) : snapped;
 		}
 		if (op.type === "fill") return spanBounds(op);
-		return page;
+		if (op.type === "region") return this.maskAt(...op.at)?.rect ?? null;
+		return this.page;
 	}
 
 	/** Paints a finished op, without touching history. */
@@ -582,7 +636,11 @@ export class PaintSurface {
 	 * Draws the page at the context's current transform, which must have nothing
 	 * under it yet. `pointer` is where the pen is now, in page pixels.
 	 */
-	render(ctx: CanvasRenderingContext2D, pointer: TPoint | null = null) {
+	render(
+		ctx: CanvasRenderingContext2D,
+		pointer: TPoint | null = null,
+		showHints = false,
+	) {
 		ctx.drawImage(this.paint, 0, 0);
 		if (this.live) {
 			this.refreshStroke(this.live, pointer);
@@ -595,6 +653,7 @@ export class PaintSurface {
 		ctx.save();
 		// The page goes in behind, so the eraser above only removes paint
 		ctx.globalCompositeOperation = "destination-over";
+		if (showHints) this.numbers?.drawHints(ctx);
 		ctx.fillStyle = PAGE_COLOR;
 		ctx.fillRect(0, 0, this.width, this.height);
 		if (this.artCanvas) {
@@ -602,11 +661,16 @@ export class PaintSurface {
 			ctx.drawImage(this.artCanvas, 0, 0);
 		}
 		ctx.restore();
+		this.numbers?.drawNumbers(ctx);
 	}
 
-	/** The visible color at a point, or null off the page. */
+	/**
+	 * The visible color at a point, or on a paint-by-number page the one that
+	 * belongs there. Null off the page.
+	 */
 	colorAt(point: TPoint) {
 		if (!this.contains(point)) return null;
+		if (this.numbers) return this.numbers.colorAt(point);
 		const ctx = context2d(createCanvas(1, 1));
 		ctx.translate(-Math.floor(point.x), -Math.floor(point.y));
 		this.render(ctx);
@@ -648,6 +712,15 @@ export class PaintSurface {
 			thumbnail: makeThumbnail(this.flatten()),
 		};
 	}
+}
+
+function intersectRect(a: TRect | null, b: TRect): TRect | null {
+	if (!a) return null;
+	const x = Math.max(a.x, b.x);
+	const y = Math.max(a.y, b.y);
+	const width = Math.min(a.x + a.width, b.x + b.width) - x;
+	const height = Math.min(a.y + a.height, b.y + b.height) - y;
+	return width > 0 && height > 0 ? { x, y, width, height } : null;
 }
 
 function spanBounds({ spans }: TFillOp): TRect | null {

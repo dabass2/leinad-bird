@@ -1,11 +1,13 @@
 import type {
 	TArt,
 	TLegacyPaintState,
+	TNumberArt,
 	TPaintDocument,
 	TPaintOp,
 	TRegion,
 } from "#/types/paint";
 import { generatePattern } from "./diagrams";
+import { NUMBER_PAGE_SCALE } from "./numbers";
 import { getPicture } from "./pictures";
 
 /** Page sizes in pixels. Big enough to stay crisp on an iPad. */
@@ -43,6 +45,16 @@ export function createImageDocument(
 	height: number,
 ): TPaintDocument {
 	return { version: 2, width, height, art: { kind: "image", src }, ops: [] };
+}
+
+export function createNumberDocument(art: TNumberArt): TPaintDocument {
+	return {
+		version: 2,
+		width: art.width * NUMBER_PAGE_SCALE,
+		height: art.height * NUMBER_PAGE_SCALE,
+		art,
+		ops: [],
+	};
 }
 
 /** A point inside the region, for telling which area a legacy shape filled. */

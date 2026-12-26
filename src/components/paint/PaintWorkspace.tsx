@@ -21,6 +21,7 @@ import {
 } from "#/lib/paint/autosave";
 import { BRUSH_SIZE, BRUSHES } from "#/lib/paint/brushes";
 import { createDocument } from "#/lib/paint/document";
+import type { TNumberProgress } from "#/lib/paint/numbers";
 import { rememberCanvasId } from "#/lib/paint/storage";
 import { PaintSurface } from "#/lib/paint/surface";
 import { PaintViewport, type TViewportSettings } from "#/lib/paint/viewport";
@@ -31,6 +32,7 @@ import {
 import type { TBrushId, TPaintTool } from "#/types/paint";
 import { BrushPanel } from "./BrushPanel";
 import { ColorPanel } from "./ColorPanel";
+import { NumberPalette } from "./NumberPalette";
 import { BrushPicker, PAINT_CARD, ToolDock, ToolRail } from "./PaintTools";
 import { PaintTopBar } from "./PaintTopBar";
 
@@ -48,6 +50,8 @@ const TOOL_SHORTCUTS: Record<string, TPaintTool> = {
 const WIDE_INSETS = { top: 76, right: 20, bottom: 20, left: 84 };
 const PANEL_INSET = 300;
 const COMPACT_INSETS = { top: 68, right: 8, bottom: 116, left: 8 };
+/** With the row of numbered paints above the dock. */
+const COMPACT_NUMBERS_INSETS = { ...COMPACT_INSETS, bottom: 232 };
 
 async function exportImage(surface: PaintSurface) {
 	const blob = await surface.toPng();
@@ -96,6 +100,12 @@ export function PaintWorkspace({ canvasId, template }: TPaintWorkspace) {
 	const [notice, setNotice] = useState<string | null>(null);
 	const [confirmLeave, setConfirmLeave] = useState(false);
 
+	/** The chosen paint on a paint-by-number page, counting from 1. */
+	const [number, setNumber] = useState(1);
+	const [progress, setProgress] = useState<TNumberProgress | null>(null);
+	const paints = surface?.art.kind === "numbers" ? surface.art.colors : null;
+	const color = paints?.[number - 1] ?? prefs.color;
+
 	const canvasRef = useRef<HTMLCanvasElement>(null);
 	const viewportRef = useRef<PaintViewport | null>(null);
 	const autosaverRef = useRef<Autosaver | null>(null);
@@ -107,13 +117,15 @@ export function PaintWorkspace({ canvasId, template }: TPaintWorkspace) {
 	const viewportSettings: TViewportSettings = {
 		tool,
 		brush: prefs.brush,
-		color: prefs.color,
+		color,
 		...activeSettings,
 		smoothing: prefs.smoothing,
 		stayInLines,
 		penOnly: penOnly === true,
 		insets: compact
-			? COMPACT_INSETS
+			? paints
+				? COMPACT_NUMBERS_INSETS
+				: COMPACT_INSETS
 			: {
 					...WIDE_INSETS,
 					right: sidePanelOpen ? PANEL_INSET : WIDE_INSETS.right,
@@ -137,6 +149,16 @@ export function PaintWorkspace({ canvasId, template }: TPaintWorkspace) {
 		if (tool === "eraser") setTool("brush");
 	};
 
+	const changeNumber = (next: number) => {
+		setNumber(next);
+		if (tool !== "brush" && tool !== "fill") setTool("brush");
+	};
+	const findNextArea = () => {
+		const viewport = viewportRef.current;
+		const area = viewport && surface?.numbers?.nextArea(viewport.center);
+		if (area) viewport.focusOn(area);
+	};
+
 	// Load once per canvas. The route remounts this component for another one.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: load once per canvas
 	useEffect(() => {
@@ -156,6 +178,7 @@ export function PaintWorkspace({ canvasId, template }: TPaintWorkspace) {
 			// A photo is all fine lines, so there's no telling what's "inside" them
 			if (opened.art.kind === "image") setStayInLines(false);
 			setHistory({ canUndo: opened.canUndo, canRedo: opened.canRedo });
+			setProgress(opened.numbers?.progress ?? null);
 			setSurface(opened);
 		};
 		open().catch((err) => {
@@ -186,16 +209,23 @@ export function PaintWorkspace({ canvasId, template }: TPaintWorkspace) {
 				setPenOnly(true);
 				setNotice("Pencil found. Fingers now move and zoom the page.");
 			},
-			onColorPicked: (color) => {
-				update({ color });
+			onColorPicked: (picked) => {
+				if (surface.art.kind === "numbers") {
+					setNumber(surface.art.colors.indexOf(picked) + 1);
+				} else {
+					update({ color: picked });
+				}
 				setTool((current) =>
 					current === "picker" ? toolBeforePickRef.current : current,
 				);
 			},
-			onColorUsed: addRecentColor,
+			onColorUsed: (used) => {
+				if (!surface.numbers) addRecentColor(used);
+			},
 			onZoomChange: setZoom,
 			onChange: () => {
 				setHistory({ canUndo: surface.canUndo, canRedo: surface.canRedo });
+				setProgress(surface.numbers?.progress ?? null);
 				autosaver.touch();
 			},
 		});
@@ -225,6 +255,7 @@ export function PaintWorkspace({ canvasId, template }: TPaintWorkspace) {
 	}, [surface]);
 
 	useEffect(() => {
+		surface?.numbers?.setActive(number);
 		viewportRef.current?.update(viewportSettings);
 	});
 
@@ -301,6 +332,7 @@ export function PaintWorkspace({ canvasId, template }: TPaintWorkspace) {
 			if (brush) changeBrush(brush.id);
 			else if (key in TOOL_SHORTCUTS) changeTool(TOOL_SHORTCUTS[key]);
 			else if (key === "l") setStayInLines((value) => !value);
+			else if (key === "n") findNextArea();
 			else if (key === "0") viewportRef.current?.fitToScreen();
 			else if (key === "=" || key === "+") viewportRef.current?.zoomBy(1.25);
 			else if (key === "-") viewportRef.current?.zoomBy(0.8);
@@ -331,11 +363,21 @@ export function PaintWorkspace({ canvasId, template }: TPaintWorkspace) {
 	const brushPanel = (
 		<BrushPanel
 			brush={tool === "eraser" ? null : prefs.brush}
-			color={prefs.color}
+			color={color}
 			settings={activeSettings}
 			onSettingsChange={(settings) => updateTool(settingsKey, () => settings)}
 			smoothing={prefs.smoothing}
 			onSmoothingChange={(smoothing) => update({ smoothing })}
+		/>
+	);
+	const numberPalette = paints && progress && (
+		<NumberPalette
+			colors={paints}
+			number={number}
+			onNumberChange={changeNumber}
+			progress={progress}
+			onFindNext={findNextArea}
+			compact={compact}
 		/>
 	);
 	const colorPanel = (
@@ -430,13 +472,18 @@ export function PaintWorkspace({ canvasId, template }: TPaintWorkspace) {
 										)}
 									</div>
 								)}
+								{numberPalette && (
+									<div className={`rounded-2xl px-3 py-1 ${PAINT_CARD}`}>
+										{numberPalette}
+									</div>
+								)}
 								<ToolDock
 									{...tools}
 									size={activeSettings.size}
 									onSizeChange={(size) =>
 										updateTool(settingsKey, () => ({ size }))
 									}
-									color={prefs.color}
+									color={paints ? null : prefs.color}
 									openPanel={sheet}
 									onPanelToggle={(panel) =>
 										setSheet((open) => (open === panel ? null : panel))
@@ -451,9 +498,15 @@ export function PaintWorkspace({ canvasId, template }: TPaintWorkspace) {
 										aria-label="Brush and color"
 										className={`flex max-h-full w-69 flex-col gap-4 overflow-y-auto overscroll-contain rounded-2xl p-4 ${PAINT_CARD}`}
 									>
+										{numberPalette}
+										{numberPalette && <hr className="border-(--line)" />}
 										{brushPanel}
-										<hr className="border-(--line)" />
-										{colorPanel}
+										{!numberPalette && (
+											<>
+												<hr className="border-(--line)" />
+												{colorPanel}
+											</>
+										)}
 									</aside>
 								)}
 							</div>

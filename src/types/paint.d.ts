@@ -12,6 +12,30 @@ export type TRegion = {
 	points: number[];
 };
 
+/** One blank of a paint-by-number page. */
+export type TNumberArea = {
+	/** Which paint goes here, counting from 1. */
+	number: number;
+	/** Center of the largest circle that fits, where the number is printed. */
+	x: number;
+	y: number;
+	radius: number;
+};
+
+/** A photo turned into paint by number, measured in its own small pixels. */
+export type TNumberArt = {
+	kind: "numbers";
+	width: number;
+	height: number;
+	/** Hex colors; paint 1 comes first. */
+	colors: string[];
+	areas: TNumberArea[];
+	/** SVG path data for the borders between areas. */
+	lines: string;
+	/** Which area each pixel is in, as flat (index in `areas`, length) pairs. */
+	runs: number[];
+};
+
 /** The line art printed on the page. Paint always sits underneath it. */
 export type TArt =
 	| { kind: "blank" }
@@ -20,7 +44,8 @@ export type TArt =
 	/** Polygons in page pixels, for the generated patterns. */
 	| { kind: "regions"; regions: TRegion[]; lineWidth: number }
 	/** An image the user brought, as a data URL. */
-	| { kind: "image"; src: string };
+	| { kind: "image"; src: string }
+	| TNumberArt;
 
 export type TStrokeOp = {
 	type: "stroke";

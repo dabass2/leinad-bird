@@ -40,6 +40,10 @@ export type TViewportEvents = {
 /** The last finger may move this far, in pixels, and still count as a tap. */
 const TAP_SLOP = 12;
 const TAP_MS = 300;
+/** How far a paint-by-number touch may miss its area, in screen pixels. */
+const AIM_REACH = 14;
+/** Room to leave around an area when moving to it, in screen pixels. */
+const FOCUS_RADIUS = 20;
 /** A second finger this soon after the first means a pinch, not a drawing. */
 const PINCH_GRACE_MS = 250;
 const PINCH_GRACE_DISTANCE = 40;
@@ -208,6 +212,32 @@ export class PaintViewport {
 		});
 	}
 
+	/** Brings a circle on the page to the middle, zooming in if it's small. */
+	focusOn({ x, y, radius }: TPoint & { radius: number }) {
+		const { insets } = this.settings;
+		const scale = Math.max(this.view.scale, FOCUS_RADIUS / radius);
+		this.autoFit = false;
+		this.zoomAt(scale / this.view.scale, { x: 0, y: 0 });
+		this.setView({
+			scale: this.view.scale,
+			x:
+				(insets.left + this.screen.width - insets.right) / 2 -
+				x * this.view.scale,
+			y:
+				(insets.top + this.screen.height - insets.bottom) / 2 -
+				y * this.view.scale,
+		});
+	}
+
+	/** The page point in the middle of what the toolbars leave free. */
+	get center() {
+		const { insets } = this.settings;
+		return toPage(this.view, {
+			x: (insets.left + this.screen.width - insets.right) / 2,
+			y: (insets.top + this.screen.height - insets.bottom) / 2,
+		});
+	}
+
 	get isDrawing() {
 		return this.action?.kind === "stroke";
 	}
@@ -275,7 +305,7 @@ export class PaintViewport {
 		);
 		ctx.imageSmoothingQuality = "medium";
 		const pointer = this.action?.kind === "stroke" ? this.action.raw : null;
-		this.surface.render(ctx, pointer);
+		this.surface.render(ctx, pointer, true);
 		ctx.strokeStyle = "rgba(0, 0, 0, 0.18)";
 		ctx.lineWidth = 1 / view.scale;
 		ctx.strokeRect(0, 0, this.surface.width, this.surface.height);
@@ -432,7 +462,7 @@ export class PaintViewport {
 						...(erase && { erase }),
 						...(isPen && !erase && { tilt: tiltWidth(e) }),
 					},
-					settings.stayInLines ? page : null,
+					settings.stayInLines ? (erase ? page : this.aim(page)) : null,
 				);
 				this.surface.addPoint(page.x, page.y, pressure);
 				this.action = {
@@ -448,6 +478,10 @@ export class PaintViewport {
 		}
 		this.updateCursor();
 		this.invalidate();
+	}
+
+	private aim(page: TPoint) {
+		return this.surface.aim(page, AIM_REACH / this.view.scale);
 	}
 
 	/** Pens report pressure; everything else draws at a steady middle weight. */
@@ -578,7 +612,7 @@ export class PaintViewport {
 			const { color } = this.settings;
 			if (
 				Math.hypot(last.x - start.x, last.y - start.y) <= TAP_SLOP &&
-				this.surface.fill(toPage(this.view, start), color)
+				this.surface.fill(this.aim(toPage(this.view, start)), color)
 			) {
 				this.events.onColorUsed(color);
 			}
