@@ -1,12 +1,38 @@
 import type { TNumberArt } from "#/types/paint";
-import { context2d } from "./brushes";
+import { context2d, createCanvas } from "./brushes";
 import { convertToNumbers, type TConvertOptions } from "./convert";
 import type { TConvertRequest } from "./convert.worker";
-import { createNumberDocument } from "./document";
+import { createDocument } from "./document";
 import { PaintSurface } from "./surface";
 
 /** Size photos are converted at. More only adds detail too small to paint. */
-export const PHOTO_LONG_SIDE = 1000;
+const PHOTO_LONG_SIDE = 1000;
+
+/** Draws an image file, or the image at a URL, ready for converting. */
+export async function readPhoto(source: File | string) {
+	const url = typeof source === "string" ? source : URL.createObjectURL(source);
+	try {
+		const image = new Image();
+		image.src = url;
+		await image.decode();
+		const { naturalWidth, naturalHeight } = image;
+		if (!naturalWidth || !naturalHeight) throw new Error("Empty image");
+		const scale = PHOTO_LONG_SIDE / Math.max(naturalWidth, naturalHeight);
+		const canvas = createCanvas(
+			Math.round(naturalWidth * scale),
+			Math.round(naturalHeight * scale),
+		);
+		const ctx = context2d(canvas);
+		// Anything see-through turns white
+		ctx.fillStyle = "#ffffff";
+		ctx.fillRect(0, 0, canvas.width, canvas.height);
+		ctx.imageSmoothingQuality = "high";
+		ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+		return canvas;
+	} finally {
+		if (typeof source !== "string") URL.revokeObjectURL(url);
+	}
+}
 
 function convertInWorker(request: TConvertRequest, signal: AbortSignal) {
 	return new Promise<TNumberArt>((resolve, reject) => {
@@ -53,7 +79,7 @@ export async function convertPhoto(
 
 /** A new page for the art, with its thumbnail for the gallery. */
 export async function createNumberPage(art: TNumberArt) {
-	const surface = await PaintSurface.open(createNumberDocument(art));
+	const surface = await PaintSurface.open(createDocument(art));
 	try {
 		return surface.toDocument();
 	} finally {

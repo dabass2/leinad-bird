@@ -105,19 +105,6 @@ export function context2d(canvas: HTMLCanvasElement) {
 
 export const THUMBNAIL_SIZE = 480;
 
-/** A small JPEG data URL of the canvas, for the gallery. */
-export function makeThumbnail(canvas: HTMLCanvasElement) {
-	const scale = THUMBNAIL_SIZE / Math.max(canvas.width, canvas.height);
-	const small = createCanvas(
-		Math.round(canvas.width * scale),
-		Math.round(canvas.height * scale),
-	);
-	const ctx = context2d(small);
-	ctx.imageSmoothingQuality = "high";
-	ctx.drawImage(canvas, 0, 0, small.width, small.height);
-	return small.toDataURL("image/jpeg", 0.8);
-}
-
 export const unionRect = (a: TRect | null, b: TRect | null): TRect | null => {
 	if (!a || !b) return a ?? b;
 	const x = Math.min(a.x, b.x);

@@ -4,9 +4,6 @@ import { PaintWorkspace } from "#/components/paint/PaintWorkspace";
 export const Route = createFileRoute("/paint/$canvasId")({
 	component: RouteComponent,
 	ssr: false,
-	validateSearch: (search): { template?: string } => ({
-		template: typeof search.template === "string" ? search.template : undefined,
-	}),
 	head: () => ({
 		meta: [
 			{
@@ -20,13 +17,11 @@ export const Route = createFileRoute("/paint/$canvasId")({
 
 function RouteComponent() {
 	const { canvasId } = Route.useParams();
-	const { template } = Route.useSearch();
 	return (
 		<PaintWorkspace
 			// Remount so switching canvases starts from fresh tool/view state
 			key={canvasId}
 			canvasId={canvasId}
-			template={template}
 		/>
 	);
 }

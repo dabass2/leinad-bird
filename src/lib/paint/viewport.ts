@@ -30,7 +30,6 @@ export type TViewportEvents = {
 	/** The stylus touched the page for the first time. */
 	onPenDetected: () => void;
 	onColorPicked: (color: string) => void;
-	onColorUsed: (color: string) => void;
 	/** Zoom relative to the whole page fitting the screen. */
 	onZoomChange: (zoom: number) => void;
 	/** The painting changed, including by undo and redo. */
@@ -40,7 +39,7 @@ export type TViewportEvents = {
 /** The last finger may move this far, in pixels, and still count as a tap. */
 const TAP_SLOP = 12;
 const TAP_MS = 300;
-/** How far a paint-by-number touch may miss its area, in screen pixels. */
+/** How far a touch may miss its area, in screen pixels. */
 const AIM_REACH = 14;
 /** Room to leave around an area when moving to it, in screen pixels. */
 const FOCUS_RADIUS = 20;
@@ -49,6 +48,8 @@ const PINCH_GRACE_MS = 250;
 const PINCH_GRACE_DISTANCE = 40;
 /** Touches this soon after the pen was near the screen are the drawing hand. */
 const PALM_MS = 350;
+/** The view counts as still once it hasn't moved for this long. */
+const SETTLE_MS = 140;
 /** Wheel events closer together than this belong to one gesture. */
 const WHEEL_GESTURE_MS = 250;
 
@@ -101,13 +102,15 @@ export class PaintViewport {
 	private view: TView = { scale: 1, x: 0, y: 0 };
 	private screen = { width: 1, height: 1 };
 	private frame = 0;
+	/** Runs while the page is being moved or zoomed. */
+	private settling: ReturnType<typeof setTimeout> | undefined;
 	/** What the next frame has to redraw: everything, or a part of the page. */
 	private redrawAll = true;
 	private dirty: TRect | null = null;
 	/** Where the brush outline is drawn now, on screen. */
 	private outline: TRect | null = null;
-	/** The end of the stroke in progress, which still moves. */
-	private liveEnd: TRect | null = null;
+	/** Decided for a whole frame, so that later partial ones match it. */
+	private sharpNumbers = false;
 	/** Keep refitting on resize until the user zooms or pans. */
 	private autoFit = true;
 
@@ -165,11 +168,11 @@ export class PaintViewport {
 			{ signal },
 		);
 
-		surface.onChange = (rect) => {
+		surface.onRedraw = (rect) => {
 			this.dirty = unionRect(this.dirty, rect);
 			this.requestFrame();
-			this.events.onChange();
 		};
+		surface.onChange = () => this.events.onChange();
 		this.observer = new ResizeObserver(() => this.resize());
 		this.observer.observe(canvas);
 		this.resize();
@@ -180,6 +183,7 @@ export class PaintViewport {
 		this.abort.abort();
 		this.observer.disconnect();
 		cancelAnimationFrame(this.frame);
+		clearTimeout(this.settling);
 	}
 
 	update(settings: TViewportSettings) {
@@ -282,6 +286,11 @@ export class PaintViewport {
 
 	private setView(view: TView) {
 		this.view = clampView(view, this.surface, this.screen);
+		clearTimeout(this.settling);
+		this.settling = setTimeout(() => {
+			this.settling = undefined;
+			this.invalidate();
+		}, SETTLE_MS);
 		// Whole percents, so the toolbar isn't updated for changes it can't show
 		const zoom = this.view.scale / this.fitted().scale;
 		this.events.onZoomChange(Math.round(zoom * 100) / 100);
@@ -320,8 +329,8 @@ export class PaintViewport {
 		const { ctx, view, screen } = this;
 		const ratio = this.canvas.width / screen.width;
 		const pointer = this.action?.kind === "stroke" ? this.action.raw : null;
-		this.liveEnd = this.surface.updateLive(pointer);
-		const changed = unionRect(this.dirty, this.liveEnd);
+		const changed = unionRect(this.dirty, this.surface.updateLive(pointer));
+		const drawAll = this.redrawAll;
 		const outline =
 			this.hover && this.action?.kind !== "pick" && this.showsBrushOutline()
 				? this.outlineBounds(this.hover)
@@ -362,14 +371,20 @@ export class PaintViewport {
 		ctx.clearRect(clip.x, clip.y, clip.width, clip.height);
 		const scale = view.scale * ratio;
 		ctx.setTransform(scale, 0, 0, scale, view.x * ratio, view.y * ratio);
-		ctx.imageSmoothingQuality = "medium";
+		// Better smoothing takes a set of smaller copies of every layer, made
+		// again whenever one changes. Only a much smaller page needs it.
+		ctx.imageSmoothingQuality = scale < 0.5 ? "medium" : "low";
 		const visible = {
 			x: clip.x / scale - view.x / view.scale,
 			y: clip.y / scale - view.y / view.scale,
 			width: clip.width / scale,
 			height: clip.height / scale,
 		};
-		this.surface.render(ctx, visible, true);
+		if (drawAll) {
+			this.sharpNumbers =
+				this.settling === undefined && this.surface.numbers.canBeSharp(visible);
+		}
+		this.surface.show(ctx, visible, this.sharpNumbers);
 		ctx.strokeStyle = "rgba(0, 0, 0, 0.18)";
 		ctx.lineWidth = 1 / view.scale;
 		ctx.strokeRect(0, 0, this.surface.width, this.surface.height);
@@ -491,6 +506,8 @@ export class PaintViewport {
 			return;
 		}
 
+		// Its end never arrived, as can happen if the page was busy
+		if (this.action && this.action.kind !== "touches") this.commitAction();
 		if (this.action) return;
 		if (e.button === 1) {
 			e.preventDefault();
@@ -584,6 +601,10 @@ export class PaintViewport {
 		const { action } = this;
 		if (!action || action.kind === "touches") return;
 		if (action.pointerId !== e.pointerId) return;
+		if (e.pointerType === "mouse" && e.buttons === 0) {
+			this.commitAction();
+			return;
+		}
 		switch (action.kind) {
 			case "pan":
 				this.panBy(at.x - action.last.x, at.y - action.last.y);
@@ -677,19 +698,12 @@ export class PaintViewport {
 			if (raw.x !== at.x || raw.y !== at.y) {
 				this.surface.addPoint(raw.x, raw.y, pressure);
 			}
-			this.dirty = unionRect(this.dirty, this.liveEnd);
 			this.surface.endStroke();
-			if (this.settings.tool === "brush") {
-				this.events.onColorUsed(this.settings.color);
-			}
 		} else if (action?.kind === "fill") {
 			const { start, last } = action;
 			const { color } = this.settings;
-			if (
-				Math.hypot(last.x - start.x, last.y - start.y) <= TAP_SLOP &&
-				this.surface.fill(this.aim(toPage(this.view, start)), color)
-			) {
-				this.events.onColorUsed(color);
+			if (Math.hypot(last.x - start.x, last.y - start.y) <= TAP_SLOP) {
+				this.surface.fill(this.aim(toPage(this.view, start)), color);
 			}
 		} else if (action?.kind === "pick") {
 			if (action.color) this.events.onColorPicked(action.color);
