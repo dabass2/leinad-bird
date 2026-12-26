@@ -19,6 +19,7 @@ import {
 	SquareDashed,
 } from "lucide-react";
 import {
+	type ComponentProps,
 	useEffect,
 	useLayoutEffect,
 	useRef,
@@ -49,6 +50,7 @@ import { useTheme } from "#/hooks/useTheme";
 import {
 	countJoined,
 	createPuzzle,
+	formatDuration,
 	isComplete,
 	pieceTotal,
 	type TPuzzle,
@@ -81,16 +83,6 @@ const FLOATING =
 	"pointer-events-auto rounded-full bg-(--puzzle-control) text-(--sea-ink) shadow-(--puzzle-shadow)";
 const ROUND_BUTTON =
 	"grid size-11 shrink-0 cursor-pointer place-items-center rounded-full focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--ring)";
-
-function formatDuration(ms: number) {
-	const seconds = Math.floor(ms / 1000);
-	const pad = (n: number) => String(n).padStart(2, "0");
-	const hours = Math.floor(seconds / 3600);
-	const minutes = Math.floor(seconds / 60) % 60;
-	return hours
-		? `${hours}:${pad(minutes)}:${pad(seconds % 60)}`
-		: `${minutes}:${pad(seconds % 60)}`;
-}
 
 function useFullscreen() {
 	const isFullscreen = useSyncExternalStore(
@@ -144,14 +136,33 @@ function ToolButton({
 	);
 }
 
-interface PuzzleBoardProps {
-	image: TPuzzleImage;
-	/** Piece count for a new puzzle; saved progress keeps the one it started with */
-	pieces: number;
-	onRestart: (pieces: number) => void;
+/** Goes to where the puzzle was opened from. */
+function BackLink({
+	packId,
+	...props
+}: { packId?: string } & Omit<ComponentProps<"a">, "href">) {
+	return packId ? (
+		<Link to="/puzzle/pack/$packId" params={{ packId }} {...props} />
+	) : (
+		<Link to="/puzzle" {...props} />
+	);
 }
 
-export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
+interface PuzzleBoardProps {
+	image: TPuzzleImage;
+	/** The size, each of which has its own saved progress */
+	pieces: number;
+	/** The pack to go back to, or none for the main page */
+	packId?: string;
+	onRestart: () => void;
+}
+
+export function PuzzleBoard({
+	image,
+	pieces,
+	packId,
+	onRestart,
+}: PuzzleBoardProps) {
 	const canvasRef = useRef<HTMLCanvasElement>(null);
 	const sceneRef = useRef<PuzzleScene | null>(null);
 	// Starting over must not save the old puzzle again on unmount
@@ -202,7 +213,7 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 		let saveTimer: ReturnType<typeof setTimeout> | undefined;
 
 		const current: TPuzzle =
-			loadProgress(image) ??
+			loadProgress(image, pieces) ??
 			createPuzzle(
 				pieces,
 				image,
@@ -216,7 +227,7 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 			clearTimeout(saveTimer);
 			saveTimer = undefined;
 			if (!dirty || discardedRef.current) return;
-			setSaveFailed(!saveProgress(image.id, current));
+			setSaveFailed(!saveProgress(image.id, pieces, current));
 		};
 
 		const start = (img: HTMLImageElement, shapes: TShapes[]) => {
@@ -357,8 +368,8 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 
 	const restart = () => {
 		discardedRef.current = true;
-		clearProgress(image.id);
-		onRestart(progress.total);
+		clearProgress(image.id, pieces);
+		onRestart();
 	};
 
 	return (
@@ -389,9 +400,7 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 				<div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-sm">
 					<p className="m-0">Couldn't load this puzzle.</p>
 					<Button asChild size="sm" variant="outline">
-						<Link to="/puzzle" search={{ art: image.id }}>
-							Back to puzzles
-						</Link>
+						<BackLink packId={packId}>Back to puzzles</BackLink>
 					</Button>
 				</div>
 			)}
@@ -399,11 +408,10 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 			<div className="pointer-events-none absolute inset-0 flex flex-col justify-between pt-[max(0.75rem,env(safe-area-inset-top))] pr-[max(0.75rem,env(safe-area-inset-right))] pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))]">
 				<div className="flex flex-col gap-2">
 					<div className="flex items-center justify-between gap-2">
-						<Link
-							to="/puzzle"
-							search={{ art: image.id }}
-							aria-label="All puzzles"
-							title="All puzzles"
+						<BackLink
+							packId={packId}
+							aria-label="Back to puzzles"
+							title="Back to puzzles"
 							className={cn(
 								FLOATING,
 								ROUND_BUTTON,
@@ -411,7 +419,7 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 							)}
 						>
 							<ArrowLeft className="size-5" aria-hidden />
-						</Link>
+						</BackLink>
 						<div
 							role="toolbar"
 							aria-label="Puzzle tools"
@@ -572,13 +580,12 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 									Play again
 								</Button>
 								<Button asChild>
-									<Link
-										to="/puzzle"
-										search={{ art: image.id }}
+									<BackLink
+										packId={packId}
 										className="text-(--primary-foreground)!"
 									>
 										More puzzles
-									</Link>
+									</BackLink>
 								</Button>
 							</div>
 						</div>
@@ -616,7 +623,8 @@ export function PuzzleBoard({ image, pieces, onRestart }: PuzzleBoardProps) {
 					<AlertDialogHeader>
 						<AlertDialogTitle>Start this puzzle over?</AlertDialogTitle>
 						<AlertDialogDescription>
-							All {progress.total} pieces will go back in the pile
+							All {progress.total.toLocaleString()} pieces will go back in the
+							pile
 							{hasTrays && ", and your trays will be cleared away"}.
 						</AlertDialogDescription>
 					</AlertDialogHeader>

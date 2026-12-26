@@ -76,6 +76,17 @@ export function countJoined(puzzle: TPuzzle) {
 	);
 }
 
+/** As 4:05 or 1:04:05 */
+export function formatDuration(ms: number) {
+	const seconds = Math.floor(ms / 1000);
+	const pad = (n: number) => String(n).padStart(2, "0");
+	const hours = Math.floor(seconds / 3600);
+	const minutes = Math.floor(seconds / 60) % 60;
+	return hours
+		? `${hours}:${pad(minutes)}:${pad(seconds % 60)}`
+		: `${minutes}:${pad(seconds % 60)}`;
+}
+
 export const isComplete = (puzzle: TPuzzle) => puzzle.groups.every(isPlaced);
 
 export function isEdgePiece({ cols, rows }: TGrid, piece: number) {

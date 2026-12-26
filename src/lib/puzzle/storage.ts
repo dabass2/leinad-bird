@@ -1,4 +1,12 @@
-import type { TPuzzle, TTray } from "./game";
+import {
+	countJoined,
+	isComplete,
+	PIECE_COUNTS,
+	pieceTotal,
+	type TPuzzle,
+	type TTray,
+} from "./game";
+import { gridFor } from "./shapes";
 import { isHexColor, LEGACY_TRAY_COLORS, MAX_TRAY_NAME } from "./trays";
 
 const PROGRESS_KEY_PREFIX = "puzzle-progress-";
@@ -139,13 +147,168 @@ export function parsePuzzle(
 	}
 }
 
-export function loadProgress(image: {
+/** One picture at one size is a puzzle of its own, with its own save. */
+const saveKey = (imageId: string, count: number) =>
+	`${PROGRESS_KEY_PREFIX}${imageId}:${count}`;
+
+/** How far along a puzzle is. */
+export interface TProgress {
+	imageId: string;
+	/** Size it was started at. The pieces can be a few more or fewer */
+	count: number;
+	joined: number;
+	total: number;
+	isDone: boolean;
+	/** When it was last played, or 0 if that's unknown */
+	playedAt: number;
+}
+
+export interface TProgressIndex {
+	/** The puzzles that have a save, last played first */
+	started: TProgress[];
+	/** Sizes each picture has ever been finished at, even if since restarted */
+	finished: Record<string, number[]>;
+}
+
+/**
+ * Sums up every save, as reading hundreds of them in full takes too long. It
+ * can always be made again from the saves, other than what's been finished.
+ */
+const INDEX_KEY = "puzzle-index";
+
+interface TIndex {
+	saves: Record<string, Omit<TProgress, "imageId" | "count">>;
+	finished: Record<string, number[]>;
+}
+
+function readIndex(): TIndex {
+	try {
+		const { saves, finished } = JSON.parse(
+			localStorage.getItem(INDEX_KEY) ?? "{}",
+		);
+		return { saves: saves ?? {}, finished: finished ?? {} };
+	} catch {
+		return { saves: {}, finished: {} };
+	}
+}
+
+function writeIndex(index: TIndex) {
+	try {
+		localStorage.setItem(INDEX_KEY, JSON.stringify(index));
+	} catch {
+		// Storage is full or blocked. The saves themselves still say it all
+	}
+}
+
+function addToIndex(
+	index: TIndex,
+	imageId: string,
+	count: number,
+	puzzle: TPuzzle,
+	playedAt: number,
+) {
+	const isDone = isComplete(puzzle);
+	index.saves[`${imageId}:${count}`] = {
+		joined: countJoined(puzzle),
+		total: pieceTotal(puzzle),
+		isDone,
+		playedAt,
+	};
+	const finished = index.finished[imageId] ?? [];
+	if (isDone && !finished.includes(count)) {
+		index.finished[imageId] = [...finished, count].sort((a, b) => a - b);
+	}
+}
+
+interface TSize {
 	id: string;
 	width: number;
 	height: number;
-}): TPuzzle | null {
+}
+
+/** The size on offer that a puzzle was started at, as cuts aren't always exact. */
+export function countOf({ grid }: TPuzzle): number {
+	const { cols, rows, width, height } = grid;
+	const exact = PIECE_COUNTS.find((count) => {
+		const cut = gridFor(count, width, height);
+		return cut.cols === cols && cut.rows === rows;
+	});
+	if (exact) return exact;
+	const off = (count: number) => Math.abs(Math.log(count / (cols * rows)));
+	return PIECE_COUNTS.reduce<number>(
+		(best, count) => (off(count) < off(best) ? count : best),
+		PIECE_COUNTS[0],
+	);
+}
+
+/** There used to be one save per picture. Files it under the size it has. */
+function moveOldSave(image: TSize) {
+	const oldKey = PROGRESS_KEY_PREFIX + image.id;
+	const raw = localStorage.getItem(oldKey);
+	const puzzle = raw && parsePuzzle(raw, image);
+	if (!raw || !puzzle) return;
+	const key = saveKey(image.id, countOf(puzzle));
+	if (localStorage.getItem(key)) return;
+	// Removed first, as there may not be room for two
+	localStorage.removeItem(oldKey);
 	try {
-		const raw = localStorage.getItem(PROGRESS_KEY_PREFIX + image.id);
+		localStorage.setItem(key, raw);
+	} catch {
+		localStorage.setItem(oldKey, raw);
+	}
+}
+
+/** What has been started and finished, of the given pictures. */
+export function readProgress(images: TSize[]): TProgressIndex {
+	try {
+		const byId = new Map(images.map((image) => [image.id, image]));
+		const keys = Object.keys(localStorage).filter((key) =>
+			key.startsWith(PROGRESS_KEY_PREFIX),
+		);
+		for (const key of keys) {
+			const image = byId.get(key.slice(PROGRESS_KEY_PREFIX.length));
+			if (image) moveOldSave(image);
+		}
+		const index = readIndex();
+		const saved = new Set(
+			Object.keys(localStorage).filter((key) =>
+				key.startsWith(PROGRESS_KEY_PREFIX),
+			),
+		);
+		let isChanged = false;
+		const started: TProgress[] = [];
+		for (const { id } of images) {
+			for (const count of PIECE_COUNTS) {
+				const name = `${id}:${count}`;
+				const key = PROGRESS_KEY_PREFIX + name;
+				if (!saved.has(key)) {
+					if (index.saves[name]) isChanged = true;
+					delete index.saves[name];
+					continue;
+				}
+				if (!index.saves[name]) {
+					const image = byId.get(id);
+					const raw = localStorage.getItem(key);
+					const puzzle = image && raw && parsePuzzle(raw, image);
+					if (!puzzle) continue;
+					addToIndex(index, id, count, puzzle, 0);
+					isChanged = true;
+				}
+				started.push({ imageId: id, count, ...index.saves[name] });
+			}
+		}
+		if (isChanged) writeIndex(index);
+		started.sort((a, b) => b.playedAt - a.playedAt);
+		return { started, finished: index.finished };
+	} catch {
+		return { started: [], finished: {} };
+	}
+}
+
+export function loadProgress(image: TSize, count: number): TPuzzle | null {
+	try {
+		moveOldSave(image);
+		const raw = localStorage.getItem(saveKey(image.id, count));
 		return raw ? parsePuzzle(raw, image) : null;
 	} catch {
 		return null;
@@ -153,21 +316,29 @@ export function loadProgress(image: {
 }
 
 /** Returns false when the browser won't store it (blocked or full storage). */
-export function saveProgress(imageId: string, puzzle: TPuzzle): boolean {
+export function saveProgress(
+	imageId: string,
+	count: number,
+	puzzle: TPuzzle,
+): boolean {
 	try {
-		localStorage.setItem(
-			PROGRESS_KEY_PREFIX + imageId,
-			serializePuzzle(puzzle),
-		);
-		return true;
+		localStorage.setItem(saveKey(imageId, count), serializePuzzle(puzzle));
 	} catch {
 		return false;
 	}
+	const index = readIndex();
+	addToIndex(index, imageId, count, puzzle, Date.now());
+	writeIndex(index);
+	return true;
 }
 
-export function clearProgress(imageId: string) {
+/** Forgets a puzzle in progress, though not that it's been finished before. */
+export function clearProgress(imageId: string, count: number) {
 	try {
-		localStorage.removeItem(PROGRESS_KEY_PREFIX + imageId);
+		localStorage.removeItem(saveKey(imageId, count));
+		const index = readIndex();
+		delete index.saves[`${imageId}:${count}`];
+		writeIndex(index);
 	} catch {
 		// storage unavailable, so there's nothing saved to clear
 	}

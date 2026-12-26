@@ -26,6 +26,7 @@ import { Route as GamesConnectFourRouteImport } from './routes/games/connect-fou
 import { Route as GamesConcentrationRouteImport } from './routes/games/concentration'
 import { Route as GamesBattleEditorRouteImport } from './routes/games/battle-editor'
 import { Route as GamesBattleRouteImport } from './routes/games/battle'
+import { Route as PuzzlePackPackIdRouteImport } from './routes/puzzle/pack.$packId'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -112,6 +113,11 @@ const GamesBattleRoute = GamesBattleRouteImport.update({
   path: '/games/battle',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PuzzlePackPackIdRoute = PuzzlePackPackIdRouteImport.update({
+  id: '/puzzle/pack/$packId',
+  path: '/puzzle/pack/$packId',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -131,6 +137,7 @@ export interface FileRoutesByFullPath {
   '/puzzle/': typeof PuzzleIndexRoute
   '/solar/': typeof SolarIndexRoute
   '/typers/': typeof TypersIndexRoute
+  '/puzzle/pack/$packId': typeof PuzzlePackPackIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -150,6 +157,7 @@ export interface FileRoutesByTo {
   '/puzzle': typeof PuzzleIndexRoute
   '/solar': typeof SolarIndexRoute
   '/typers': typeof TypersIndexRoute
+  '/puzzle/pack/$packId': typeof PuzzlePackPackIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -170,6 +178,7 @@ export interface FileRoutesById {
   '/puzzle/': typeof PuzzleIndexRoute
   '/solar/': typeof SolarIndexRoute
   '/typers/': typeof TypersIndexRoute
+  '/puzzle/pack/$packId': typeof PuzzlePackPackIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -191,6 +200,7 @@ export interface FileRouteTypes {
     | '/puzzle/'
     | '/solar/'
     | '/typers/'
+    | '/puzzle/pack/$packId'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -210,6 +220,7 @@ export interface FileRouteTypes {
     | '/puzzle'
     | '/solar'
     | '/typers'
+    | '/puzzle/pack/$packId'
   id:
     | '__root__'
     | '/'
@@ -229,6 +240,7 @@ export interface FileRouteTypes {
     | '/puzzle/'
     | '/solar/'
     | '/typers/'
+    | '/puzzle/pack/$packId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -249,6 +261,7 @@ export interface RootRouteChildren {
   PuzzleIndexRoute: typeof PuzzleIndexRoute
   SolarIndexRoute: typeof SolarIndexRoute
   TypersIndexRoute: typeof TypersIndexRoute
+  PuzzlePackPackIdRoute: typeof PuzzlePackPackIdRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -372,6 +385,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof GamesBattleRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/puzzle/pack/$packId': {
+      id: '/puzzle/pack/$packId'
+      path: '/puzzle/pack/$packId'
+      fullPath: '/puzzle/pack/$packId'
+      preLoaderRoute: typeof PuzzlePackPackIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -393,6 +413,7 @@ const rootRouteChildren: RootRouteChildren = {
   PuzzleIndexRoute: PuzzleIndexRoute,
   SolarIndexRoute: SolarIndexRoute,
   TypersIndexRoute: TypersIndexRoute,
+  PuzzlePackPackIdRoute: PuzzlePackPackIdRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
