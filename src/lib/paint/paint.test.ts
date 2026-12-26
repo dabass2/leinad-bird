@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import type { TPaintDocument } from "#/types/paint";
+import type { TPaintOp } from "#/types/paint";
 import { Autosaver } from "./autosave";
-import { createDocument, withoutClearedOps } from "./document";
+import { diffOps, patchOps, withoutClearedOps } from "./document";
 import { boundsOfLabels, labelRegions } from "./raster";
 import { clampView, fitView, toPage, zoomView } from "./view";
 
@@ -87,22 +87,30 @@ describe("documents", () => {
 	});
 });
 
+describe("diffOps", () => {
+	const [a, b, c, d] = ["a", "b", "c", "d"].map(
+		(color): TPaintOp => ({ type: "region", color, at: [0, 0] }),
+	);
+
+	it.each([
+		["painting", [a, b], [a, b, c], 1],
+		["undoing and painting on", [a, b, c], [a, d], 1],
+		["flattening old steps", [a, b, c], [b, c, d], 1],
+		["clearing", [a, b], [], 0],
+		["undoing a clear", [], [a, b], 2],
+		["nothing", [a, b], [a, b], 0],
+	])("sends only what is new after %s", (_, before, after, added) => {
+		const patch = diffOps(before, after);
+		expect(patch.add).toHaveLength(added);
+		expect(patchOps(before, patch)).toEqual(after);
+	});
+});
+
 describe("Autosaver", () => {
-	const setup = (save: () => Promise<unknown>) => {
+	const setup = (save: (final: boolean) => Promise<unknown>) => {
 		const statuses: string[] = [];
 		let busy = false;
-		const doc = createDocument({
-			kind: "numbers",
-			width: 1,
-			height: 1,
-			colors: ["#ffffff"],
-			areas: [{ number: 1, x: 0.5, y: 0.5, radius: 0.5 }],
-			lines: "",
-			runs: [0, 1],
-		});
-		const getDocument = vi.fn((_final: boolean): TPaintDocument => doc);
 		const saver = new Autosaver({
-			getDocument,
 			save,
 			isBusy: () => busy,
 			onStatus: (status) => statuses.push(status),
@@ -110,7 +118,6 @@ describe("Autosaver", () => {
 		return {
 			saver,
 			statuses,
-			getDocument,
 			setBusy: (value: boolean) => {
 				busy = value;
 			},
@@ -124,12 +131,24 @@ describe("Autosaver", () => {
 		saver.touch();
 		saver.touch();
 		setBusy(true);
-		await vi.advanceTimersByTimeAsync(3000);
+		await vi.advanceTimersByTimeAsync(4000);
 		expect(save).not.toHaveBeenCalled();
 		setBusy(false);
 		await vi.advanceTimersByTimeAsync(1000);
 		expect(save).toHaveBeenCalledTimes(1);
 		expect(statuses.at(-1)).toBe("saved");
+		vi.useRealTimers();
+	});
+
+	it("doesn't put off saving forever while changes keep coming", async () => {
+		vi.useFakeTimers();
+		const save = vi.fn(async () => {});
+		const { saver } = setup(save);
+		for (let second = 0; second < 45; second++) {
+			saver.touch();
+			await vi.advanceTimersByTimeAsync(1000);
+		}
+		expect(save).toHaveBeenCalledTimes(2);
 		vi.useRealTimers();
 	});
 
@@ -146,19 +165,21 @@ describe("Autosaver", () => {
 	});
 
 	it("follows quick saves with a complete one when put away", async () => {
-		const { saver, getDocument } = setup(async () => {});
+		const save = vi.fn(async (_final: boolean) => {});
+		const { saver } = setup(save);
 		saver.touch();
 		await saver.flush();
 		await saver.flush(true);
 		await saver.flush(true);
-		expect(getDocument.mock.calls).toEqual([[false], [true]]);
+		expect(save.mock.calls).toEqual([[false], [true]]);
 		saver.dispose();
 	});
 
 	it("reads the canvas immediately when closed with unsaved changes", () => {
-		const { saver, getDocument } = setup(async () => {});
+		const save = vi.fn(async () => {});
+		const { saver } = setup(save);
 		saver.touch();
 		saver.dispose();
-		expect(getDocument).toHaveBeenCalledTimes(1);
+		expect(save).toHaveBeenCalledTimes(1);
 	});
 });

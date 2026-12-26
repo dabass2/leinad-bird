@@ -14,11 +14,7 @@ import { Button } from "#/components/ui/button";
 import { Spinner } from "#/components/ui/spinner";
 import { usePaintPrefs } from "#/hooks/usePaintPrefs";
 import { useViewportSize } from "#/hooks/useViewportSize";
-import {
-	Autosaver,
-	type TSaveStatus,
-	waitForSaves,
-} from "#/lib/paint/autosave";
+import { Autosaver, type TSaveStatus } from "#/lib/paint/autosave";
 import { loadPainting, savePainting } from "#/lib/paint/browserPages";
 import { BRUSH_SIZE, BRUSHES } from "#/lib/paint/brushes";
 import type { TNumberProgress } from "#/lib/paint/numbers";
@@ -140,7 +136,6 @@ export function PaintWorkspace({ canvasId }: { canvasId: string }) {
 	useEffect(() => {
 		let cancelled = false;
 		const open = async () => {
-			await waitForSaves();
 			const saved = await loadPainting(canvasId);
 			if (cancelled) return;
 			if (!saved) {
@@ -172,9 +167,13 @@ export function PaintWorkspace({ canvasId }: { canvasId: string }) {
 		if (!surface || !canvas) return;
 		const autosaver = new Autosaver({
 			needsFinal: surface.thumbnailIsOld,
-			getDocument: (final) => surface.toDocument(final),
-			save: (document) => savePainting(canvasId, document),
-			isBusy: () => viewport.isDrawing || surface.isEncoding,
+			save: (final) =>
+				savePainting(
+					canvasId,
+					surface.toDocument(),
+					final ? surface.thumbnail() : undefined,
+				),
+			isBusy: () => viewport.isDrawing,
 			onStatus: setSaveStatus,
 		});
 		const viewport = new PaintViewport(canvas, surface, viewportSettings, {
@@ -206,9 +205,16 @@ export function PaintWorkspace({ canvasId }: { canvasId: string }) {
 			void autosaver.flush();
 			e.preventDefault();
 		};
+		// The mouse may be on its way to close the tab
+		const saveOnMouseLeave = () => {
+			if (!viewport.isDrawing) void autosaver.flush();
+		};
+		const root = document.documentElement;
+		root.addEventListener("mouseleave", saveOnMouseLeave);
 		document.addEventListener("visibilitychange", saveIfHidden);
 		window.addEventListener("beforeunload", warnIfUnsaved);
 		return () => {
+			root.removeEventListener("mouseleave", saveOnMouseLeave);
 			document.removeEventListener("visibilitychange", saveIfHidden);
 			window.removeEventListener("beforeunload", warnIfUnsaved);
 			// In this order: finish the stroke, save it, then free the canvases

@@ -14,13 +14,8 @@ import {
 } from "#/components/ui/alert-dialog";
 import { Button } from "#/components/ui/button";
 import { Spinner } from "#/components/ui/spinner";
-import { waitForSaves } from "#/lib/paint/autosave";
-import {
-	deletePainting,
-	listPaintings,
-	savePainting,
-} from "#/lib/paint/browserPages";
-import { createNumberPage, readPhoto } from "#/lib/paint/photo";
+import { deletePainting, listPaintings } from "#/lib/paint/browserPages";
+import { readPhoto, saveNumberPage } from "#/lib/paint/photo";
 import {
 	PUZZLE_IMAGES,
 	puzzleImageUrl,
@@ -89,8 +84,7 @@ export function PaintCanvasPicker() {
 
 	useEffect(() => {
 		let cancelled = false;
-		waitForSaves()
-			.then(listPaintings)
+		listPaintings()
 			.then((list) => !cancelled && setCanvases(list))
 			.catch((err) => {
 				console.error("Failed to list paintings", err);
@@ -123,7 +117,7 @@ export function PaintCanvasPicker() {
 
 	const start = async (art: TNumberArt) => {
 		const canvasId = crypto.randomUUID();
-		await savePainting(canvasId, await createNumberPage(art));
+		await saveNumberPage(canvasId, art);
 		navigate({ to: "/paint/$canvasId", params: { canvasId } });
 	};
 
