@@ -52,7 +52,7 @@ export function TrayEditor({
 				<DialogContent
 					className="sm:max-w-sm"
 					// Focusing the name would bring up the keyboard on touch screens
-					onOpenAutoFocus={(e) => e.preventDefault()}
+					focusSelf
 				>
 					<DialogHeader>
 						<DialogTitle>Edit tray</DialogTitle>

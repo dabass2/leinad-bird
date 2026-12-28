@@ -365,7 +365,7 @@ export function SizeDialog({
 				<DialogContent
 					showCloseButton={false}
 					// Lands on the first size otherwise, with a ring around it
-					onOpenAutoFocus={(e) => e.preventDefault()}
+					focusSelf
 					className="max-h-[calc(100dvh-1.5rem)] gap-4 overflow-y-auto overscroll-contain rounded-3xl border-0 bg-(--puzzle-surface) p-4 sm:max-w-lg md:max-w-[min(56rem,calc(100%-2rem))] md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] md:gap-7 md:p-6"
 				>
 					<Sizes key={image.id} image={image} {...props} />
