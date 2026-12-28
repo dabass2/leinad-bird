@@ -8,7 +8,7 @@ describe("sound files", () => {
 	it.each(
 		Object.keys(SOUND_CUES) as TSoundStyle[],
 	)("%s holds every sound it's meant to", (style) => {
-		const file = readFileSync(`public/puzzle/sounds/${style}.wav`);
+		const file = readFileSync(`src/assets/puzzle/sounds/${style}.wav`);
 		// Plain WAV header: bytes per second at 28, data size at 40
 		const seconds = file.readUInt32LE(40) / file.readUInt32LE(28);
 		for (const takes of Object.values(SOUND_CUES[style])) {

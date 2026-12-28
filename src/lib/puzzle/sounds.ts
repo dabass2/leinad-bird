@@ -1,6 +1,14 @@
+import playfulUrl from "#/assets/puzzle/sounds/playful.wav?url";
+import realisticUrl from "#/assets/puzzle/sounds/realistic.wav?url";
 import { SOUND_CUES, type TSoundCue, type TSoundStyle } from "./soundCues";
 
 export type TSoundSetting = TSoundStyle | "off";
+
+/** Named after their contents, as old sounds with new cues would be garbled */
+const SOUND_URLS: Record<TSoundStyle, string> = {
+	playful: playfulUrl,
+	realistic: realisticUrl,
+};
 
 const SETTING_KEY = "puzzle-sounds";
 const DEFAULT_SETTING: TSoundSetting = "playful";
@@ -218,7 +226,7 @@ export class PuzzleSounds {
 	}
 
 	private async fetchBuffer(style: TSoundStyle) {
-		const res = await fetch(`/puzzle/sounds/${style}.wav`, {
+		const res = await fetch(SOUND_URLS[style], {
 			signal: this.abort.signal,
 		});
 		if (!res.ok) throw new Error(`Sounds responded with ${res.status}`);
