@@ -16,3 +16,6 @@ test_data.ts
 .ds-sync*
 .design-sync*
 ds-bundle*
+
+# Pictures and their database, see the README
+/data
