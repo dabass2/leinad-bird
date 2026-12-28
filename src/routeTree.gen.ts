@@ -16,6 +16,7 @@ import { Route as PuzzleIndexRouteImport } from './routes/puzzle/index'
 import { Route as PaintIndexRouteImport } from './routes/paint/index'
 import { Route as GamesIndexRouteImport } from './routes/games/index'
 import { Route as DefyIndexRouteImport } from './routes/defy/index'
+import { Route as AsmrIndexRouteImport } from './routes/asmr/index'
 import { Route as PuzzleImageIdRouteImport } from './routes/puzzle/$imageId'
 import { Route as PaintCanvasIdRouteImport } from './routes/paint/$canvasId'
 import { Route as GamesTicTacToeRouteImport } from './routes/games/tic-tac-toe'
@@ -61,6 +62,11 @@ const GamesIndexRoute = GamesIndexRouteImport.update({
 const DefyIndexRoute = DefyIndexRouteImport.update({
   id: '/defy/',
   path: '/defy/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AsmrIndexRoute = AsmrIndexRouteImport.update({
+  id: '/asmr/',
+  path: '/asmr/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PuzzleImageIdRoute = PuzzleImageIdRouteImport.update({
@@ -131,6 +137,7 @@ export interface FileRoutesByFullPath {
   '/games/tic-tac-toe': typeof GamesTicTacToeRoute
   '/paint/$canvasId': typeof PaintCanvasIdRoute
   '/puzzle/$imageId': typeof PuzzleImageIdRoute
+  '/asmr/': typeof AsmrIndexRoute
   '/defy/': typeof DefyIndexRoute
   '/games/': typeof GamesIndexRoute
   '/paint/': typeof PaintIndexRoute
@@ -151,6 +158,7 @@ export interface FileRoutesByTo {
   '/games/tic-tac-toe': typeof GamesTicTacToeRoute
   '/paint/$canvasId': typeof PaintCanvasIdRoute
   '/puzzle/$imageId': typeof PuzzleImageIdRoute
+  '/asmr': typeof AsmrIndexRoute
   '/defy': typeof DefyIndexRoute
   '/games': typeof GamesIndexRoute
   '/paint': typeof PaintIndexRoute
@@ -172,6 +180,7 @@ export interface FileRoutesById {
   '/games/tic-tac-toe': typeof GamesTicTacToeRoute
   '/paint/$canvasId': typeof PaintCanvasIdRoute
   '/puzzle/$imageId': typeof PuzzleImageIdRoute
+  '/asmr/': typeof AsmrIndexRoute
   '/defy/': typeof DefyIndexRoute
   '/games/': typeof GamesIndexRoute
   '/paint/': typeof PaintIndexRoute
@@ -194,6 +203,7 @@ export interface FileRouteTypes {
     | '/games/tic-tac-toe'
     | '/paint/$canvasId'
     | '/puzzle/$imageId'
+    | '/asmr/'
     | '/defy/'
     | '/games/'
     | '/paint/'
@@ -214,6 +224,7 @@ export interface FileRouteTypes {
     | '/games/tic-tac-toe'
     | '/paint/$canvasId'
     | '/puzzle/$imageId'
+    | '/asmr'
     | '/defy'
     | '/games'
     | '/paint'
@@ -234,6 +245,7 @@ export interface FileRouteTypes {
     | '/games/tic-tac-toe'
     | '/paint/$canvasId'
     | '/puzzle/$imageId'
+    | '/asmr/'
     | '/defy/'
     | '/games/'
     | '/paint/'
@@ -255,6 +267,7 @@ export interface RootRouteChildren {
   GamesTicTacToeRoute: typeof GamesTicTacToeRoute
   PaintCanvasIdRoute: typeof PaintCanvasIdRoute
   PuzzleImageIdRoute: typeof PuzzleImageIdRoute
+  AsmrIndexRoute: typeof AsmrIndexRoute
   DefyIndexRoute: typeof DefyIndexRoute
   GamesIndexRoute: typeof GamesIndexRoute
   PaintIndexRoute: typeof PaintIndexRoute
@@ -313,6 +326,13 @@ declare module '@tanstack/react-router' {
       path: '/defy'
       fullPath: '/defy/'
       preLoaderRoute: typeof DefyIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/asmr/': {
+      id: '/asmr/'
+      path: '/asmr'
+      fullPath: '/asmr/'
+      preLoaderRoute: typeof AsmrIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/puzzle/$imageId': {
@@ -407,6 +427,7 @@ const rootRouteChildren: RootRouteChildren = {
   GamesTicTacToeRoute: GamesTicTacToeRoute,
   PaintCanvasIdRoute: PaintCanvasIdRoute,
   PuzzleImageIdRoute: PuzzleImageIdRoute,
+  AsmrIndexRoute: AsmrIndexRoute,
   DefyIndexRoute: DefyIndexRoute,
   GamesIndexRoute: GamesIndexRoute,
   PaintIndexRoute: PaintIndexRoute,

@@ -702,3 +702,112 @@ a {
 .puzzle-playing > footer {
   display: none;
 }
+
+/* ASMR soundboard: parkour blocks floating in the sky. */
+.asmr-sky {
+  --asmr-sky-top: #8fcdf7;
+  --muted: rgba(255, 255, 255, 0.75);
+  --primary: #20201d;
+  color: var(--sea-ink);
+  background: linear-gradient(var(--asmr-sky-top), #dff2fd 75%, transparent);
+}
+
+.dark .asmr-sky {
+  --asmr-sky-top: #131c3d;
+  --muted: rgba(255, 255, 255, 0.2);
+  --primary: #faedcd;
+  background: linear-gradient(var(--asmr-sky-top), #33406e 75%, transparent);
+}
+
+/* Dragging runs over the blocks, so it can't scroll the page or select text. */
+.asmr-board {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px 8px;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.asmr-block {
+  display: block;
+  padding: 0;
+  cursor: pointer;
+  border-radius: 4px;
+  transform-origin: bottom;
+  /* The steps are animated from JS */
+  transition: none;
+  filter: drop-shadow(0 12px 5px rgb(20 50 90 / 0.22));
+}
+
+.asmr-block:focus-visible {
+  outline: 3px solid var(--sea-ink);
+  outline-offset: 3px;
+}
+
+.asmr-top {
+  display: block;
+  aspect-ratio: 10 / 7;
+  overflow: hidden;
+  border-radius: 4px 4px 0 0;
+}
+
+.asmr-front {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  border-radius: 0 0 4px 4px;
+  color: white;
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.asmr-key {
+  display: none;
+}
+
+.asmr-runner {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 30px;
+  height: 45px;
+  /* The transform puts this corner at the runner's feet */
+  margin: -42px 0 0 -15px;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+@media (min-width: 640px) {
+  .asmr-board {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 18px 14px;
+  }
+
+  .asmr-front {
+    justify-content: space-between;
+    height: 34px;
+    padding: 0 10px;
+    font-size: 0.8rem;
+  }
+
+  .asmr-runner {
+    width: 40px;
+    height: 60px;
+    margin: -56px 0 0 -20px;
+  }
+}
+
+/* Key hints, only where there's likely a keyboard */
+@media (min-width: 640px) and (hover: hover) {
+  .asmr-key {
+    display: block;
+    font: inherit;
+    opacity: 0.85;
+  }
+}

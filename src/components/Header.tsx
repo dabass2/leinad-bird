@@ -58,6 +58,13 @@ export default function Header() {
 					>
 						Solar
 					</Link>
+					<Link
+						to="/asmr"
+						className="nav-link"
+						activeProps={{ className: "nav-link is-active" }}
+					>
+						ASMR
+					</Link>
 				</div>
 
 				<div className="order-2 ml-auto flex items-center sm:order-3">

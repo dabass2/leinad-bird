@@ -101,6 +101,16 @@ export const PROJECTS: Project[] = [
 		image: homeImage("anime"),
 	},
 	{
+		title: "ASMR Soundboard",
+		description:
+			"The sounds of an ASMR parkour map on a soundboard. Run across slime, snow, keycaps and 17 other blocks, all synthesized in the browser.",
+		tech: ["React", "Web Audio", "TanStack"],
+		siteUrl: "/asmr",
+		sourceUrl: REPO_URL,
+		image: homeImage("asmr"),
+		wide: true,
+	},
+	{
 		title: "Edward",
 		description:
 			"Press the button, get a picture of my cat, Edward. Made to learn React.",
@@ -116,5 +126,6 @@ export const PROJECTS: Project[] = [
 		tech: ["JavaScript", "p5.js"],
 		siteUrl: "https://leinad.dev/assort/vizu",
 		image: homeImage("vizu"),
+		wide: true,
 	},
 ];
