@@ -43,10 +43,12 @@ function formatUpdatedAt(updatedAt: number) {
 function DeleteCanvasButton({ onDelete }: { onDelete: () => void }) {
 	return (
 		<AlertDialog>
-			<AlertDialogTrigger asChild>
-				<Button size="icon" variant="ghost" aria-label="Delete painting">
-					<Trash2 />
-				</Button>
+			<AlertDialogTrigger
+				render={
+					<Button size="icon" variant="ghost" aria-label="Delete painting" />
+				}
+			>
+				<Trash2 />
 			</AlertDialogTrigger>
 			<AlertDialogContent size="sm">
 				<AlertDialogHeader>

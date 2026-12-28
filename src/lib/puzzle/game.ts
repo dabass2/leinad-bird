@@ -23,6 +23,8 @@ export interface TGroup {
 	x: number;
 	y: number;
 	pieces: number[];
+	/** Id of the tray it was put in. Merely lying under a tray doesn't count. */
+	tray?: number;
 }
 
 /** A box on the table for sorting pieces into. Gathering leaves it alone. */
@@ -257,17 +259,18 @@ function areNeighbours({ cols }: TGrid, a: TGroup, b: TGroup) {
 
 /**
  * Snaps a just-dropped group to the board and to any neighbouring pieces within
- * `tolerance`, merging as it goes. Without `canPlace` it only joins loose ones.
- * Returns whether anything connected.
+ * `tolerance`, merging as it goes. In a tray, which may cover the board, it only
+ * joins loose ones. Returns whether anything connected.
  */
 export function settleGroup(
 	puzzle: TPuzzle,
 	group: TGroup,
 	tolerance: number,
-	canPlace = true,
+	canJoin: (other: TGroup) => boolean = () => true,
 ): boolean {
 	let snapped = false;
 	for (;;) {
+		const canPlace = group.tray === undefined;
 		if (
 			canPlace &&
 			!isPlaced(group) &&
@@ -282,7 +285,8 @@ export function settleGroup(
 				other !== group &&
 				(canPlace || !isPlaced(other)) &&
 				Math.hypot(other.x - group.x, other.y - group.y) <= tolerance &&
-				areNeighbours(puzzle.grid, group, other),
+				areNeighbours(puzzle.grid, group, other) &&
+				canJoin(other),
 		);
 		if (!match) break;
 		// The dropped group moves to meet the other, unless it's on the board
@@ -290,6 +294,7 @@ export function settleGroup(
 			group.x = match.x;
 			group.y = match.y;
 		}
+		group.tray ??= match.tray;
 		group.pieces.push(...match.pieces);
 		puzzle.groups.splice(puzzle.groups.indexOf(match), 1);
 		snapped = true;
@@ -300,6 +305,7 @@ export function settleGroup(
 		group.y = 0;
 	}
 	if (isPlaced(group)) {
+		group.tray = undefined;
 		// Placed pieces go to the bottom so they never cover loose ones
 		puzzle.groups.splice(puzzle.groups.indexOf(group), 1);
 		puzzle.groups.unshift(group);

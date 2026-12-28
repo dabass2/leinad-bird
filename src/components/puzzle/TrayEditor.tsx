@@ -31,6 +31,10 @@ interface TrayEditorProps {
 const SWATCH =
 	"relative grid aspect-square cursor-pointer place-items-center rounded-full text-black ring-1 ring-black/30 has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-(--ring)";
 
+/** Takes up the rest of the row, so that all of it can be tapped */
+const SWITCH_LABEL =
+	"min-h-11 min-w-0 flex-1 cursor-pointer pr-3 whitespace-nowrap";
+
 const RAINBOW =
 	"conic-gradient(#f28b70, #f2c94c, #8fcf8a, #6fd0c0, #7cc4ee, #b9a2f0, #f2a0c4, #f28b70)";
 
@@ -50,9 +54,10 @@ export function TrayEditor({
 		<Dialog open={tray !== null} onOpenChange={(open) => !open && onClose()}>
 			{tray && (
 				<DialogContent
-					className="sm:max-w-sm"
+					// Columns that go by the space there is, never by the text in them
+					className="grid-cols-1 sm:max-w-sm"
 					// Focusing the name would bring up the keyboard on touch screens
-					onOpenAutoFocus={(e) => e.preventDefault()}
+					focusSelf
 				>
 					<DialogHeader>
 						<DialogTitle>Edit tray</DialogTitle>
@@ -61,7 +66,7 @@ export function TrayEditor({
 						</DialogDescription>
 					</DialogHeader>
 					<form
-						className="grid gap-5"
+						className="grid grid-cols-1 gap-4"
 						onSubmit={(e) => {
 							e.preventDefault();
 							onClose();
@@ -125,16 +130,20 @@ export function TrayEditor({
 								</label>
 							</div>
 						</fieldset>
-						<div className="flex items-center justify-between gap-3">
-							<Label htmlFor="tray-lined-up">Line pieces up</Label>
+						<div className="flex items-center">
+							<Label htmlFor="tray-lined-up" className={SWITCH_LABEL}>
+								Line pieces up
+							</Label>
 							<Switch
 								id="tray-lined-up"
 								checked={tray.linedUp}
 								onCheckedChange={(linedUp) => onLinedUpChange(tray.id, linedUp)}
 							/>
 						</div>
-						<div className="flex items-center justify-between gap-3">
-							<Label htmlFor="tray-wide">Double width</Label>
+						<div className="flex items-center">
+							<Label htmlFor="tray-wide" className={SWITCH_LABEL}>
+								Double width
+							</Label>
 							<Switch
 								id="tray-wide"
 								checked={tray.wide}
@@ -143,18 +152,21 @@ export function TrayEditor({
 						</div>
 						{tray.count > 0 && (
 							<p className="m-0 text-xs text-muted-foreground">
-								Removing it puts its loose pieces back in the pile.
+								Its pieces stay on the table if you remove it.
 							</p>
 						)}
 						<DialogFooter className="flex-row justify-between sm:justify-between">
 							<Button
 								type="button"
 								variant="outline"
+								className="h-11"
 								onClick={() => onRemove(tray.id)}
 							>
 								Remove tray
 							</Button>
-							<Button type="submit">Done</Button>
+							<Button type="submit" className="h-11">
+								Done
+							</Button>
 						</DialogFooter>
 					</form>
 				</DialogContent>

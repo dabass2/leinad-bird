@@ -50,10 +50,10 @@ export function TypersSettingsDialog() {
 
 	return (
 		<Dialog open={open} onOpenChange={setOpen}>
-			<DialogTrigger asChild>
-				<Button variant="ghost" size="icon-sm" aria-label="Settings">
-					<SettingsIcon />
-				</Button>
+			<DialogTrigger
+				render={<Button variant="ghost" size="icon-sm" aria-label="Settings" />}
+			>
+				<SettingsIcon />
 			</DialogTrigger>
 			<DialogContent>
 				<DialogHeader>

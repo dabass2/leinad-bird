@@ -45,6 +45,7 @@ import {
 	DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu";
 import { Spinner } from "#/components/ui/spinner";
+import { usePenTaps } from "#/hooks/usePenTaps";
 import { usePuzzleTheme } from "#/hooks/usePuzzleTheme";
 import { useTheme } from "#/hooks/useTheme";
 import { pictureUrl, type TPicture } from "#/lib/pictures/library";
@@ -186,6 +187,7 @@ export function PuzzleBoard({
 	const frameRef = useRef<HTMLSpanElement>(null);
 	const { theme } = useTheme();
 	usePuzzleTheme();
+	usePenTaps();
 	const fullscreen = useFullscreen();
 
 	useEffect(() => {
@@ -484,7 +486,13 @@ export function PuzzleBoard({
 								>
 									<Ellipsis className="size-5" aria-hidden />
 								</DropdownMenuTrigger>
-								<DropdownMenuContent align="end">
+								<DropdownMenuContent
+									align="end"
+									onCloseAutoFocus={(e) => {
+										// The dialog has the focus by now
+										if (confirmRestart) e.preventDefault();
+									}}
+								>
 									<p className="m-0 px-2 py-1.5 text-sm font-semibold tabular-nums">
 										{progress.joined.toLocaleString()} of{" "}
 										{progress.total.toLocaleString()} pieces
