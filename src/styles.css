@@ -703,23 +703,7 @@ a {
   display: none;
 }
 
-/* ASMR soundboard: parkour blocks floating in the sky. */
-.asmr-sky {
-  --asmr-sky-top: #8fcdf7;
-  --muted: rgba(255, 255, 255, 0.75);
-  --primary: #20201d;
-  color: var(--sea-ink);
-  background: linear-gradient(var(--asmr-sky-top), #dff2fd 75%, transparent);
-}
-
-.dark .asmr-sky {
-  --asmr-sky-top: #131c3d;
-  --muted: rgba(255, 255, 255, 0.2);
-  --primary: #faedcd;
-  background: linear-gradient(var(--asmr-sky-top), #33406e 75%, transparent);
-}
-
-/* Dragging runs over the blocks, so it can't scroll the page or select text. */
+/* ASMR soundboard. Dragging plays the blocks, so it can't scroll the page or select text. */
 .asmr-board {
   position: relative;
   display: grid;
@@ -737,9 +721,9 @@ a {
   cursor: pointer;
   border-radius: 4px;
   transform-origin: bottom;
-  /* The steps are animated from JS */
+  /* The presses are animated from JS */
   transition: none;
-  filter: drop-shadow(0 12px 5px rgb(20 50 90 / 0.22));
+  filter: drop-shadow(0 4px 4px var(--card-shadow));
 }
 
 .asmr-block:focus-visible {
@@ -771,18 +755,6 @@ a {
   display: none;
 }
 
-.asmr-runner {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 30px;
-  height: 45px;
-  /* The transform puts this corner at the runner's feet */
-  margin: -42px 0 0 -15px;
-  pointer-events: none;
-  visibility: hidden;
-}
-
 @media (min-width: 640px) {
   .asmr-board {
     grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -794,12 +766,6 @@ a {
     height: 34px;
     padding: 0 10px;
     font-size: 0.8rem;
-  }
-
-  .asmr-runner {
-    width: 40px;
-    height: 60px;
-    margin: -56px 0 0 -20px;
   }
 }
 

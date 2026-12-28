@@ -103,7 +103,7 @@ export const PROJECTS: Project[] = [
 	{
 		title: "ASMR Soundboard",
 		description:
-			"The sounds of an ASMR parkour map on a soundboard. Run across slime, snow, keycaps and 17 other blocks, all synthesized in the browser.",
+			"Slime, snow, keycaps and 17 other satisfying sounds to tap or drag across, all synthesized in the browser.",
 		tech: ["React", "Web Audio", "TanStack"],
 		siteUrl: "/asmr",
 		sourceUrl: REPO_URL,

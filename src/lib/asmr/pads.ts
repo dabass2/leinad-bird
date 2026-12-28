@@ -27,9 +27,9 @@ export type Pad = {
 	label: string;
 	/** Keyboard key that plays it. */
 	key: string;
-	/** Soft blocks squash when stepped on, hard ones sink. */
+	/** Soft blocks squash when pressed, hard ones sink. */
 	soft?: boolean;
-	/** Keeps its exact pitch, where the others drift a little on every step. */
+	/** Keeps its exact pitch, where the others drift a little on every press. */
 	tuned?: boolean;
 	/** The block's top, and its front, which has white text on it. */
 	top: string;
@@ -39,7 +39,7 @@ export type Pad = {
 	build: (take: Take, variant: number) => void;
 };
 
-/** Takes of each sound, so that stepping on a block twice isn't a copy. */
+/** Takes of each sound, so that pressing a block twice isn't a copy. */
 export const VARIANTS = 5;
 
 const scale = (modes: Mode[], by: number): Mode[] =>

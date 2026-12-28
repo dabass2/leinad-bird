@@ -1,8 +1,8 @@
 import { PADS, renderPad, VARIANTS } from "./pads";
 
-type Step = { index: number; pan: number };
+type Press = { index: number; pan: number };
 
-/** Plays the pads. Makes no AudioContext until the first step. */
+/** Plays the pads. Makes no AudioContext until the first press. */
 export class AsmrPlayer {
 	private context: AudioContext | null = null;
 	private input: GainNode | null = null;
@@ -10,8 +10,8 @@ export class AsmrPlayer {
 	private level = 0;
 	private buffers = new Map<string, AudioBuffer>();
 	private lastVariant = new Map<number, number>();
-	/** The latest step made before the browser let us make noise. */
-	private waiting: Step | null = null;
+	/** The latest press made before the browser let us make noise. */
+	private waiting: Press | null = null;
 
 	constructor(level: number) {
 		this.level = level;
@@ -44,9 +44,9 @@ export class AsmrPlayer {
 		if (!context || context.state === "running") return;
 		context.resume().then(
 			() => {
-				const step = this.waiting;
+				const press = this.waiting;
 				this.waiting = null;
-				if (step && context.state === "running") this.start(context, step);
+				if (press && context.state === "running") this.start(context, press);
 			},
 			// Closed because the page was left
 			() => {},
@@ -74,7 +74,7 @@ export class AsmrPlayer {
 		const volume = context.createGain();
 		volume.gain.value = this.level;
 
-		// Evens out fast runs, where a lot of sounds overlap
+		// Evens out fast drags, where a lot of sounds overlap
 		const limiter = context.createDynamicsCompressor();
 		limiter.threshold.value = -10;
 		limiter.ratio.value = 8;
@@ -97,7 +97,7 @@ export class AsmrPlayer {
 		return context;
 	}
 
-	private start(context: AudioContext, { index, pan }: Step) {
+	private start(context: AudioContext, { index, pan }: Press) {
 		if (!this.input) return;
 		// Any take but the one just heard
 		const last = this.lastVariant.get(index) ?? 0;
