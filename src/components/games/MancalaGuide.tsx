@@ -152,7 +152,11 @@ export function MancalaGuide({
 
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent className="max-h-[88vh] overflow-y-auto sm:max-w-xl">
+			<DialogContent
+				// The only button is at the end, and focusing it would scroll there
+				focusSelf
+				className="max-h-[88vh] overflow-y-auto sm:max-w-xl"
+			>
 				<DialogHeader>
 					<DialogTitle className="text-2xl font-extrabold">
 						How to play Mancala
@@ -267,9 +271,7 @@ export function MancalaGuide({
 				</div>
 
 				<DialogFooter>
-					<DialogClose asChild>
-						<Button>Let's play</Button>
-					</DialogClose>
+					<DialogClose render={<Button />}>Let's play</DialogClose>
 				</DialogFooter>
 			</DialogContent>
 		</Dialog>
