@@ -10,7 +10,7 @@ import {
 	settleGroup,
 	type TPuzzle,
 } from "./game";
-import { maxPieces, PUZZLE_IMAGES } from "./images";
+import { maxPieces, PUZZLE_IMAGES, puzzleDetailUrl } from "./images";
 import { buildShapes, flattenPiece, OUTLINE_UNITS, type TShapes } from "./mesh";
 import { levelsFor } from "./renderer";
 import {
@@ -298,6 +298,14 @@ describe("snapping", () => {
 			expect(isComplete(puzzle)).toBe(true);
 			expect(countJoined(puzzle)).toBe(12);
 		}
+	});
+});
+
+describe("puzzleDetailUrl", () => {
+	it("uses the large copy for many pieces, or always on trial", () => {
+		expect(puzzleDetailUrl("irises", 1000)).toBeNull();
+		expect(puzzleDetailUrl("irises", 2000)).toContain("irises-large");
+		expect(puzzleDetailUrl("harvesters", 100)).toContain("harvesters-large");
 	});
 });
 
