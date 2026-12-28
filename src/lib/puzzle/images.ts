@@ -30,6 +30,12 @@ const FEWER_PIECES: Record<string, number> = {
 	cypresses: NORMAL_MAX_PIECES,
 };
 
+/**
+ * Pictures that show their large copy at every piece count. A trial, to see if
+ * it looks better zoomed in and still runs well on an iPad.
+ */
+const ALWAYS_LARGE = new Set(["harvesters"]);
+
 export const maxPieces = (id: string) => FEWER_PIECES[id] ?? MAX_PIECES;
 
 const image = (
@@ -148,7 +154,7 @@ export const puzzleImageUrl = (id: string) =>
  * as it takes up five times the memory and hardly shows.
  */
 export const puzzleDetailUrl = (id: string, pieces: number) =>
-	pieces > NORMAL_MAX_PIECES
+	pieces > NORMAL_MAX_PIECES || ALWAYS_LARGE.has(id)
 		? `${import.meta.env.BASE_URL}puzzle/${id}-large.webp`
 		: null;
 

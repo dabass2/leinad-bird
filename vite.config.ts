@@ -14,7 +14,8 @@ const config = defineConfig({
 		}),
 		tsconfigPaths({ projects: ["./tsconfig.json"] }),
 		tailwindcss(),
-		tanstackStart(),
+		// In tests it bundles a second copy of React, which breaks hooks
+		!process.env.VITEST && tanstackStart(),
 		viteReact({
 			babel: {
 				plugins: ["babel-plugin-react-compiler"],

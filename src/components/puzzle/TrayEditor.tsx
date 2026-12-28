@@ -57,7 +57,7 @@ export function TrayEditor({
 					// Columns that go by the space there is, never by the text in them
 					className="grid-cols-1 sm:max-w-sm"
 					// Focusing the name would bring up the keyboard on touch screens
-					onOpenAutoFocus={(e) => e.preventDefault()}
+					focusSelf
 				>
 					<DialogHeader>
 						<DialogTitle>Edit tray</DialogTitle>
