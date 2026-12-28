@@ -1,9 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { createPuzzle } from "./game";
+import { createPuzzle, isInHeap } from "./game";
 import { SOUND_CUES, type TSoundStyle } from "./soundCues";
 import { createStreak, slideLevel } from "./sounds";
-import { isInHeap } from "./trays";
 
 describe("sound files", () => {
 	it.each(
@@ -47,6 +46,10 @@ describe("isInHeap", () => {
 		const puzzle = createPuzzle(180, { width: 1600, height: 1200 }, 1.5, 5);
 		const [group] = puzzle.groups;
 		expect(isInHeap(puzzle, group)).toBe(true);
+		// In a tray that lies over the pile
+		group.tray = 1;
+		expect(isInHeap(puzzle, group)).toBe(false);
+		group.tray = undefined;
 		group.x += 10_000;
 		expect(isInHeap(puzzle, group)).toBe(false);
 	});

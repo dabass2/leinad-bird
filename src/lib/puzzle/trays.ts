@@ -2,13 +2,14 @@ import {
 	fitTable,
 	gatherPile,
 	isPlaced,
-	pieceCenter,
+	settleGroup,
 	type TGroup,
 	type TPuzzle,
 	type TRect,
 	type TTray,
 	tableMargin,
 } from "./game";
+import type { TCamera } from "./renderer";
 import { cellSize, type TGrid } from "./shapes";
 
 export const MAX_TRAY_NAME = 24;
@@ -87,11 +88,14 @@ function groupBox(grid: TGrid, { x, y, pieces }: TGroup): TRect {
 	};
 }
 
-/**
- * The tray a group lies in, if any: the top one under its middle. Nothing else
- * records it, so what's in a tray is always what appears to be.
- */
+/** The tray a group is in, if any. It's covered by any it merely lies under. */
 export function trayOf(puzzle: TPuzzle, group: TGroup): TTray | null {
+	if (group.tray === undefined) return null;
+	return puzzle.trays.find(({ id }) => id === group.tray) ?? null;
+}
+
+/** The top tray where the middle of a group is, whether or not it's in there. */
+export function trayAt(puzzle: TPuzzle, group: TGroup): TTray | null {
 	if (!puzzle.trays.length || isPlaced(group)) return null;
 	const box = groupBox(puzzle.grid, group);
 	const x = box.x + box.width / 2;
@@ -107,23 +111,15 @@ export function trayOf(puzzle: TPuzzle, group: TGroup): TTray | null {
 	);
 }
 
-/** Whether a loose piece touches others, rather than lying on its own. */
-export function isInHeap(puzzle: TPuzzle, group: TGroup) {
-	const { grid, groups } = puzzle;
-	const { min } = cellSize(grid);
-	const spot = ({ x, y, pieces }: TGroup) => {
-		const center = pieceCenter(grid, pieces[0]);
-		return { x: center.x + x, y: center.y + y };
+/** What shows a pinned tray's place at its spot on the screen. See pins.ts. */
+export function pinCamera(tray: TTray): TCamera | null {
+	const { pin } = tray;
+	if (!pin) return null;
+	return {
+		x: pin.x - tray.x * pin.scale,
+		y: pin.y - tray.y * pin.scale,
+		scale: pin.scale,
 	};
-	const { x, y } = spot(group);
-	const tray = trayOf(puzzle, group);
-	return groups.some((other) => {
-		if (other === group || isPlaced(other)) return false;
-		const near = spot(other);
-		if (Math.hypot(near.x - x, near.y - y) >= min * 0.95) return false;
-		// A tray lies over the table, so what's under it isn't touching
-		return trayOf(puzzle, other) === tray;
-	});
 }
 
 type TContents = Map<TGroup, TTray>;
@@ -473,7 +469,7 @@ function heapOutsideTrays(
 	let heaped = heap.groups;
 	for (let tries = 0; tries < 10; tries++) {
 		const landed = heaped.filter(
-			(group) => group.pieces.length === 1 && trayOf(puzzle, group),
+			(group) => group.pieces.length === 1 && trayAt(puzzle, group),
 		);
 		if (!landed.length) break;
 		const again = { ...puzzle, groups: landed };
@@ -483,24 +479,41 @@ function heapOutsideTrays(
 	return { groups: heaped, table: heap.table };
 }
 
-/** Takes a tray away and puts its loose pieces back in the pile. */
+/**
+ * Takes a tray away and leaves its pieces where they are. Those in a pinned one
+ * go on the table right below where they were on the screen.
+ */
 export function removeTray(
 	puzzle: TPuzzle,
 	tray: TTray,
+	camera: TCamera,
 	viewAspect: number,
-	random: () => number,
 ) {
-	const contents = trayContents(puzzle);
-	const released = puzzle.groups.filter((g) => contents.get(g) === tray);
-	for (const group of released) contents.delete(group);
-	puzzle.trays = puzzle.trays.filter((t) => t !== tray);
-	// Gathering only what was in it leaves the rest of the table alone
-	const spilled = heapOutsideTrays(puzzle, released, viewAspect, random);
+	const { grid } = puzzle;
+	const released = puzzle.groups.filter((g) => trayOf(puzzle, g) === tray);
+	const pinned = pinCamera(tray);
+	puzzle.trays = puzzle.trays.filter((other) => other !== tray);
+	// The rest stay put too, rather than closing the gap
+	for (const other of puzzle.trays) other.fixed = true;
+	for (const group of released) {
+		if (pinned) {
+			const box = groupBox(grid, group);
+			const x = box.x + box.width / 2;
+			const y = box.y + box.height / 2;
+			group.x += (x * pinned.scale + pinned.x - camera.x) / camera.scale - x;
+			group.y += (y * pinned.scale + pinned.y - camera.y) / camera.scale - y;
+		}
+		// With another tray right below, they'd be lost underneath
+		const below = trayAt(puzzle, group);
+		group.tray = below?.id;
+		if (below) keepInside(grid, group, below);
+	}
+	// On top of what else is there, as they were
 	puzzle.groups = [
 		...puzzle.groups.filter((g) => !released.includes(g)),
-		...spilled.groups,
+		...released,
 	];
-	arrangeTrays(puzzle, contents, viewAspect);
+	arrangeTrays(puzzle, trayContents(puzzle), viewAspect);
 }
 
 /** Heaps loose pieces back into a pile, except for those in trays. */
@@ -597,6 +610,7 @@ export function putInTray(
 	const y = spot?.y ?? tray.y + random() * (tray.height - box.height);
 	group.x += x - box.x;
 	group.y += y - box.y;
+	group.tray = tray.id;
 	keepInside(grid, group, tray);
 }
 
@@ -638,24 +652,48 @@ export function setTrayLinedUp(puzzle: TPuzzle, tray: TTray, linedUp: boolean) {
 }
 
 /**
- * Tidies a group dropped on the rim of a tray, or just outside it, so that it
- * doesn't look like it's in when it isn't.
+ * Puts down a group that was held: in the given pinned tray, or else in the one
+ * on the table that it's over, if any. It connects to what it fits, except for
+ * pieces hidden under a tray. Returns whether it did.
  */
-export function nudgeIntoTray(puzzle: TPuzzle, group: TGroup) {
-	if (isPlaced(group)) return;
+export function dropGroup(
+	puzzle: TPuzzle,
+	group: TGroup,
+	tolerance: number,
+	pinned: TTray | null = null,
+) {
+	group.tray = (pinned ?? trayAt(puzzle, group))?.id;
+	if (pinned) keepInside(puzzle.grid, group, pinned);
+	const snapped = settleGroup(
+		puzzle,
+		group,
+		tolerance,
+		(other) =>
+			isPlaced(other) || other.tray !== undefined || !trayAt(puzzle, other),
+	);
+	if (snapped) return true;
+	const tray = trayOf(puzzle, group) ?? trayBeside(puzzle, group);
+	if (tray?.linedUp) {
+		putInTray(puzzle, group, tray);
+	} else if (tray) {
+		group.tray = tray.id;
+		keepInside(puzzle.grid, group, tray);
+	}
+	return false;
+}
+
+/** The tray whose rim a group is on or just outside of, so it looks to be in. */
+function trayBeside(puzzle: TPuzzle, group: TGroup) {
 	const { grid } = puzzle;
 	const { gap, label } = trayMetrics(grid);
 	const box = groupBox(grid, group);
 	const x = box.x + box.width / 2;
 	const y = box.y + box.height / 2;
-	const tray =
-		trayOf(puzzle, group) ??
-		puzzle.trays.find(
-			(t) =>
-				x >= t.x - gap / 2 &&
-				x <= t.x + t.width + gap / 2 &&
-				y >= t.y - label &&
-				y <= t.y + t.height + gap,
-		);
-	if (tray) keepInside(grid, group, tray);
+	return puzzle.trays.findLast(
+		(t) =>
+			x >= t.x - gap / 2 &&
+			x <= t.x + t.width + gap / 2 &&
+			y >= t.y - label &&
+			y <= t.y + t.height + gap,
+	);
 }

@@ -19,22 +19,11 @@ export const PIN_MIN = { width: 96, height: 56 };
 
 type TView = { width: number; height: number };
 
-const isParked = ({ x }: { x: number }) => x < PARKING.x / 2;
-
-/** What shows a pinned tray's place at its spot on the screen. */
-export function pinCamera(tray: TTray): TCamera | null {
-	const { pin } = tray;
-	if (!pin) return null;
-	return {
-		x: pin.x - tray.x * pin.scale,
-		y: pin.y - tray.y * pin.scale,
-		scale: pin.scale,
-	};
+/** The pinned tray a group is in. */
+export function pinnedTrayOf(puzzle: TPuzzle, group: TGroup) {
+	const tray = trayOf(puzzle, group);
+	return tray?.pin ? tray : null;
 }
-
-/** The pinned tray a group is in. Much quicker than `trayOf` for all others. */
-export const pinnedTrayOf = (puzzle: TPuzzle, group: TGroup) =>
-	isParked(group) ? trayOf(puzzle, group) : null;
 
 /** Where a pinned tray is on the screen, without its bar. */
 export function pinnedRect({ pin, width, height }: TTray): TRect | null {

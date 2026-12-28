@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createPuzzle, type TPuzzle } from "./game";
+import { createPuzzle, pieceCenter, type TGroup, type TPuzzle } from "./game";
 import {
 	addPinnedTray,
 	keepOnScreen,
@@ -9,6 +9,7 @@ import {
 	pinTray,
 	unpinTray,
 } from "./pins";
+import type { TCamera } from "./renderer";
 import { seededRandom } from "./shapes";
 import { parsePuzzle, serializePuzzle } from "./storage";
 import {
@@ -16,6 +17,7 @@ import {
 	changeTray,
 	countInTrays,
 	gatherAroundTrays,
+	pinCamera,
 	putInTray,
 	removeTray,
 	trayOf,
@@ -155,17 +157,30 @@ describe("pinned trays", () => {
 		expect(new Set(puzzle.trays.map((t) => t.y)).size).toBe(52);
 	});
 
-	it("put their pieces back on the table when removed", () => {
+	it("leave their pieces where they were on the screen when removed", () => {
 		const { puzzle, tray, held } = withTray();
 		const pieces = allPieces(puzzle);
-		const ids = held.map((g) => g.pieces[0]);
-		pinTray(puzzle, tray, CAMERA);
-		removeTray(puzzle, tray, 1.5, seededRandom(3));
+		// Shown larger than the table is
+		pinTray(puzzle, tray, { x: -700, y: -500, scale: 0.8 });
+		const onScreen = (group: TGroup, camera: TCamera | null) => {
+			const center = pieceCenter(puzzle.grid, group.pieces[0]);
+			if (!camera) throw new Error("Not pinned");
+			return [
+				(center.x + group.x) * camera.scale + camera.x,
+				(center.y + group.y) * camera.scale + camera.y,
+			];
+		};
+		const before = held.map((group) => onScreen(group, pinCamera(tray)));
+		removeTray(puzzle, tray, CAMERA, 1.5);
 		expect(allPieces(puzzle)).toEqual(pieces);
 		const { table } = puzzle;
-		for (const group of puzzle.groups) {
-			if (!ids.includes(group.pieces[0])) continue;
-			expect(group.x).toBeGreaterThan(table.x - SIZE.width);
+		for (const [i, group] of held.entries()) {
+			const [x, y] = onScreen(group, CAMERA);
+			expect(x).toBeCloseTo(before[i][0]);
+			expect(y).toBeCloseTo(before[i][1]);
+			const center = pieceCenter(puzzle.grid, group.pieces[0]);
+			expect(center.x + group.x).toBeGreaterThan(table.x);
+			expect(center.y + group.y).toBeLessThan(table.y + table.height);
 		}
 	});
 

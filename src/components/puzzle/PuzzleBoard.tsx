@@ -50,6 +50,7 @@ import {
 	DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu";
 import { Spinner } from "#/components/ui/spinner";
+import { usePenTaps } from "#/hooks/usePenTaps";
 import { usePuzzleTheme } from "#/hooks/usePuzzleTheme";
 import { useTheme } from "#/hooks/useTheme";
 import {
@@ -212,6 +213,7 @@ export function PuzzleBoard({
 	const [soundSetting, setSoundSetting] = useState(loadSoundSetting);
 	const { theme } = useTheme();
 	usePuzzleTheme();
+	usePenTaps();
 	const fullscreen = useFullscreen();
 
 	useEffect(() => {

@@ -3,11 +3,12 @@ import {
 	isComplete,
 	PIECE_COUNTS,
 	pieceTotal,
+	type TGroup,
 	type TPuzzle,
 	type TTray,
 } from "./game";
 import { gridFor } from "./shapes";
-import { isHexColor, LEGACY_TRAY_COLORS, MAX_TRAY_NAME } from "./trays";
+import { isHexColor, LEGACY_TRAY_COLORS, MAX_TRAY_NAME, trayAt } from "./trays";
 
 const PROGRESS_KEY_PREFIX = "puzzle-progress-";
 const VERSION = 1;
@@ -24,7 +25,12 @@ export function serializePuzzle(puzzle: TPuzzle): string {
 		seed,
 		grid,
 		table,
-		groups: groups.map((g) => [round(g.x), round(g.y), g.pieces]),
+		groups: groups.map((g) => {
+			const group = [round(g.x), round(g.y), g.pieces];
+			return g.tray === undefined ? group : [...group, g.tray];
+		}),
+		// Saves without this go by where the pieces lie
+		hasTrayContents: true,
 		trays: trays.map((tray) => ({
 			...tray,
 			x: round(tray.x),
@@ -88,8 +94,16 @@ export function parsePuzzle(
 	size: { width: number; height: number },
 ): TPuzzle | null {
 	try {
-		const { version, seed, grid, table, groups, trays, elapsedMs } =
-			JSON.parse(raw);
+		const {
+			version,
+			seed,
+			grid,
+			table,
+			groups,
+			trays: savedTrays,
+			hasTrayContents,
+			elapsedMs,
+		} = JSON.parse(raw);
 		const { cols, rows, width, height } = grid;
 		if (
 			version !== VERSION ||
@@ -102,15 +116,17 @@ export function parsePuzzle(
 			return null;
 		}
 
+		const trays = parseTrays(savedTrays);
 		const seen = new Set<number>();
-		const parsed = (groups as [unknown, unknown, unknown[]][]).map(
-			([x, y, pieces]) => {
+		const parsed = (groups as [unknown, unknown, unknown[], unknown][]).map(
+			([x, y, pieces, tray]): TGroup => {
 				if (!isNumber(x) || !isNumber(y) || !pieces.length) {
 					throw new Error("Bad group");
 				}
 				return {
 					x,
 					y,
+					tray: trays.find(({ id }) => id === tray)?.id,
 					pieces: pieces.map((piece) => {
 						if (
 							!isNumber(piece) ||
@@ -129,7 +145,7 @@ export function parsePuzzle(
 		);
 		if (seen.size !== cols * rows) return null;
 
-		return {
+		const puzzle: TPuzzle = {
 			seed,
 			grid: { cols, rows, width, height },
 			table: {
@@ -139,9 +155,13 @@ export function parsePuzzle(
 				height: table.height,
 			},
 			groups: parsed,
-			trays: parseTrays(trays),
+			trays,
 			elapsedMs,
 		};
+		if (!hasTrayContents) {
+			for (const group of parsed) group.tray = trayAt(puzzle, group)?.id;
+		}
+		return puzzle;
 	} catch {
 		return null;
 	}

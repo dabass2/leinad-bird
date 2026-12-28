@@ -1,9 +1,9 @@
 import {
 	isComplete,
 	isEdgePiece,
+	isInHeap,
 	isPlaced,
 	pieceCenter,
-	settleGroup,
 	type TGroup,
 	type TPuzzle,
 	type TRect,
@@ -16,7 +16,6 @@ import {
 	PIN_BAR,
 	PIN_GAP,
 	PIN_MIN,
-	pinCamera,
 	pinnedRect,
 	pinnedTrayOf,
 	pinTray,
@@ -39,14 +38,14 @@ import type { TSoundCue } from "./soundCues";
 import { FrameTimes, type TSceneStats } from "./stats";
 import {
 	changeTray,
+	dropGroup,
 	gatherAroundTrays,
-	isInHeap,
-	keepInside,
-	nudgeIntoTray,
+	pinCamera,
 	removeTray,
 	setTrayLinedUp,
 	setTrayWide,
 	type TTrayChange,
+	trayAt,
 	trayBarHeight,
 	trayMetrics,
 	trayOf,
@@ -141,7 +140,7 @@ type TGesture =
 			/** Pointer position relative to the group's offset, in world units */
 			grab: TPoint;
 			/** Where to put it back, in table units */
-			origin: TPoint;
+			origin: TPoint & Pick<TGroup, "tray">;
 			start: TPoint;
 			point: TPoint;
 			movedAt: number;
@@ -350,13 +349,14 @@ export class PuzzleScene {
 		this.requestDraw();
 	}
 
-	/** Takes a tray away; its loose pieces go back in the pile. */
+	/** Takes a tray away, and leaves its pieces and the view where they are. */
 	removeTray(id: number) {
 		const tray = this.findTray(id);
 		if (!tray) return;
 		this.cancelDrag();
-		removeTray(this.puzzle, tray, this.aspect(), seededRandom(Date.now()));
-		this.handleTraysChanged();
+		removeTray(this.puzzle, tray, this.camera, this.aspect());
+		this.events.onChange(false);
+		this.panBy(0, 0);
 	}
 
 	private findTray(id: number | null) {
@@ -601,6 +601,21 @@ export class PuzzleScene {
 		);
 	}
 
+	/**
+	 * How many trays lie at or below the top one at a point, bars included, or 0
+	 * if there's none. Goes for a pinned one's place off the table too.
+	 */
+	private trayLevelAt({ x, y }: TPoint, camera: TCamera) {
+		const { label } = trayMetrics(this.puzzle.grid);
+		const bar = trayBarHeight(label, camera.scale) / camera.scale;
+		const isIn = (tray: TTray) =>
+			x >= tray.x &&
+			x <= tray.x + tray.width &&
+			y >= tray.y - bar &&
+			y <= tray.y + tray.height;
+		return this.puzzle.trays.findLastIndex(isIn) + 1;
+	}
+
 	/** Topmost piece at a screen point, then anything within `slop` px of it. */
 	private pick(screen: TPoint, slop: number): TGroup | null {
 		const { groups, grid } = this.puzzle;
@@ -614,8 +629,15 @@ export class PuzzleScene {
 		const point = this.toWorld(screen, camera);
 		const reach = slop / camera.scale;
 
+		// Trays cover the pieces that aren't in them, or in one further up
+		const level = this.trayLevelAt(point, camera);
+		const levelOf = (group: TGroup) => {
+			const holder = trayOf(this.puzzle, group);
+			return holder ? this.puzzle.trays.indexOf(holder) + 1 : 0;
+		};
+
 		// One pass finds the few pieces nearby; outlines are slow to test by the thousand
-		const nearby: { group: TGroup; piece: number }[] = [];
+		const nearby: { group: TGroup; piece: number; level: number }[] = [];
 		for (let i = groups.length - 1; i >= 0; i--) {
 			const group = groups[i];
 			if (isPlaced(group) || this.isHidden(group)) continue;
@@ -625,16 +647,28 @@ export class PuzzleScene {
 				const center = pieceCenter(grid, piece);
 				if (Math.abs(x - center.x) > w + reach) continue;
 				if (Math.abs(y - center.y) > h + reach) continue;
-				nearby.push({ group, piece });
+				nearby.push({ group, piece, level: levelOf(group) });
 			}
 		}
-		const topAt = (x: number, y: number) =>
-			nearby.find(({ group, piece }) =>
-				this.hitCtx.isPointInPath(this.pathOf(piece), x - group.x, y - group.y),
-			)?.group ?? null;
+		nearby.sort((a, b) => b.level - a.level);
+		const topAt = (x: number, y: number) => {
+			const lowest = Math.max(level, this.trayLevelAt({ x, y }, camera));
+			const found = nearby.find(
+				({ group, piece, level }) =>
+					level >= lowest &&
+					this.hitCtx.isPointInPath(
+						this.pathOf(piece),
+						x - group.x,
+						y - group.y,
+					),
+			);
+			return found?.group ?? null;
+		};
 
 		const direct = topAt(point.x, point.y);
 		if (direct || !slop) return direct;
+		// Aimed at the bar of a tray, which is for moving it
+		if (level && point.y < this.puzzle.trays[level - 1].y) return null;
 		for (const radius of [reach / 2, reach]) {
 			for (let i = 0; i < 8; i++) {
 				const angle = (i * Math.PI) / 4;
@@ -681,6 +715,9 @@ export class PuzzleScene {
 			) {
 				return { tray, resize: false };
 			}
+			const isInside = x >= tray.x && x <= right && y >= tray.y && y <= bottom;
+			// Those below are covered
+			if (isInside) return null;
 		}
 		return null;
 	}
@@ -772,12 +809,14 @@ export class PuzzleScene {
 			touch: isTouch,
 			group,
 			grab: { x: world.x - group.x, y: world.y - group.y },
-			origin: { x: group.x, y: group.y },
+			origin: { x: group.x, y: group.y, tray: group.tray },
 			start: point,
 			point,
 			movedAt: e.timeStamp,
 			canEdgePan: false,
 		};
+		// In none until it's dropped
+		group.tray = undefined;
 		const { groups } = this.puzzle;
 		groups.splice(groups.indexOf(group), 1);
 		groups.push(group);
@@ -962,19 +1001,13 @@ export class PuzzleScene {
 			const world = this.toWorld(at, camera);
 			group.x = world.x - grab.x;
 			group.y = world.y - grab.y;
-			// All of it, so that it's always found in the tray
-			keepInside(grid, group, pinned);
 		}
 		// Zoomed out, a finger can't hit a fraction of a piece, so allow more
 		const tolerance = clamp(12 / camera.scale, min * 0.18, min * 0.35);
 		const pieces = [...group.pieces];
-		// A tray may cover the board, and what's put in it shouldn't end up beneath
-		const canPlace = !trayOf(this.puzzle, group);
-		const snapped = settleGroup(this.puzzle, group, tolerance, canPlace);
+		const snapped = dropGroup(this.puzzle, group, tolerance, pinned);
 		if (snapped) {
 			this.flashes.push({ group, pieces, startedAt: performance.now() });
-		} else {
-			nudgeIntoTray(this.puzzle, group);
 		}
 		const fit = isPlaced(group) ? "place" : "join";
 		const landed = snapped ? fit : "drop";
@@ -1075,7 +1108,7 @@ export class PuzzleScene {
 		const { label } = trayMetrics(puzzle.grid);
 		const target = held
 			? (gesture?.kind === "drag" && this.pinnedTrayAt(gesture.point)) ||
-				trayOf(puzzle, held)
+				trayAt(puzzle, held)
 			: null;
 		this.flashes = this.flashes.filter(
 			({ startedAt }) => now - startedAt < FLASH_MS,
@@ -1096,22 +1129,18 @@ export class PuzzleScene {
 			fill: this.trayFill(tray.color),
 			isTarget: tray === target || tray === changed,
 		});
-		const table = newLayer({
-			camera: this.camera,
-			hasTable: true,
-			trays: puzzle.trays
-				.filter((tray) => !tray.pin)
-				.map((tray) => ({
-					...trayLook(tray),
-					rect: tray,
-					bar: trayBarHeight(label, this.camera.scale),
-					isRaised: false,
-				})),
-		});
-		// Drawn from their own corner, as far away numbers aren't precise enough
+		const table = newLayer({ camera: this.camera, hasTable: true });
+		// Each covers what's below it, but not its own pieces
+		const laid = new Map<TTray, TRenderLayer>();
 		const pinned = new Map<TTray, TRenderLayer>();
 		for (const tray of puzzle.trays) {
-			if (!tray.pin) continue;
+			if (!tray.pin) {
+				const bar = trayBarHeight(label, this.camera.scale);
+				const look = { ...trayLook(tray), rect: tray, bar, isRaised: false };
+				laid.set(tray, newLayer({ camera: this.camera, trays: [look] }));
+				continue;
+			}
+			// Drawn from its own corner, as far away numbers aren't precise enough
 			const { width, height } = tray;
 			const rect = { x: 0, y: 0, width, height };
 			pinned.set(
@@ -1123,15 +1152,16 @@ export class PuzzleScene {
 				}),
 			);
 		}
-		// Only needed to get a held piece above pinned trays
-		const top = pinned.size && held ? newLayer({ camera: this.camera }) : table;
+		// Only needed to get a held piece above the trays
+		const top =
+			puzzle.trays.length && held ? newLayer({ camera: this.camera }) : table;
 		const placeOf = (group: TGroup) => {
 			if (group === held) return { layer: top, x: group.x, y: group.y };
-			const tray = pinnedTrayOf(puzzle, group);
+			const tray = trayOf(puzzle, group);
 			const layer = tray && pinned.get(tray);
-			return layer
-				? { layer, x: group.x - tray.x, y: group.y - tray.y }
-				: { layer: table, x: group.x, y: group.y };
+			if (layer) return { layer, x: group.x - tray.x, y: group.y - tray.y };
+			const below = (tray && laid.get(tray)) ?? table;
+			return { layer: below, x: group.x, y: group.y };
 		};
 		for (const group of puzzle.groups) {
 			if (this.isHidden(group)) continue;
@@ -1145,7 +1175,7 @@ export class PuzzleScene {
 			const alpha = clamp(1 - (now - startedAt) / FLASH_MS, 0, 1);
 			layer.flashes.push({ pieces, x, y, alpha });
 		}
-		const layers = [table, ...pinned.values()];
+		const layers = [table, ...laid.values(), ...pinned.values()];
 		if (top !== table) layers.push(top);
 		this.renderer.render(layers, { ...this.colors, dpr: this.view.dpr });
 		this.frameTimes?.add(now, performance.now() - startedAt);
