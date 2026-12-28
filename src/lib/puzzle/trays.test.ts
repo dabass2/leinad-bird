@@ -4,9 +4,10 @@ import { cellSize, seededRandom } from "./shapes";
 import { parsePuzzle, serializePuzzle } from "./storage";
 import {
 	addTray,
+	changeTray,
 	countInTrays,
+	dropGroup,
 	gatherAroundTrays,
-	nudgeIntoTray,
 	putInTray,
 	removeTray,
 	setTrayLinedUp,
@@ -18,6 +19,7 @@ import {
 const SIZE = { width: 1600, height: 1200 };
 const LANDSCAPE = 1.5;
 const PORTRAIT = 0.6;
+const CAMERA = { x: 40, y: 70, scale: 0.4 };
 
 const newPuzzle = (count = 180, aspect = LANDSCAPE) =>
 	createPuzzle(count, SIZE, aspect, 5);
@@ -179,7 +181,7 @@ describe("putting pieces in trays", () => {
 		const drop = (x: number, y: number) => {
 			group.x = x - center.x;
 			group.y = y - center.y;
-			nudgeIntoTray(puzzle, group);
+			dropGroup(puzzle, group, 0);
 			return trayOf(puzzle, group);
 		};
 		expect(drop(tray.x - 5, tray.y + 50)).toBe(tray);
@@ -239,26 +241,109 @@ describe("gathering again on the same screen", () => {
 });
 
 describe("removing a tray", () => {
-	it("puts only its own pieces back in the pile", () => {
+	it("leaves every piece where it is", () => {
 		const puzzle = newPuzzle();
 		const [first, second] = [newTray(puzzle), newTray(puzzle)];
 		putInTray(puzzle, groupOf(puzzle, 1), first);
 		putInTray(puzzle, groupOf(puzzle, 2), second);
 		const before = positions(puzzle);
-		removeTray(puzzle, first, LANDSCAPE, seededRandom(1));
+		const place = { x: second.x, y: second.y };
+		removeTray(puzzle, first, CAMERA, LANDSCAPE);
 
 		expect(puzzle.trays).toEqual([second]);
+		expect(second).toMatchObject(place);
 		expect(countInTrays(puzzle)).toEqual(new Map([[second.id, 1]]));
 		expect(trayOf(puzzle, groupOf(puzzle, 1))).toBeNull();
-		const after = positions(puzzle);
-		for (let piece = 3; piece < 180; piece++) {
-			expect(after.get(piece)).toBe(before.get(piece));
-		}
+		expect(positions(puzzle)).toEqual(before);
 		// The next one takes over the free number and color
 		expect(newTray(puzzle)).toMatchObject({
 			name: "Tray 1",
 			color: TRAY_COLORS[0].hex,
 		});
+	});
+
+	it("puts its pieces in a tray right below, if there is one", () => {
+		const puzzle = newPuzzle();
+		const [below, above] = [newTray(puzzle), newTray(puzzle)];
+		putInTray(puzzle, groupOf(puzzle, 1), above);
+		const change = changeTray(puzzle, above);
+		change.move(below.x - above.x, below.y - above.y);
+		change.finish(LANDSCAPE);
+		removeTray(puzzle, above, CAMERA, LANDSCAPE);
+		expect(trayOf(puzzle, groupOf(puzzle, 1))).toBe(below);
+	});
+});
+
+describe("moving a tray over loose pieces", () => {
+	it("leaves them there, now and when it moves on", () => {
+		const puzzle = newPuzzle();
+		const tray = newTray(puzzle);
+		putInTray(puzzle, groupOf(puzzle, 7), tray);
+		const before = positions(puzzle);
+		const middle = puzzle.groups[0].pieces[0];
+		const pile = pieceCenter(puzzle.grid, middle);
+		const group = groupOf(puzzle, middle);
+		const moves = [
+			[
+				group.x + pile.x - tray.x - tray.width / 2,
+				group.y + pile.y - tray.y - tray.height / 2,
+			],
+			[30, 40],
+		];
+		for (const [dx, dy] of moves) {
+			const change = changeTray(puzzle, tray);
+			change.move(dx, dy);
+			change.finish(LANDSCAPE);
+			expect(countInTrays(puzzle)).toEqual(new Map([[tray.id, 1]]));
+		}
+		const after = positions(puzzle);
+		expect(after.get(7)).not.toBe(before.get(7));
+		before.delete(7);
+		after.delete(7);
+		expect(after).toEqual(before);
+
+		// Still so after saving
+		const parsed = parsePuzzle(serializePuzzle(puzzle), SIZE);
+		expect(parsed && countInTrays(parsed)).toEqual(new Map([[tray.id, 1]]));
+	});
+
+	it("doesn't connect what's dropped in it to those underneath", () => {
+		const puzzle = newPuzzle();
+		const tray = newTray(puzzle);
+		const [a, b] = [groupOf(puzzle, 0), groupOf(puzzle, 1)];
+		const center = pieceCenter(puzzle.grid, 1);
+		const x = tray.x + tray.width / 2 - center.x;
+		const y = tray.y + tray.height / 2 - center.y;
+		Object.assign(a, { x, y });
+		Object.assign(b, { x, y });
+		expect(dropGroup(puzzle, b, 5)).toBe(false);
+		expect(trayOf(puzzle, b)).toBe(tray);
+		// Unless that's in the tray too
+		expect(dropGroup(puzzle, a, 5)).toBe(true);
+		expect(a.pieces).toEqual([0, 1]);
+		expect(countInTrays(puzzle).get(tray.id)).toBe(2);
+	});
+});
+
+describe("dropping pieces in a tray that lines them up", () => {
+	it("puts them side by side", () => {
+		const puzzle = newPuzzle(500);
+		const tray = newTray(puzzle);
+		tray.linedUp = true;
+		const dropped = [0, 40, 80, 120].map((piece) => {
+			const group = groupOf(puzzle, piece);
+			const center = pieceCenter(puzzle.grid, piece);
+			// All on the same spot
+			group.x = tray.x + tray.width / 2 - center.x;
+			group.y = tray.y + tray.height / 2 - center.y;
+			dropGroup(puzzle, group, 5);
+			return { x: group.x + center.x, y: group.y + center.y };
+		});
+		const { w } = cellSize(puzzle.grid);
+		for (const [i, { x, y }] of dropped.slice(1).entries()) {
+			expect(y).toBeCloseTo(dropped[0].y);
+			expect(x - dropped[i].x).toBeCloseTo(w * 1.35);
+		}
 	});
 });
 
@@ -273,6 +358,17 @@ describe("saved trays", () => {
 		const parsed = parsePuzzle(serializePuzzle(puzzle), SIZE);
 		expect(parsed?.trays[0]).toMatchObject({ name: "Sky", id: tray.id });
 		expect(parsed && countInTrays(parsed)).toEqual(new Map([[tray.id, 30]]));
+	});
+
+	it("goes by where pieces lie in saves from before", () => {
+		const puzzle = newPuzzle();
+		const tray = newTray(puzzle);
+		putInTray(puzzle, groupOf(puzzle, 3), tray);
+		const old = JSON.parse(serializePuzzle(puzzle));
+		delete old.hasTrayContents;
+		for (const group of old.groups) group.length = 3;
+		const parsed = parsePuzzle(JSON.stringify(old), SIZE);
+		expect(parsed && countInTrays(parsed)).toEqual(new Map([[tray.id, 1]]));
 	});
 
 	it("opens saves without trays, or with damaged ones", () => {

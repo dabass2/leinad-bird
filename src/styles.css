@@ -685,6 +685,19 @@ a {
   overscroll-behavior: none;
 }
 
+/* The board's own rules, for the dialogs too, as those aren't inside it. A pen
+   is never quite still, which would otherwise scroll or select text instead. */
+.puzzle-playing :is([role="dialog"], [role="alertdialog"]) {
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.puzzle-playing [role="dialog"] input {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
 .puzzle-playing > header,
 .puzzle-playing > footer {
   display: none;
