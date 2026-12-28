@@ -317,6 +317,9 @@ describe("detail", () => {
 		expect(detailUrl({ ...picture, large }, 1000)).toBeNull();
 		expect(detailUrl({ ...picture, large }, 2000)).toContain("-large");
 		expect(detailUrl({ ...picture, large: undefined }, 2000)).toBeNull();
+		expect(detailUrl({ ...picture, id: "harvesters", large }, 100)).toContain(
+			"-large",
+		);
 	});
 });
 
