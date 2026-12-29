@@ -2,17 +2,8 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
-import {
-	afterAll,
-	afterEach,
-	beforeAll,
-	describe,
-	expect,
-	it,
-	vi,
-} from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { pictureInput } from "../input";
-import { checkSameSite, isSignedIn, signIn } from "./auth.server";
 import {
 	addCollection,
 	addPack,
@@ -209,52 +200,5 @@ describe("collections", () => {
 			status: 404,
 		});
 		expect((await getPicture(pictureId)).title).toBe("Kept");
-	});
-});
-
-describe("signing in", () => {
-	afterEach(() => {
-		vi.useRealTimers();
-		vi.stubEnv("MANAGE_PASSWORD", "right");
-	});
-	const url = "http://localhost:3000/api/session";
-	const withCookie = (cookie: string) =>
-		new Request(url, { headers: { cookie: cookie.split(";")[0] } });
-
-	it("needs a password on the server", () => {
-		vi.stubEnv("MANAGE_PASSWORD", "");
-		expect(() => signIn(new Request(url), "")).toThrow();
-	});
-
-	it("lasts 30 days, or until the password changes", () => {
-		vi.useFakeTimers();
-		const cookie = signIn(new Request(url), "right");
-		expect(isSignedIn(withCookie(cookie))).toBe(true);
-		expect(isSignedIn(withCookie(cookie.replace("=1", "=2")))).toBe(false);
-		vi.stubEnv("MANAGE_PASSWORD", "changed");
-		expect(isSignedIn(withCookie(cookie))).toBe(false);
-		vi.stubEnv("MANAGE_PASSWORD", "right");
-		vi.advanceTimersByTime(31 * 24 * 60 * 60 * 1000);
-		expect(isSignedIn(withCookie(cookie))).toBe(false);
-	});
-
-	it("slows down guessing, even with the right one", () => {
-		vi.useFakeTimers();
-		const guess = (password: string) => () =>
-			signIn(new Request(url), password);
-		for (let i = 0; i < 4; i++) expect(guess("wrong")).toThrow("Wrong");
-		expect(guess("right")).toThrow("Too many");
-		vi.advanceTimersByTime(3000);
-		expect(guess("right")).not.toThrow();
-	});
-
-	it("refuses changes sent from other sites", () => {
-		const from = (headers: Record<string, string>) => () =>
-			checkSameSite({ headers: new Headers(headers) } as Request);
-		const host = "leinad.dev";
-		expect(from({ host, origin: "https://leinad.dev" })).not.toThrow();
-		expect(from({ host, origin: "https://evil.example" })).toThrow();
-		expect(from({ host, origin: "null" })).toThrow();
-		expect(from({ host, "sec-fetch-site": "cross-site" })).toThrow();
 	});
 });

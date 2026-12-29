@@ -1,16 +1,8 @@
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
-import { type Client, createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
+import { openDatabase } from "./open.server";
 import * as schema from "./schema";
 
-/** Holds the pictures and their database. Back this up and you have it all. */
-export const dataDir = () => process.env.DATA_DIR || "data";
-
-/**
- * Run once each, in order, when the server starts: the production image has no
- * drizzle-kit to do it. Add steps, and never change one that has been released.
- */
+/** Add steps, and never change one that has been released. */
 const STEPS = [
 	`CREATE TABLE pictures (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -58,20 +50,8 @@ const STEPS = [
 	);`,
 ];
 
-async function prepare(client: Client) {
-	const { rows } = await client.execute("PRAGMA user_version");
-	for (let step = Number(rows[0].user_version); step < STEPS.length; step++) {
-		await client.executeMultiple(
-			`BEGIN; ${STEPS[step]} PRAGMA user_version = ${step + 1}; COMMIT;`,
-		);
-	}
-	await client.execute("PRAGMA foreign_keys = ON");
-}
-
 async function open() {
-	mkdirSync(dataDir(), { recursive: true });
-	const client = createClient({ url: `file:${join(dataDir(), "library.db")}` });
-	await prepare(client);
+	const client = await openDatabase("library.db", STEPS);
 	// Use `batch` for changes that belong together, not `transaction`: that one
 	// moves to a new connection, which has foreign keys off.
 	return drizzle(client, { schema });

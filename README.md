@@ -21,14 +21,16 @@ To run it on your own computer:
 
 To open it on an iPad on the same Wi-Fi, start it with `npm run dev -- --host` and use the "Network" address it prints, followed by `/manage`.
 
-Everything is kept in the `data` folder, which git ignores: `library.db` and `pictures/`. It's made the first time it's needed. To start over, stop the site and delete the folder. To back up, copy it. `DATA_DIR` puts it somewhere else.
+Everything is kept in the `data` folder, which git ignores: `library.db`, `pictures/`, and `accounts.db` with passkeys and sign-ins. It's made the first time it's needed. To start over, stop the site and delete the folder. To back up, copy it. `DATA_DIR` puts it somewhere else.
 
 - Each picture is kept twice, as WebP: 640 px for lists, and full size, up to 6,000 px on the long side. The uploaded file isn't kept.
 - JPEG, PNG and WebP work, up to 150 MB each.
 - A tag goes away with the last picture that has it.
 - Signing in lasts 30 days. Changing the password signs every device out.
+- Under "Devices" on the page you can add a passkey, to sign in with your face, fingerprint or device passcode, and sign out a device you've lost. The password keeps working too. If someone else learned it, change it and also remove any passkey there you don't know.
+- A passkey only works on the site it was made for: https://leinad.dev on the server and http://localhost:3000 on your computer. Set `SITE_URL` for anywhere else. It has to be https or localhost, so an iPad on the same Wi-Fi needs the password.
 
-The pages use an API: `GET /api/collections?app=puzzle` (or `paint`) lists the collections that aren't hidden with their packs and pictures, and each picture has a `smallUrl` and `fullUrl`. The code is in `src/lib/library`, and only `server/files.server.ts` there knows where the files are.
+The pages use an API: `GET /api/collections?app=puzzle` (or `paint`) lists the collections that aren't hidden with their packs and pictures, and each picture has a `smallUrl` and `fullUrl`. Signing in uses [Better Auth](https://better-auth.com) and is in `src/lib/auth`. The rest of the code is in `src/lib/library`, and only `server/files.server.ts` there knows where the files are.
 
 # Building For Production
 

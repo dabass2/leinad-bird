@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import z from "zod";
+import { isSignedIn } from "#/lib/auth/server/auth.server";
 import { pictureInput } from "#/lib/library/input";
-import { isSignedIn } from "#/lib/library/server/auth.server";
 import {
 	anyone,
 	check,
@@ -20,7 +20,7 @@ export const Route = createFileRoute("/api/pictures/")({
 		handlers: {
 			GET: anyone(async ({ request }) => {
 				const pictures = await listPictures();
-				return isSignedIn(request)
+				return (await isSignedIn(request))
 					? pictures
 					: pictures.filter((picture) => !picture.inTrash);
 			}),
