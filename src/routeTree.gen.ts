@@ -9,6 +9,7 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
+import { Route as ManageRouteImport } from './routes/manage'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as TypersIndexRouteImport } from './routes/typers/index'
 import { Route as SolarIndexRouteImport } from './routes/solar/index'
@@ -26,8 +27,25 @@ import { Route as GamesConnectFourRouteImport } from './routes/games/connect-fou
 import { Route as GamesConcentrationRouteImport } from './routes/games/concentration'
 import { Route as GamesBattleEditorRouteImport } from './routes/games/battle-editor'
 import { Route as GamesBattleRouteImport } from './routes/games/battle'
+import { Route as ApiTagsRouteImport } from './routes/api/tags'
+import { Route as ApiSessionRouteImport } from './routes/api/session'
+import { Route as ApiPicturesIndexRouteImport } from './routes/api/pictures/index'
+import { Route as ApiPacksIndexRouteImport } from './routes/api/packs/index'
+import { Route as ApiCollectionsIndexRouteImport } from './routes/api/collections/index'
 import { Route as PuzzlePackPackIdRouteImport } from './routes/puzzle/pack.$packId'
+import { Route as ApiPacksIdRouteImport } from './routes/api/packs/$id'
+import { Route as ApiPicturesIdIndexRouteImport } from './routes/api/pictures/$id.index'
+import { Route as ApiCollectionsIdIndexRouteImport } from './routes/api/collections/$id.index'
+import { Route as ApiPicturesIdTrimRouteImport } from './routes/api/pictures/$id.trim'
+import { Route as ApiPicturesIdFileRouteImport } from './routes/api/pictures/$id.file'
+import { Route as ApiPicturesIdCopyRouteImport } from './routes/api/pictures/$id.$copy'
+import { Route as ApiCollectionsIdCopyRouteImport } from './routes/api/collections/$id.copy'
 
+const ManageRoute = ManageRouteImport.update({
+  id: '/manage',
+  path: '/manage',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
@@ -113,14 +131,77 @@ const GamesBattleRoute = GamesBattleRouteImport.update({
   path: '/games/battle',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiTagsRoute = ApiTagsRouteImport.update({
+  id: '/api/tags',
+  path: '/api/tags',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiSessionRoute = ApiSessionRouteImport.update({
+  id: '/api/session',
+  path: '/api/session',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPicturesIndexRoute = ApiPicturesIndexRouteImport.update({
+  id: '/api/pictures/',
+  path: '/api/pictures/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPacksIndexRoute = ApiPacksIndexRouteImport.update({
+  id: '/api/packs/',
+  path: '/api/packs/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiCollectionsIndexRoute = ApiCollectionsIndexRouteImport.update({
+  id: '/api/collections/',
+  path: '/api/collections/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PuzzlePackPackIdRoute = PuzzlePackPackIdRouteImport.update({
   id: '/puzzle/pack/$packId',
   path: '/puzzle/pack/$packId',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPacksIdRoute = ApiPacksIdRouteImport.update({
+  id: '/api/packs/$id',
+  path: '/api/packs/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPicturesIdIndexRoute = ApiPicturesIdIndexRouteImport.update({
+  id: '/api/pictures/$id/',
+  path: '/api/pictures/$id/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiCollectionsIdIndexRoute = ApiCollectionsIdIndexRouteImport.update({
+  id: '/api/collections/$id/',
+  path: '/api/collections/$id/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPicturesIdTrimRoute = ApiPicturesIdTrimRouteImport.update({
+  id: '/api/pictures/$id/trim',
+  path: '/api/pictures/$id/trim',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPicturesIdFileRoute = ApiPicturesIdFileRouteImport.update({
+  id: '/api/pictures/$id/file',
+  path: '/api/pictures/$id/file',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPicturesIdCopyRoute = ApiPicturesIdCopyRouteImport.update({
+  id: '/api/pictures/$id/$copy',
+  path: '/api/pictures/$id/$copy',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiCollectionsIdCopyRoute = ApiCollectionsIdCopyRouteImport.update({
+  id: '/api/collections/$id/copy',
+  path: '/api/collections/$id/copy',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/manage': typeof ManageRoute
+  '/api/session': typeof ApiSessionRoute
+  '/api/tags': typeof ApiTagsRoute
   '/games/battle': typeof GamesBattleRoute
   '/games/battle-editor': typeof GamesBattleEditorRoute
   '/games/concentration': typeof GamesConcentrationRoute
@@ -137,10 +218,23 @@ export interface FileRoutesByFullPath {
   '/puzzle/': typeof PuzzleIndexRoute
   '/solar/': typeof SolarIndexRoute
   '/typers/': typeof TypersIndexRoute
+  '/api/packs/$id': typeof ApiPacksIdRoute
   '/puzzle/pack/$packId': typeof PuzzlePackPackIdRoute
+  '/api/collections/': typeof ApiCollectionsIndexRoute
+  '/api/packs/': typeof ApiPacksIndexRoute
+  '/api/pictures/': typeof ApiPicturesIndexRoute
+  '/api/collections/$id/copy': typeof ApiCollectionsIdCopyRoute
+  '/api/pictures/$id/$copy': typeof ApiPicturesIdCopyRoute
+  '/api/pictures/$id/file': typeof ApiPicturesIdFileRoute
+  '/api/pictures/$id/trim': typeof ApiPicturesIdTrimRoute
+  '/api/collections/$id/': typeof ApiCollectionsIdIndexRoute
+  '/api/pictures/$id/': typeof ApiPicturesIdIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/manage': typeof ManageRoute
+  '/api/session': typeof ApiSessionRoute
+  '/api/tags': typeof ApiTagsRoute
   '/games/battle': typeof GamesBattleRoute
   '/games/battle-editor': typeof GamesBattleEditorRoute
   '/games/concentration': typeof GamesConcentrationRoute
@@ -157,11 +251,24 @@ export interface FileRoutesByTo {
   '/puzzle': typeof PuzzleIndexRoute
   '/solar': typeof SolarIndexRoute
   '/typers': typeof TypersIndexRoute
+  '/api/packs/$id': typeof ApiPacksIdRoute
   '/puzzle/pack/$packId': typeof PuzzlePackPackIdRoute
+  '/api/collections': typeof ApiCollectionsIndexRoute
+  '/api/packs': typeof ApiPacksIndexRoute
+  '/api/pictures': typeof ApiPicturesIndexRoute
+  '/api/collections/$id/copy': typeof ApiCollectionsIdCopyRoute
+  '/api/pictures/$id/$copy': typeof ApiPicturesIdCopyRoute
+  '/api/pictures/$id/file': typeof ApiPicturesIdFileRoute
+  '/api/pictures/$id/trim': typeof ApiPicturesIdTrimRoute
+  '/api/collections/$id': typeof ApiCollectionsIdIndexRoute
+  '/api/pictures/$id': typeof ApiPicturesIdIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/manage': typeof ManageRoute
+  '/api/session': typeof ApiSessionRoute
+  '/api/tags': typeof ApiTagsRoute
   '/games/battle': typeof GamesBattleRoute
   '/games/battle-editor': typeof GamesBattleEditorRoute
   '/games/concentration': typeof GamesConcentrationRoute
@@ -178,12 +285,25 @@ export interface FileRoutesById {
   '/puzzle/': typeof PuzzleIndexRoute
   '/solar/': typeof SolarIndexRoute
   '/typers/': typeof TypersIndexRoute
+  '/api/packs/$id': typeof ApiPacksIdRoute
   '/puzzle/pack/$packId': typeof PuzzlePackPackIdRoute
+  '/api/collections/': typeof ApiCollectionsIndexRoute
+  '/api/packs/': typeof ApiPacksIndexRoute
+  '/api/pictures/': typeof ApiPicturesIndexRoute
+  '/api/collections/$id/copy': typeof ApiCollectionsIdCopyRoute
+  '/api/pictures/$id/$copy': typeof ApiPicturesIdCopyRoute
+  '/api/pictures/$id/file': typeof ApiPicturesIdFileRoute
+  '/api/pictures/$id/trim': typeof ApiPicturesIdTrimRoute
+  '/api/collections/$id/': typeof ApiCollectionsIdIndexRoute
+  '/api/pictures/$id/': typeof ApiPicturesIdIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/manage'
+    | '/api/session'
+    | '/api/tags'
     | '/games/battle'
     | '/games/battle-editor'
     | '/games/concentration'
@@ -200,10 +320,23 @@ export interface FileRouteTypes {
     | '/puzzle/'
     | '/solar/'
     | '/typers/'
+    | '/api/packs/$id'
     | '/puzzle/pack/$packId'
+    | '/api/collections/'
+    | '/api/packs/'
+    | '/api/pictures/'
+    | '/api/collections/$id/copy'
+    | '/api/pictures/$id/$copy'
+    | '/api/pictures/$id/file'
+    | '/api/pictures/$id/trim'
+    | '/api/collections/$id/'
+    | '/api/pictures/$id/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/manage'
+    | '/api/session'
+    | '/api/tags'
     | '/games/battle'
     | '/games/battle-editor'
     | '/games/concentration'
@@ -220,10 +353,23 @@ export interface FileRouteTypes {
     | '/puzzle'
     | '/solar'
     | '/typers'
+    | '/api/packs/$id'
     | '/puzzle/pack/$packId'
+    | '/api/collections'
+    | '/api/packs'
+    | '/api/pictures'
+    | '/api/collections/$id/copy'
+    | '/api/pictures/$id/$copy'
+    | '/api/pictures/$id/file'
+    | '/api/pictures/$id/trim'
+    | '/api/collections/$id'
+    | '/api/pictures/$id'
   id:
     | '__root__'
     | '/'
+    | '/manage'
+    | '/api/session'
+    | '/api/tags'
     | '/games/battle'
     | '/games/battle-editor'
     | '/games/concentration'
@@ -240,11 +386,24 @@ export interface FileRouteTypes {
     | '/puzzle/'
     | '/solar/'
     | '/typers/'
+    | '/api/packs/$id'
     | '/puzzle/pack/$packId'
+    | '/api/collections/'
+    | '/api/packs/'
+    | '/api/pictures/'
+    | '/api/collections/$id/copy'
+    | '/api/pictures/$id/$copy'
+    | '/api/pictures/$id/file'
+    | '/api/pictures/$id/trim'
+    | '/api/collections/$id/'
+    | '/api/pictures/$id/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  ManageRoute: typeof ManageRoute
+  ApiSessionRoute: typeof ApiSessionRoute
+  ApiTagsRoute: typeof ApiTagsRoute
   GamesBattleRoute: typeof GamesBattleRoute
   GamesBattleEditorRoute: typeof GamesBattleEditorRoute
   GamesConcentrationRoute: typeof GamesConcentrationRoute
@@ -261,11 +420,28 @@ export interface RootRouteChildren {
   PuzzleIndexRoute: typeof PuzzleIndexRoute
   SolarIndexRoute: typeof SolarIndexRoute
   TypersIndexRoute: typeof TypersIndexRoute
+  ApiPacksIdRoute: typeof ApiPacksIdRoute
   PuzzlePackPackIdRoute: typeof PuzzlePackPackIdRoute
+  ApiCollectionsIndexRoute: typeof ApiCollectionsIndexRoute
+  ApiPacksIndexRoute: typeof ApiPacksIndexRoute
+  ApiPicturesIndexRoute: typeof ApiPicturesIndexRoute
+  ApiCollectionsIdCopyRoute: typeof ApiCollectionsIdCopyRoute
+  ApiPicturesIdCopyRoute: typeof ApiPicturesIdCopyRoute
+  ApiPicturesIdFileRoute: typeof ApiPicturesIdFileRoute
+  ApiPicturesIdTrimRoute: typeof ApiPicturesIdTrimRoute
+  ApiCollectionsIdIndexRoute: typeof ApiCollectionsIdIndexRoute
+  ApiPicturesIdIndexRoute: typeof ApiPicturesIdIndexRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/manage': {
+      id: '/manage'
+      path: '/manage'
+      fullPath: '/manage'
+      preLoaderRoute: typeof ManageRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/': {
       id: '/'
       path: '/'
@@ -385,6 +561,41 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof GamesBattleRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/tags': {
+      id: '/api/tags'
+      path: '/api/tags'
+      fullPath: '/api/tags'
+      preLoaderRoute: typeof ApiTagsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/session': {
+      id: '/api/session'
+      path: '/api/session'
+      fullPath: '/api/session'
+      preLoaderRoute: typeof ApiSessionRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/pictures/': {
+      id: '/api/pictures/'
+      path: '/api/pictures'
+      fullPath: '/api/pictures/'
+      preLoaderRoute: typeof ApiPicturesIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/packs/': {
+      id: '/api/packs/'
+      path: '/api/packs'
+      fullPath: '/api/packs/'
+      preLoaderRoute: typeof ApiPacksIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/collections/': {
+      id: '/api/collections/'
+      path: '/api/collections'
+      fullPath: '/api/collections/'
+      preLoaderRoute: typeof ApiCollectionsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/puzzle/pack/$packId': {
       id: '/puzzle/pack/$packId'
       path: '/puzzle/pack/$packId'
@@ -392,11 +603,63 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PuzzlePackPackIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/packs/$id': {
+      id: '/api/packs/$id'
+      path: '/api/packs/$id'
+      fullPath: '/api/packs/$id'
+      preLoaderRoute: typeof ApiPacksIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/pictures/$id/': {
+      id: '/api/pictures/$id/'
+      path: '/api/pictures/$id'
+      fullPath: '/api/pictures/$id/'
+      preLoaderRoute: typeof ApiPicturesIdIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/collections/$id/': {
+      id: '/api/collections/$id/'
+      path: '/api/collections/$id'
+      fullPath: '/api/collections/$id/'
+      preLoaderRoute: typeof ApiCollectionsIdIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/pictures/$id/trim': {
+      id: '/api/pictures/$id/trim'
+      path: '/api/pictures/$id/trim'
+      fullPath: '/api/pictures/$id/trim'
+      preLoaderRoute: typeof ApiPicturesIdTrimRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/pictures/$id/file': {
+      id: '/api/pictures/$id/file'
+      path: '/api/pictures/$id/file'
+      fullPath: '/api/pictures/$id/file'
+      preLoaderRoute: typeof ApiPicturesIdFileRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/pictures/$id/$copy': {
+      id: '/api/pictures/$id/$copy'
+      path: '/api/pictures/$id/$copy'
+      fullPath: '/api/pictures/$id/$copy'
+      preLoaderRoute: typeof ApiPicturesIdCopyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/collections/$id/copy': {
+      id: '/api/collections/$id/copy'
+      path: '/api/collections/$id/copy'
+      fullPath: '/api/collections/$id/copy'
+      preLoaderRoute: typeof ApiCollectionsIdCopyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  ManageRoute: ManageRoute,
+  ApiSessionRoute: ApiSessionRoute,
+  ApiTagsRoute: ApiTagsRoute,
   GamesBattleRoute: GamesBattleRoute,
   GamesBattleEditorRoute: GamesBattleEditorRoute,
   GamesConcentrationRoute: GamesConcentrationRoute,
@@ -413,7 +676,17 @@ const rootRouteChildren: RootRouteChildren = {
   PuzzleIndexRoute: PuzzleIndexRoute,
   SolarIndexRoute: SolarIndexRoute,
   TypersIndexRoute: TypersIndexRoute,
+  ApiPacksIdRoute: ApiPacksIdRoute,
   PuzzlePackPackIdRoute: PuzzlePackPackIdRoute,
+  ApiCollectionsIndexRoute: ApiCollectionsIndexRoute,
+  ApiPacksIndexRoute: ApiPacksIndexRoute,
+  ApiPicturesIndexRoute: ApiPicturesIndexRoute,
+  ApiCollectionsIdCopyRoute: ApiCollectionsIdCopyRoute,
+  ApiPicturesIdCopyRoute: ApiPicturesIdCopyRoute,
+  ApiPicturesIdFileRoute: ApiPicturesIdFileRoute,
+  ApiPicturesIdTrimRoute: ApiPicturesIdTrimRoute,
+  ApiCollectionsIdIndexRoute: ApiCollectionsIdIndexRoute,
+  ApiPicturesIdIndexRoute: ApiPicturesIdIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
