@@ -155,6 +155,11 @@ export class Coverage {
 		this.live?.renderer.add(x, y, pressure);
 	}
 
+	/** Starts the stroke in progress over with other points. */
+	redrawStroke(points: number[]) {
+		this.live?.renderer.redraw(points);
+	}
+
 	/** Adds the stroke in progress to the paint. */
 	endStroke() {
 		const { live } = this;
