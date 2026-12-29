@@ -36,6 +36,9 @@ import {
 	trimPicture,
 } from "./pictures.server";
 
+// Tested by itself, in starter.test.ts
+vi.mock("./starter.server", () => ({ addStarterPictures: async () => {} }));
+
 const folder = mkdtempSync(join(tmpdir(), "library-"));
 beforeAll(() => vi.stubEnv("DATA_DIR", folder));
 afterAll(() => {
@@ -126,6 +129,16 @@ describe("pictures", () => {
 		expect((await swapFile(id, other, true)).width).toBe(500);
 		const better = await swapFile(id, await jpeg(1000, 1000), false);
 		expect(better.width).toBe(1000);
+	});
+
+	it("keeps what progress is saved under, unless the shape changes", async () => {
+		const { id, puzzle } = await add("Played");
+		expect(puzzle).toMatchObject({ width: 1600, height: 1200 });
+		const better = await swapFile(id, await jpeg(1201, 900), false);
+		expect(better.puzzle).toEqual(puzzle);
+		const other = await swapFile(id, await jpeg(500, 1000), true);
+		expect(other.puzzle).toMatchObject({ width: 800, height: 1600 });
+		expect(other.puzzle.id).not.toBe(puzzle.id);
 	});
 
 	it("deletes for good only from the trash, files included", async () => {

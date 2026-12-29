@@ -110,11 +110,19 @@ export const tagsQuery = queryOptions({
 	queryKey: [LIBRARY, "tags"],
 	queryFn: () => request<TTag[]>("GET", "tags"),
 });
+/** For the owner, with the hidden ones. */
 export const collectionsQuery = (app: TLibraryApp) =>
 	queryOptions({
 		queryKey: [LIBRARY, "collections", app],
 		queryFn: () =>
 			request<TCollection[]>("GET", `collections?app=${app}&hidden`),
+	});
+
+/** Only what visitors get to see. */
+export const shownCollectionsQuery = (app: TLibraryApp) =>
+	queryOptions({
+		queryKey: [LIBRARY, "shown", app],
+		queryFn: () => request<TCollection[]>("GET", `collections?app=${app}`),
 	});
 
 /**

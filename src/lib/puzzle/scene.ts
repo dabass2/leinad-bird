@@ -120,9 +120,6 @@ const ZOOMED_IN = 1.15;
 /** How far to zoom in when jumping to a spot from the whole table */
 const JUMP_ZOOM = 2.5;
 
-/** Wait this long after opening before loading the detailed picture */
-const DETAIL_DELAY_MS = 150;
-
 type TPoint = { x: number; y: number };
 type TGesture =
 	| {
@@ -166,7 +163,6 @@ export class PuzzleScene {
 	private readonly cuts: TCuts;
 	/** Outlines for hit testing, made as they're needed */
 	private readonly paths = new Map<number, Path2D>();
-	private detailTimer: ReturnType<typeof setTimeout>;
 	private flashes: { group: TGroup; pieces: number[]; startedAt: number }[] =
 		[];
 	private readonly pointers = new Map<number, TPoint>();
@@ -202,7 +198,6 @@ export class PuzzleScene {
 		private readonly canvas: HTMLCanvasElement,
 		image: HTMLImageElement,
 		shapes: TShapes[],
-		detailUrl: string | null,
 		private readonly puzzle: TPuzzle,
 		private readonly events: TSceneEvents,
 	) {
@@ -216,9 +211,6 @@ export class PuzzleScene {
 		this.renderer = new PuzzleRenderer(canvas, this.cuts, shapes, image, () =>
 			this.requestDraw(),
 		);
-		this.detailTimer = setTimeout(() => {
-			if (detailUrl) this.loadDetail(detailUrl);
-		}, DETAIL_DELAY_MS);
 
 		const { signal } = this.abort;
 		const active = { signal, passive: false };
@@ -245,7 +237,6 @@ export class PuzzleScene {
 		this.abort.abort();
 		this.resizeObserver.disconnect();
 		cancelAnimationFrame(this.frame);
-		clearTimeout(this.detailTimer);
 		this.renderer.dispose();
 		this.frame = 0;
 	}
@@ -1033,19 +1024,6 @@ export class PuzzleScene {
 			this.edgePan();
 			this.draw(now);
 		});
-	}
-
-	/** Swaps in the detailed picture. Until it arrives the normal one is used. */
-	private async loadDetail(url: string) {
-		try {
-			const image = new Image();
-			image.src = url;
-			await image.decode();
-			await this.renderer.setPicture(image);
-			this.requestDraw();
-		} catch (err) {
-			console.error("Failed to load the detailed picture", err);
-		}
 	}
 
 	private trayColor(hex: string): TColor {

@@ -16,6 +16,7 @@ const picture = (id: number, values: Partial<TPicture>): TPicture => ({
 	tags: [],
 	bytes: 1,
 	inTrash: false,
+	puzzle: { id: `p${id}`, width: 1600, height: 1600 },
 	smallUrl: "",
 	fullUrl: "",
 	...values,

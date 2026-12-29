@@ -10,7 +10,6 @@ import {
 	settleGroup,
 	type TPuzzle,
 } from "./game";
-import { maxPieces, PUZZLE_IMAGES, puzzleDetailUrl } from "./images";
 import { buildShapes, flattenPiece, OUTLINE_UNITS, type TShapes } from "./mesh";
 import { levelsFor } from "./renderer";
 import {
@@ -43,9 +42,17 @@ function outline(cuts: ReturnType<typeof cutPieces>, piece: number) {
 	return points;
 }
 
+/** From wide to tall */
+const IMAGES = [
+	{ width: 1600, height: 872 },
+	{ width: 1600, height: 1179 },
+	{ width: 1600, height: 1266 },
+	{ width: 1093, height: 1600 },
+];
+
 describe("cutting", () => {
 	it("makes the requested number of roughly square pieces", () => {
-		for (const image of PUZZLE_IMAGES) {
+		for (const image of IMAGES) {
 			for (const count of PIECE_COUNTS) {
 				const grid = gridFor(count, image.width, image.height);
 				const { w, h } = cellSize(grid);
@@ -181,7 +188,7 @@ describe("shapes", () => {
 
 describe("layout", () => {
 	it("starts as an overlapping pile on the table, clear of the board", () => {
-		for (const image of PUZZLE_IMAGES) {
+		for (const image of IMAGES) {
 			for (const aspect of [0.46, 1, 2.2]) {
 				for (const count of PIECE_COUNTS) {
 					const puzzle = createPuzzle(count, image, aspect, 5);
@@ -301,20 +308,16 @@ describe("snapping", () => {
 	});
 });
 
-describe("puzzleDetailUrl", () => {
-	it("uses the large copy for many pieces, or always on trial", () => {
-		expect(puzzleDetailUrl("irises", 1000)).toBeNull();
-		expect(puzzleDetailUrl("irises", 2000)).toContain("irises-large");
-		expect(puzzleDetailUrl("harvesters", 100)).toContain("harvesters-large");
-	});
-});
-
 describe("saved progress", () => {
 	it("leaves room for the biggest puzzle of every painting", () => {
-		const size = PUZZLE_IMAGES.reduce((sum, image) => {
-			const puzzle = createPuzzle(maxPieces(image.id), image, 1.3, 5);
-			return sum + serializePuzzle(puzzle).length;
-		}, 0);
+		// With as many pictures as there were at first, 9 of them large
+		const size = IMAGES.flatMap((image) => [image, image, image]).reduce(
+			(sum, image, index) => {
+				const puzzle = createPuzzle(index < 9 ? 5000 : 1000, image, 1.3, 5);
+				return sum + serializePuzzle(puzzle).length;
+			},
+			0,
+		);
 		// Browsers allow 5 MiB per site, and some count two bytes per character
 		expect(size * 2).toBeLessThan(5 * 2 ** 20);
 	});

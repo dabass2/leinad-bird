@@ -1,6 +1,6 @@
 import { Minus, Plus } from "lucide-react";
 import { type PointerEvent, useEffect, useRef, useState } from "react";
-import { puzzleImageUrl, type TPuzzleImage } from "#/lib/puzzle/images";
+import type { TPuzzleImage } from "#/lib/puzzle/library";
 import { movePicture, WHOLE_PICTURE } from "#/lib/puzzle/pictureZoom";
 
 const BUTTON_STEP = 1.6;
@@ -9,8 +9,6 @@ const DOUBLE_TAP_MS = 350;
 /** How far a finger may wander and still count as tapping */
 const TAP_SLOP_PX = 12;
 const MAX_ZOOM = 6;
-/** From here on the regular image looks soft on a sharp screen */
-const DETAIL_ZOOM = 2;
 const CENTER = { x: 0.5, y: 0.5 };
 
 interface TPoint {
@@ -33,13 +31,7 @@ function gestureShape(pointers: Map<number, TPoint>) {
  * The finished picture up close: pinch, scroll, double-tap or use the buttons
  * to zoom, and drag to look around. The board behind it doesn't move.
  */
-export function PictureViewer({
-	image,
-	detailUrl,
-}: {
-	image: TPuzzleImage;
-	detailUrl: string | null;
-}) {
+export function PictureViewer({ image }: { image: TPuzzleImage }) {
 	const areaRef = useRef<HTMLDivElement>(null);
 	const pictureRef = useRef<HTMLDivElement>(null);
 	const viewRef = useRef(WHOLE_PICTURE);
@@ -48,7 +40,6 @@ export function PictureViewer({
 	const pressRef = useRef<TPoint | null>(null);
 	const lastTapRef = useRef<(TPoint & { at: number }) | null>(null);
 	const [limits, setLimits] = useState({ atMin: true, atMax: false });
-	const [wantsDetail, setWantsDetail] = useState(false);
 
 	// Changes with every pointer event, so the picture is moved without React
 	const move = (from: TPoint, to: TPoint, factor: number) => {
@@ -62,7 +53,6 @@ export function PictureViewer({
 		setLimits((old) =>
 			old.atMin === atMin && old.atMax === atMax ? old : { atMin, atMax },
 		);
-		if (view.zoom >= DETAIL_ZOOM) setWantsDetail(true);
 	};
 
 	const toShare = ({ x, y }: TPoint): TPoint => {
@@ -157,22 +147,14 @@ export function PictureViewer({
 					ref={pictureRef}
 					className="relative h-full w-full origin-top-left"
 				>
-					{/* Both cover the thumbnail below, which shows until they've loaded */}
+					{/* Covers the small copy below, which shows until this has loaded */}
 					<img
-						src={puzzleImageUrl(image.id)}
+						src={image.fullUrl}
 						alt=""
+						decoding="async"
 						draggable={false}
 						className="absolute inset-0 h-full w-full"
 					/>
-					{wantsDetail && detailUrl && (
-						<img
-							src={detailUrl}
-							alt=""
-							decoding="async"
-							draggable={false}
-							className="absolute inset-0 h-full w-full"
-						/>
-					)}
 				</div>
 			</div>
 			<div className="absolute right-0 bottom-0 flex">

@@ -1,17 +1,16 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { type Client, createClient } from "@libsql/client";
-import { drizzle } from "drizzle-orm/libsql";
+import { drizzle, type LibSQLDatabase } from "drizzle-orm/libsql";
+import { dataDir } from "./dataDir.server";
 import * as schema from "./schema";
-
-/** Holds the pictures and their database. Back this up and you have it all. */
-export const dataDir = () => process.env.DATA_DIR || "data";
+import { addStarterPictures } from "./starter.server";
 
 /**
  * Run once each, in order, when the server starts: the production image has no
  * drizzle-kit to do it. Add steps, and never change one that has been released.
  */
-const STEPS = [
+export const STEPS = [
 	`CREATE TABLE pictures (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		title TEXT NOT NULL,
@@ -56,6 +55,14 @@ const STEPS = [
 		position INTEGER NOT NULL,
 		PRIMARY KEY (pack_id, picture_id)
 	);`,
+	`ALTER TABLE pictures ADD COLUMN puzzle_id TEXT NOT NULL DEFAULT '';
+	ALTER TABLE pictures ADD COLUMN puzzle_width INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE pictures ADD COLUMN puzzle_height INTEGER NOT NULL DEFAULT 0;
+	UPDATE pictures SET
+		puzzle_id = 'p' || lower(hex(randomblob(6))),
+		puzzle_width = max(1, round(width * 1600.0 / max(width, height))),
+		puzzle_height = max(1, round(height * 1600.0 / max(width, height)));
+	CREATE TABLE done (name TEXT PRIMARY KEY);`,
 ];
 
 async function prepare(client: Client) {
@@ -68,13 +75,22 @@ async function prepare(client: Client) {
 	await client.execute("PRAGMA foreign_keys = ON");
 }
 
-async function open() {
+export type TLibraryDb = LibSQLDatabase<typeof schema>;
+
+async function open(): Promise<TLibraryDb> {
 	mkdirSync(dataDir(), { recursive: true });
 	const client = createClient({ url: `file:${join(dataDir(), "library.db")}` });
 	await prepare(client);
 	// Use `batch` for changes that belong together, not `transaction`: that one
 	// moves to a new connection, which has foreign keys off.
-	return drizzle(client, { schema });
+	const db = drizzle(client, { schema });
+	try {
+		await addStarterPictures(db);
+	} catch (err) {
+		// The library works without them, and the next start tries again
+		console.error("Couldn't add the starter pictures", err);
+	}
+	return db;
 }
 
 let opened: ReturnType<typeof open> | undefined;

@@ -34,13 +34,7 @@ import {
 	PIECE_COUNTS,
 	type TPuzzle,
 } from "#/lib/puzzle/game";
-import {
-	maxPieces,
-	metUrl,
-	puzzleImageUrl,
-	puzzleThumbUrl,
-	type TPuzzleImage,
-} from "#/lib/puzzle/images";
+import { nameWithArtist, type TPuzzleImage } from "#/lib/puzzle/library";
 import {
 	clearProgress,
 	loadProgress,
@@ -91,10 +85,11 @@ function CutPicture({
 				}}
 			>
 				<img
-					src={puzzleImageUrl(image.id)}
-					alt={`${image.title} by ${image.artist}`}
+					src={image.fullUrl}
+					alt={nameWithArtist(image)}
 					// The small copy is already loaded, so there's no blank while this loads
-					style={{ backgroundImage: `url(${puzzleThumbUrl(image.id)})` }}
+					style={{ backgroundImage: `url(${image.smallUrl})` }}
+					decoding="async"
 					className="block h-full w-full bg-cover"
 				/>
 				<canvas
@@ -132,7 +127,9 @@ function SizeChoice({
 	onChange: (count: number) => void;
 }) {
 	const stateOf = (count: number) => sizes.find((size) => size.count === count);
-	const available = PIECE_COUNTS.filter((count) => count <= limit);
+	const available = PIECE_COUNTS.filter(
+		(count) => count <= limit || stateOf(count),
+	);
 	const shown = available.filter(
 		(count) =>
 			MAIN_PIECE_COUNTS.includes(count) || count === value || stateOf(count),
@@ -220,6 +217,31 @@ function StartOver({ count, onClear }: { count: number; onClear: () => void }) {
 	);
 }
 
+/** Who made the picture and when, and where it's from. */
+function Origin({ image }: { image: TPuzzleImage }) {
+	const { artist, date, credit, link } = image;
+	const maker = [artist, date].filter(Boolean).join(", ");
+	if (!maker && !credit && !link) return null;
+	const source = credit || "Where it's from";
+	return (
+		<DialogDescription className="mt-2 text-[0.9375rem]">
+			{maker && <span className="block">{maker}</span>}
+			{link ? (
+				<a
+					href={link}
+					target="_blank"
+					rel="noreferrer"
+					className="text-sm text-muted-foreground!"
+				>
+					{source}
+				</a>
+			) : (
+				<span className="text-sm">{credit}</span>
+			)}
+		</DialogDescription>
+	);
+}
+
 const START =
 	"h-14 w-full rounded-full text-[1.0625rem] font-extrabold text-(--primary-foreground)! no-underline hover:brightness-105";
 
@@ -230,7 +252,7 @@ function Sizes({
 	onProgressChange,
 }: {
 	image: TPuzzleImage;
-	packId: string;
+	packId: number;
 	progress: TProgressIndex;
 	onProgressChange: () => void;
 }) {
@@ -239,7 +261,9 @@ function Sizes({
 	const unfinished = sizes
 		.filter((size) => size.progress && !size.progress.isDone)
 		.sort((a, b) => b.playedAt - a.playedAt)[0];
-	const [pieces, setPieces] = useState(unfinished?.count ?? FIRST_CHOICE);
+	const [pieces, setPieces] = useState(
+		unfinished?.count ?? Math.min(FIRST_CHOICE, image.maxPieces),
+	);
 	const state = sizes.find(({ count }) => count === pieces);
 	const isStarted = state?.progress !== undefined;
 	const saved = useMemo(
@@ -263,16 +287,7 @@ function Sizes({
 						<DialogTitle className="mt-1 text-2xl leading-[1.12] font-extrabold tracking-tight text-balance md:text-[1.75rem]">
 							{image.title}
 						</DialogTitle>
-						<DialogDescription className="mt-2 text-[0.9375rem]">
-							<a
-								href={metUrl(image)}
-								target="_blank"
-								rel="noreferrer"
-								className="text-muted-foreground! no-underline hover:underline"
-							>
-								{image.artist}, {image.date}
-							</a>
-						</DialogDescription>
+						<Origin image={image} />
 					</div>
 					<DialogClose aria-label="Close" className={ROUND}>
 						<X className="size-5" aria-hidden />
@@ -282,7 +297,7 @@ function Sizes({
 					<legend className="sr-only">Number of pieces</legend>
 					<SizeChoice
 						value={pieces}
-						limit={maxPieces(image.id)}
+						limit={image.maxPieces}
 						sizes={sizes}
 						onChange={setPieces}
 					/>
@@ -351,7 +366,7 @@ export function SizeDialog({
 }: {
 	/** Closed when there's none */
 	image: TPuzzleImage | undefined;
-	packId: string;
+	packId: number;
 	progress: TProgressIndex;
 	onProgressChange: () => void;
 	onClose: () => void;

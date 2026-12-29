@@ -310,7 +310,7 @@ export class PuzzleRenderer {
 		private readonly cuts: TCuts,
 		/** One per level in `levelsFor`. Kept, like the picture, in case the context is lost */
 		private readonly shapes: TShapes[],
-		private picture: HTMLImageElement,
+		private readonly picture: HTMLImageElement,
 		onRestored: () => void,
 	) {
 		const gl = canvas.getContext("webgl2", {
@@ -348,18 +348,6 @@ export class PuzzleRenderer {
 		);
 	}
 
-	/** Swaps in another copy of the picture, decoding it off the main thread. */
-	async setPicture(image: HTMLImageElement) {
-		const limit = this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE);
-		if (image.naturalWidth > limit || image.naturalHeight > limit) return;
-		const bitmap = await createImageBitmap(image).catch(() => null);
-		if (!this.abort.signal.aborted) {
-			this.picture = image;
-			this.uploadPicture(bitmap ?? image);
-		}
-		bitmap?.close();
-	}
-
 	/** Turns timing the GPU on or off. */
 	setMeasuring(isMeasuring: boolean) {
 		this.gpuTimer?.dispose();
@@ -368,7 +356,8 @@ export class PuzzleRenderer {
 
 	/** About the last frame, other than the time it took the GPU. */
 	readStats(now: number) {
-		const { gl, canvas, picture } = this;
+		const { gl, canvas } = this;
+		const picture = this.textureSize();
 		const info = gl.getExtension("WEBGL_debug_renderer_info");
 		const shapeBytes = this.shapes.reduce(
 			(sum, { outlines, faces }) =>
@@ -381,8 +370,7 @@ export class PuzzleRenderer {
 			totalPieces: this.count,
 			canvas: { width: canvas.width, height: canvas.height },
 			// Four bytes per pixel, and a third more for the mipmaps
-			textureBytes:
-				(picture.naturalWidth * picture.naturalHeight * 4 * 4) / 3 + shapeBytes,
+			textureBytes: (picture.width * picture.height * 4 * 4) / 3 + shapeBytes,
 			gpu: String(
 				gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER),
 			),
@@ -735,8 +723,27 @@ export class PuzzleRenderer {
 		this.counts.fills++;
 	}
 
-	private uploadPicture(source: TexImageSource) {
-		const { gl } = this;
+	/** The picture's own, unless it's more than the device can hold. */
+	private textureSize() {
+		const { naturalWidth, naturalHeight } = this.picture;
+		const limit = this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE);
+		const scale = Math.min(1, limit / Math.max(naturalWidth, naturalHeight));
+		return {
+			width: Math.round(naturalWidth * scale),
+			height: Math.round(naturalHeight * scale),
+		};
+	}
+
+	private uploadPicture() {
+		const { gl, picture } = this;
+		const { width, height } = this.textureSize();
+		let source: TexImageSource = picture;
+		if (width < picture.naturalWidth) {
+			source = document.createElement("canvas");
+			source.width = width;
+			source.height = height;
+			source.getContext("2d")?.drawImage(picture, 0, 0, width, height);
+		}
 		gl.activeTexture(gl.TEXTURE0);
 		gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
 		gl.generateMipmap(gl.TEXTURE_2D);
@@ -837,7 +844,7 @@ export class PuzzleRenderer {
 		});
 		// Stays bound, as nothing else uses this unit
 		const picture = texture(gl.TEXTURE0, gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR);
-		this.uploadPicture(this.picture);
+		this.uploadPicture();
 
 		const vertexArray = gl.createVertexArray();
 		gl.bindVertexArray(vertexArray);

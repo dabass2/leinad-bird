@@ -16,6 +16,9 @@ const GOOD_SIDE_FOR_PIECES = [
 	[2000, 6000],
 ] as const;
 
+/** Longest side of what puzzles are cut from. Saved progress is in this unit. */
+const CUT_SIDE = 1600;
+
 const longSide = ({ width, height }: TSize) => Math.max(width, height);
 
 /** The most pieces a picture still looks good at, or null if too small. */
@@ -24,6 +27,14 @@ export function goodUpToPieces(size: TSize) {
 		([, side]) => longSide(size) >= side,
 	);
 	return good?.[0] ?? null;
+}
+
+export function cutSize(size: TSize): TSize {
+	const scale = CUT_SIDE / longSide(size);
+	return {
+		width: Math.max(1, Math.round(size.width * scale)),
+		height: Math.max(1, Math.round(size.height * scale)),
+	};
 }
 
 export const isEnoughForPaint = (size: TSize) => longSide(size) >= PAINT_SIDE;

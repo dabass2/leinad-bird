@@ -1,13 +1,11 @@
 import { Maximize2, Minimize2 } from "lucide-react";
 import { type PointerEvent, type Ref, useState } from "react";
-import { puzzleThumbUrl, type TPuzzleImage } from "#/lib/puzzle/images";
+import type { TPuzzleImage } from "#/lib/puzzle/library";
 import { cn } from "#/lib/utils";
 import { PictureViewer } from "./PictureViewer";
 
 interface PictureMapProps {
 	image: TPuzzleImage;
-	/** Sharper version for zooming in on it, if this puzzle uses one */
-	detailUrl: string | null;
 	/** Outline of what's on screen; the board moves it, as it changes every frame */
 	frameRef: Ref<HTMLSpanElement>;
 	isZoomedIn: boolean;
@@ -23,7 +21,6 @@ interface PictureMapProps {
  */
 export function PictureMap({
 	image,
-	detailUrl,
 	frameRef,
 	isZoomedIn,
 	progress,
@@ -60,7 +57,7 @@ export function PictureMap({
 				)}
 			>
 				<img
-					src={puzzleThumbUrl(image.id)}
+					src={image.smallUrl}
 					alt={`${image.title}, finished`}
 					draggable={false}
 					className="block h-full w-full"
@@ -82,7 +79,7 @@ export function PictureMap({
 						className="absolute border-2 border-white shadow-[0_0_0_999px_rgba(0,0,0,0.5)]"
 					/>
 				</div>
-				{isLarge && <PictureViewer image={image} detailUrl={detailUrl} />}
+				{isLarge && <PictureViewer image={image} />}
 				<button
 					type="button"
 					aria-label={isLarge ? "Shrink picture" : "Enlarge picture"}

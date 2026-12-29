@@ -11,7 +11,7 @@ npm run dev
 
 # Managing pictures
 
-`/manage` is where pictures are uploaded and put into collections and packs. The puzzle and paint pages don't use them yet.
+`/manage` is where pictures are uploaded and put into collections and packs. `/puzzle` and `/paint` show whatever is in there, each with collections of its own.
 
 To run it on your own computer:
 
@@ -25,6 +25,9 @@ Everything is kept in the `data` folder, which git ignores: `library.db` and `pi
 
 - Each picture is kept twice, as WebP: 640 px for lists, and full size, up to 6,000 px on the long side. The uploaded file isn't kept.
 - JPEG, PNG and WebP work, up to 150 MB each.
+- The first time the server starts, it adds the 12 pictures the pages started out with, from `public/starter-pictures`. They're like any other after that, and stay away once deleted.
+- Progress on a puzzle is kept in people's browsers, by picture and its shape. Swapping a picture for a sharper file of the same shape keeps it, but trimming one or swapping in another shape makes everyone start over.
+- A puzzle has at most one piece for every 1,600 pixels of its picture, so about 3,100 × 2,600 px is needed for 5,000 pieces.
 - A tag goes away with the last picture that has it.
 - Signing in lasts 30 days. Changing the password signs every device out.
 

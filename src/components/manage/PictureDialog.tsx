@@ -101,7 +101,8 @@ export function PictureDialog({
 					</DialogTitle>
 					{isTrimming && (
 						<DialogDescription>
-							Drag the sides in. What's outside is gone for good.
+							Drag the sides in. What's outside is gone for good, and anyone
+							doing a puzzle of it has to start over.
 						</DialogDescription>
 					)}
 				</DialogHeader>
@@ -166,7 +167,8 @@ export function PictureDialog({
 									<div role="alert" className="mt-3 text-sm">
 										<p className="mt-0 mb-2">
 											That scan has a different shape. It may be cropped another
-											way, or be another picture.
+											way, or be another picture. If you swap it, puzzles of it
+											start over.
 										</p>
 										<div className="flex flex-wrap gap-2">
 											<Button

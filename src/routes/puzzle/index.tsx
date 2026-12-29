@@ -1,22 +1,28 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { PuzzleHome } from "#/components/puzzle/PuzzleHome";
-import { PACK_TAGS, packOf, type TPackTag } from "#/lib/puzzle/packs";
+import { PuzzlesError, PuzzlesPending } from "#/components/puzzle/RouteStates";
+import { loadPuzzleLibrary, packOf } from "#/lib/puzzle/library";
 
 export const Route = createFileRoute("/puzzle/")({
 	component: PuzzleHome,
-	// Progress is in the browser, but old links redirect from the server
-	ssr: "data-only",
-	validateSearch: (search): { tag?: TPackTag; art?: string } => ({
-		tag: PACK_TAGS.find((tag) => tag === search.tag),
+	pendingComponent: PuzzlesPending,
+	errorComponent: PuzzlesError,
+	// Progress is in the browser
+	ssr: false,
+	validateSearch: (search): { collection?: number; art?: string } => ({
+		collection:
+			typeof search.collection === "number" ? search.collection : undefined,
 		// Only in links from before there were packs
 		art: typeof search.art === "string" ? search.art : undefined,
 	}),
-	beforeLoad: ({ search: { art } }) => {
-		const pack = art && packOf(art);
-		if (!pack) return;
+	loaderDeps: ({ search: { art } }) => ({ art }),
+	loader: async ({ context, deps: { art } }) => {
+		const library = await loadPuzzleLibrary(context.queryClient);
+		const pack = art && packOf(library, art);
+		if (!pack) return library;
 		throw redirect({
 			to: "/puzzle/pack/$packId",
-			params: { packId: pack.id },
+			params: { packId: String(pack.id) },
 			search: { art },
 			replace: true,
 		});
