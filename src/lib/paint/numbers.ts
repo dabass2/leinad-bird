@@ -14,7 +14,7 @@ const LINE_WIDTH = 2;
 const WALL_WIDTH = 3;
 
 /** An area counts as painted once this much of it has the right color. */
-const DONE_SHARE = 0.85;
+const DONE_SHARE = 0.98;
 
 /** Stripes marking the areas that still need the chosen paint. */
 const HINT_ALPHA = 34;

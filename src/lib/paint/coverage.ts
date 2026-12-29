@@ -1,11 +1,5 @@
 import type { TPaintOp, TRect, TStrokeOp } from "#/types/paint";
-import {
-	createCanvas,
-	getBrush,
-	grainTile,
-	StrokeRenderer,
-	snapRect,
-} from "./brushes";
+import { createCanvas, grainTile, StrokeRenderer, snapRect } from "./brushes";
 import { hexToRgb } from "./color";
 
 /** Page pixels per cell, across and down. */
@@ -72,6 +66,10 @@ function grainOf(kind: "fine" | "coarse") {
  * a few times browsers stop using the card for that canvas at all. So this
  * keeps a small copy of the paint in main memory, by repeating every stroke at
  * a fraction of the size.
+ *
+ * The paper grain of crayons and pencils is left out: the specks it leaves
+ * bare can't be painted over with the same brush, so they'd keep an area from
+ * ever being finished.
  */
 export class Coverage {
 	private readonly width: number;
@@ -141,7 +139,26 @@ export class Coverage {
 		const { data } = ink.getImageData(0, 0, width, height);
 		ink.clearRect(0, 0, width, height);
 		this.cells.set(data);
+		this.liftGrain();
 		this.recount(this.page);
+	}
+
+	/**
+	 * Undoes the paper grain in a finished image. It doesn't say which brush was
+	 * used where, so this goes by whichever grain is the deepest in each cell.
+	 */
+	private liftGrain() {
+		const fine = grainOf("fine");
+		const coarse = grainOf("coarse");
+		const size = Math.sqrt(fine.length);
+		for (let y = 0, a = 3; y < this.height; y++) {
+			const row = ((y * CELL) % size) * size;
+			for (let x = 0; x < this.width; x++, a += 4) {
+				if (!this.cells[a]) continue;
+				const g = row + ((x * CELL) % size);
+				this.cells[a] = (this.cells[a] * 255) / Math.min(fine[g], coarse[g]);
+			}
+		}
 	}
 
 	// ---- Changes ----
@@ -259,21 +276,13 @@ export class Coverage {
 			rect.height,
 		);
 		const clip = op.clip ? this.labelAt(op.clip) : 0;
-		const { grain } = getBrush(op.brush);
-		const tile = grain ? grainOf(grain) : null;
-		const tileSize = tile ? Math.sqrt(tile.length) : 0;
 		const [r, g, b] = op.erase ? [0, 0, 0] : hexToRgb(op.color);
 		const { cells } = this;
 		for (let y = 0, p = 3; y < rect.height; y++) {
 			let i = (rect.y + y) * this.width + rect.x;
 			for (let x = 0; x < rect.width; x++, i++, p += 4) {
 				if (!data[p] || (clip && this.clips[i] !== clip)) continue;
-				let alpha = (data[p] / 255) * op.opacity;
-				if (tile) {
-					const tx = ((rect.x + x) * CELL) % tileSize;
-					const ty = ((rect.y + y) * CELL) % tileSize;
-					alpha *= tile[ty * tileSize + tx] / 255;
-				}
+				const alpha = (data[p] / 255) * op.opacity;
 				const c = i * 4;
 				const kept = (cells[c + 3] / 255) * (1 - alpha);
 				if (op.erase) {

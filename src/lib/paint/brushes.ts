@@ -180,9 +180,24 @@ export function grainTile(kind: "fine" | "coarse") {
 	return tile;
 }
 
+const INK_COLOR = "#000000";
+
+/** Gives everything drawn in part of a canvas one color. */
+export function tintInk(
+	ctx: CanvasRenderingContext2D,
+	color: string,
+	rect: TRect,
+) {
+	ctx.save();
+	ctx.globalCompositeOperation = "source-atop";
+	ctx.fillStyle = color;
+	ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
+	ctx.restore();
+}
+
 const STAMP_SIZE = 128;
 
-function makeStamp(color: string, hardness: number) {
+function makeStamp(hardness: number) {
 	const stamp = createCanvas(STAMP_SIZE, STAMP_SIZE);
 	const ctx = context2d(stamp);
 	const r = STAMP_SIZE / 2;
@@ -198,9 +213,6 @@ function makeStamp(color: string, hardness: number) {
 	gradient.addColorStop(1, "#00000000");
 	ctx.fillStyle = gradient;
 	ctx.fillRect(0, 0, STAMP_SIZE, STAMP_SIZE);
-	ctx.globalCompositeOperation = "source-in";
-	ctx.fillStyle = color;
-	ctx.fillRect(0, 0, STAMP_SIZE, STAMP_SIZE);
 	return stamp;
 }
 
@@ -214,6 +226,8 @@ const midpoint = (a: TInkPoint, b: TInkPoint): TInkPoint => ({
 
 /**
  * Draws one stroke at full strength onto its own canvas, a point at a time.
+ * It's drawn in black, to be colored with `tintInk`: canvases round colors, and
+ * over the many faint dots of an airbrush that would add up to a darker one.
  * Live drawing and replaying a saved canvas both go through here, so they match.
  */
 export class StrokeRenderer {
@@ -229,7 +243,7 @@ export class StrokeRenderer {
 
 	constructor(
 		private readonly ctx: CanvasRenderingContext2D,
-		stroke: Omit<TStrokeOp, "points" | "type">,
+		stroke: Pick<TStrokeOp, "brush" | "size" | "tilt">,
 		/** Length of the straight pieces that make up a curve. */
 		private readonly step = 4,
 	) {
@@ -237,10 +251,10 @@ export class StrokeRenderer {
 		this.size = stroke.size * (this.brush.tilts ? (stroke.tilt ?? 1) : 1);
 		this.stamp =
 			this.brush.tip.kind === "stamp"
-				? makeStamp(stroke.color, this.brush.tip.hardness)
+				? makeStamp(this.brush.tip.hardness)
 				: null;
-		ctx.strokeStyle = stroke.color;
-		ctx.fillStyle = stroke.color;
+		ctx.strokeStyle = INK_COLOR;
+		ctx.fillStyle = INK_COLOR;
 		ctx.lineCap = "round";
 	}
 
@@ -410,6 +424,7 @@ export function drawBrushSample(
 		);
 	}
 	renderer.finish();
+	tintInk(ctx, stroke.color, { x: 0, y: 0, width, height });
 	const { grain } = getBrush(stroke.brush);
 	ctx.globalCompositeOperation = "destination-in";
 	if (grain) {
