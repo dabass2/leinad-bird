@@ -14,6 +14,7 @@ import {
 	StrokeRenderer,
 	snapRect,
 	THUMBNAIL_SIZE,
+	tintInk,
 	unionRect,
 } from "./brushes";
 import type { TCoveragePatch } from "./coverage";
@@ -87,7 +88,7 @@ type TLiveStroke = {
  * Knows nothing about the screen; see `PaintViewport` for zooming and input.
  *
  * Paint is a single layer under the borders. A stroke is first drawn at full
- * strength on `ink`, copied to `stroke` with its paper grain and area mask
+ * strength on `ink`, copied to `stroke` with its color, paper grain and area mask
  * applied, then merged into `paint` at the brush opacity.
  */
 export class PaintSurface {
@@ -347,6 +348,7 @@ export class PaintSurface {
 			rect.height,
 		);
 		if (pointer) live.renderer.drawTail(ctx, pointer);
+		tintInk(ctx, live.op.color, rect);
 		ctx.globalCompositeOperation = "destination-in";
 		const grain = getBrush(live.op.brush).grain;
 		if (grain) {
