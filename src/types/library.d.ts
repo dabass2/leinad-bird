@@ -60,4 +60,19 @@ export interface TManageSession {
 	signedIn: boolean;
 	/** Whether the server has a password to check against */
 	hasPassword: boolean;
+	/** Whether a passkey was ever added, on any device */
+	hasPasskey: boolean;
+}
+
+export interface TDevice {
+	id: string;
+	/** Such as "Safari on iPhone" */
+	name: string;
+	createdAt: number;
+}
+
+export interface TDevices {
+	passkeys: TDevice[];
+	/** Where the owner is signed in */
+	sessions: (TDevice & { isCurrent: boolean })[];
 }

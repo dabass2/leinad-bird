@@ -29,6 +29,7 @@ import { Route as GamesBattleEditorRouteImport } from './routes/games/battle-edi
 import { Route as GamesBattleRouteImport } from './routes/games/battle'
 import { Route as ApiTagsRouteImport } from './routes/api/tags'
 import { Route as ApiSessionRouteImport } from './routes/api/session'
+import { Route as ApiDevicesRouteImport } from './routes/api/devices'
 import { Route as ApiPicturesIndexRouteImport } from './routes/api/pictures/index'
 import { Route as ApiPacksIndexRouteImport } from './routes/api/packs/index'
 import { Route as ApiCollectionsIndexRouteImport } from './routes/api/collections/index'
@@ -40,6 +41,7 @@ import { Route as ApiPicturesIdTrimRouteImport } from './routes/api/pictures/$id
 import { Route as ApiPicturesIdFileRouteImport } from './routes/api/pictures/$id.file'
 import { Route as ApiPicturesIdCopyRouteImport } from './routes/api/pictures/$id.$copy'
 import { Route as ApiCollectionsIdCopyRouteImport } from './routes/api/collections/$id.copy'
+import { Route as ApiAuthPasskeySplatRouteImport } from './routes/api/auth/passkey.$'
 
 const ManageRoute = ManageRouteImport.update({
   id: '/manage',
@@ -141,6 +143,11 @@ const ApiSessionRoute = ApiSessionRouteImport.update({
   path: '/api/session',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiDevicesRoute = ApiDevicesRouteImport.update({
+  id: '/api/devices',
+  path: '/api/devices',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPicturesIndexRoute = ApiPicturesIndexRouteImport.update({
   id: '/api/pictures/',
   path: '/api/pictures/',
@@ -196,10 +203,16 @@ const ApiCollectionsIdCopyRoute = ApiCollectionsIdCopyRouteImport.update({
   path: '/api/collections/$id/copy',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiAuthPasskeySplatRoute = ApiAuthPasskeySplatRouteImport.update({
+  id: '/api/auth/passkey/$',
+  path: '/api/auth/passkey/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/manage': typeof ManageRoute
+  '/api/devices': typeof ApiDevicesRoute
   '/api/session': typeof ApiSessionRoute
   '/api/tags': typeof ApiTagsRoute
   '/games/battle': typeof GamesBattleRoute
@@ -223,6 +236,7 @@ export interface FileRoutesByFullPath {
   '/api/collections/': typeof ApiCollectionsIndexRoute
   '/api/packs/': typeof ApiPacksIndexRoute
   '/api/pictures/': typeof ApiPicturesIndexRoute
+  '/api/auth/passkey/$': typeof ApiAuthPasskeySplatRoute
   '/api/collections/$id/copy': typeof ApiCollectionsIdCopyRoute
   '/api/pictures/$id/$copy': typeof ApiPicturesIdCopyRoute
   '/api/pictures/$id/file': typeof ApiPicturesIdFileRoute
@@ -233,6 +247,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/manage': typeof ManageRoute
+  '/api/devices': typeof ApiDevicesRoute
   '/api/session': typeof ApiSessionRoute
   '/api/tags': typeof ApiTagsRoute
   '/games/battle': typeof GamesBattleRoute
@@ -256,6 +271,7 @@ export interface FileRoutesByTo {
   '/api/collections': typeof ApiCollectionsIndexRoute
   '/api/packs': typeof ApiPacksIndexRoute
   '/api/pictures': typeof ApiPicturesIndexRoute
+  '/api/auth/passkey/$': typeof ApiAuthPasskeySplatRoute
   '/api/collections/$id/copy': typeof ApiCollectionsIdCopyRoute
   '/api/pictures/$id/$copy': typeof ApiPicturesIdCopyRoute
   '/api/pictures/$id/file': typeof ApiPicturesIdFileRoute
@@ -267,6 +283,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/manage': typeof ManageRoute
+  '/api/devices': typeof ApiDevicesRoute
   '/api/session': typeof ApiSessionRoute
   '/api/tags': typeof ApiTagsRoute
   '/games/battle': typeof GamesBattleRoute
@@ -290,6 +307,7 @@ export interface FileRoutesById {
   '/api/collections/': typeof ApiCollectionsIndexRoute
   '/api/packs/': typeof ApiPacksIndexRoute
   '/api/pictures/': typeof ApiPicturesIndexRoute
+  '/api/auth/passkey/$': typeof ApiAuthPasskeySplatRoute
   '/api/collections/$id/copy': typeof ApiCollectionsIdCopyRoute
   '/api/pictures/$id/$copy': typeof ApiPicturesIdCopyRoute
   '/api/pictures/$id/file': typeof ApiPicturesIdFileRoute
@@ -302,6 +320,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/manage'
+    | '/api/devices'
     | '/api/session'
     | '/api/tags'
     | '/games/battle'
@@ -325,6 +344,7 @@ export interface FileRouteTypes {
     | '/api/collections/'
     | '/api/packs/'
     | '/api/pictures/'
+    | '/api/auth/passkey/$'
     | '/api/collections/$id/copy'
     | '/api/pictures/$id/$copy'
     | '/api/pictures/$id/file'
@@ -335,6 +355,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/manage'
+    | '/api/devices'
     | '/api/session'
     | '/api/tags'
     | '/games/battle'
@@ -358,6 +379,7 @@ export interface FileRouteTypes {
     | '/api/collections'
     | '/api/packs'
     | '/api/pictures'
+    | '/api/auth/passkey/$'
     | '/api/collections/$id/copy'
     | '/api/pictures/$id/$copy'
     | '/api/pictures/$id/file'
@@ -368,6 +390,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/manage'
+    | '/api/devices'
     | '/api/session'
     | '/api/tags'
     | '/games/battle'
@@ -391,6 +414,7 @@ export interface FileRouteTypes {
     | '/api/collections/'
     | '/api/packs/'
     | '/api/pictures/'
+    | '/api/auth/passkey/$'
     | '/api/collections/$id/copy'
     | '/api/pictures/$id/$copy'
     | '/api/pictures/$id/file'
@@ -402,6 +426,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   ManageRoute: typeof ManageRoute
+  ApiDevicesRoute: typeof ApiDevicesRoute
   ApiSessionRoute: typeof ApiSessionRoute
   ApiTagsRoute: typeof ApiTagsRoute
   GamesBattleRoute: typeof GamesBattleRoute
@@ -425,6 +450,7 @@ export interface RootRouteChildren {
   ApiCollectionsIndexRoute: typeof ApiCollectionsIndexRoute
   ApiPacksIndexRoute: typeof ApiPacksIndexRoute
   ApiPicturesIndexRoute: typeof ApiPicturesIndexRoute
+  ApiAuthPasskeySplatRoute: typeof ApiAuthPasskeySplatRoute
   ApiCollectionsIdCopyRoute: typeof ApiCollectionsIdCopyRoute
   ApiPicturesIdCopyRoute: typeof ApiPicturesIdCopyRoute
   ApiPicturesIdFileRoute: typeof ApiPicturesIdFileRoute
@@ -575,6 +601,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiSessionRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/devices': {
+      id: '/api/devices'
+      path: '/api/devices'
+      fullPath: '/api/devices'
+      preLoaderRoute: typeof ApiDevicesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/pictures/': {
       id: '/api/pictures/'
       path: '/api/pictures'
@@ -652,12 +685,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiCollectionsIdCopyRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/auth/passkey/$': {
+      id: '/api/auth/passkey/$'
+      path: '/api/auth/passkey/$'
+      fullPath: '/api/auth/passkey/$'
+      preLoaderRoute: typeof ApiAuthPasskeySplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ManageRoute: ManageRoute,
+  ApiDevicesRoute: ApiDevicesRoute,
   ApiSessionRoute: ApiSessionRoute,
   ApiTagsRoute: ApiTagsRoute,
   GamesBattleRoute: GamesBattleRoute,
@@ -681,6 +722,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiCollectionsIndexRoute: ApiCollectionsIndexRoute,
   ApiPacksIndexRoute: ApiPacksIndexRoute,
   ApiPicturesIndexRoute: ApiPicturesIndexRoute,
+  ApiAuthPasskeySplatRoute: ApiAuthPasskeySplatRoute,
   ApiCollectionsIdCopyRoute: ApiCollectionsIdCopyRoute,
   ApiPicturesIdCopyRoute: ApiPicturesIdCopyRoute,
   ApiPicturesIdFileRoute: ApiPicturesIdFileRoute,

@@ -1,6 +1,6 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { dataDir } from "./dataDir.server";
+import { dataDir } from "./open.server";
 
 export type TCopy = "small" | "full";
 export const COPIES: TCopy[] = ["small", "full"];

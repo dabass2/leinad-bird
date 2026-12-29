@@ -5,6 +5,7 @@ import {
 } from "@tanstack/react-query";
 import type {
 	TCollection,
+	TDevices,
 	TLibraryApp,
 	TManageSession,
 	TPicture,
@@ -55,6 +56,8 @@ function uploadForm(file: File, details?: TPictureInput) {
 export const api = {
 	signIn: (password: string) => request("POST", "session", { password }),
 	signOut: () => request("DELETE", "session"),
+	removeDevice: (kind: "passkey" | "session", id: string) =>
+		request("DELETE", "devices", { kind, id }),
 
 	addPicture: (file: File, details: TPictureInput) =>
 		request<TPicture>("POST", "pictures", uploadForm(file, details)),
@@ -101,6 +104,10 @@ const LIBRARY = "library";
 export const sessionQuery = queryOptions({
 	queryKey: [LIBRARY, "session"],
 	queryFn: () => request<TManageSession>("GET", "session"),
+});
+export const devicesQuery = queryOptions({
+	queryKey: [LIBRARY, "devices"],
+	queryFn: () => request<TDevices>("GET", "devices"),
 });
 export const picturesQuery = queryOptions({
 	queryKey: [LIBRARY, "pictures"],

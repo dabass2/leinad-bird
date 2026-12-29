@@ -1,5 +1,5 @@
 import type z from "zod";
-import { checkSameSite, isSignedIn } from "./auth.server";
+import { checkSameSite, isSignedIn } from "#/lib/auth/server/auth.server";
 import { RequestError } from "./errors";
 
 type TContext = { request: Request };
@@ -52,8 +52,8 @@ export const sameSite =
 export const ownerOnly = <C extends TContext>(
 	handler: (context: C) => unknown,
 ) =>
-	sameSite((context: C) => {
-		if (!isSignedIn(context.request)) {
+	sameSite(async (context: C) => {
+		if (!(await isSignedIn(context.request))) {
 			throw new RequestError(401, "Sign in first");
 		}
 		return handler(context);
