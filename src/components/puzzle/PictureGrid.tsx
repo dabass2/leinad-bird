@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { Check } from "lucide-react";
-import { puzzleThumbUrl, type TPuzzleImage } from "#/lib/puzzle/images";
+import { nameWithArtist, type TPuzzleImage } from "#/lib/puzzle/library";
 import type { TProgressIndex } from "#/lib/puzzle/storage";
 import { ProgressRing } from "./ProgressRing";
 import { describeSize, percentDone, sizesOf, type TSizeState } from "./sizes";
@@ -33,7 +33,7 @@ export function PictureGrid({
 	pictures: TPuzzleImage[];
 	progress: TProgressIndex;
 	/** The pack to open a picture in */
-	packIdOf: (image: TPuzzleImage) => string;
+	packIdOf: (image: TPuzzleImage) => number;
 }) {
 	return (
 		<ul className="m-0 flex list-none flex-wrap gap-2.5 p-0 [--row:130px] md:gap-3.5 md:[--row:215px]">
@@ -41,7 +41,7 @@ export function PictureGrid({
 				const ratio = image.width / image.height;
 				const sizes = sizesOf(image.id, progress);
 				const label = [
-					`${image.title} by ${image.artist}`,
+					nameWithArtist(image),
 					...sizes.map((size) => describeSize(size.count, size)),
 				].join(", ");
 				return (
@@ -51,7 +51,7 @@ export function PictureGrid({
 					>
 						<Link
 							to="/puzzle/pack/$packId"
-							params={{ packId: packIdOf(image) }}
+							params={{ packId: String(packIdOf(image)) }}
 							search={{ art: image.id }}
 							resetScroll={false}
 							aria-label={label}
@@ -60,7 +60,7 @@ export function PictureGrid({
 							className="relative block overflow-hidden rounded-2xl bg-(--puzzle-panel) focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-(--ring)"
 						>
 							<img
-								src={puzzleThumbUrl(image.id)}
+								src={image.smallUrl}
 								alt=""
 								loading="lazy"
 								decoding="async"

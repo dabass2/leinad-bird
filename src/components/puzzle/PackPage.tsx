@@ -2,24 +2,22 @@ import { getRouteApi, Link } from "@tanstack/react-router";
 import { ArrowLeft } from "lucide-react";
 import { useState } from "react";
 import { usePuzzleTheme } from "#/hooks/usePuzzleTheme";
-import { PUZZLE_IMAGES } from "#/lib/puzzle/images";
-import { countFinished, getPack } from "#/lib/puzzle/packs";
+import { countFinished } from "#/lib/puzzle/library";
 import { readProgress } from "#/lib/puzzle/storage";
 import { PictureGrid } from "./PictureGrid";
 import { ProgressRing } from "./ProgressRing";
 import { SizeDialog } from "./SizeDialog";
+import { describePack } from "./sizes";
 
 const route = getRouteApi("/puzzle/pack/$packId");
 
 /** All pictures in a pack. Choosing one opens the choice of sizes. */
 export function PackPage() {
-	const pack = getPack(route.useParams().packId);
+	const { pack } = route.useLoaderData();
 	const { art } = route.useSearch();
 	const navigate = route.useNavigate();
-	const [progress, setProgress] = useState(() => readProgress(PUZZLE_IMAGES));
+	const [progress, setProgress] = useState(() => readProgress(pack.pictures));
 	usePuzzleTheme();
-	// The route has redirected already then
-	if (!pack) return null;
 	const finished = countFinished(pack, progress);
 	const total = pack.pictures.length;
 
@@ -39,7 +37,7 @@ export function PackPage() {
 						{pack.name}
 					</h1>
 					<p className="mt-1.5 mb-0 text-[0.9375rem] font-semibold">
-						{finished ? `${finished} of ${total} done` : `${total} pictures`}
+						{describePack(finished, total)}
 					</p>
 				</div>
 				<ProgressRing
@@ -56,7 +54,7 @@ export function PackPage() {
 				image={pack.pictures.find(({ id }) => id === art)}
 				packId={pack.id}
 				progress={progress}
-				onProgressChange={() => setProgress(readProgress(PUZZLE_IMAGES))}
+				onProgressChange={() => setProgress(readProgress(pack.pictures))}
 				onClose={() =>
 					navigate({ search: {}, replace: true, resetScroll: false })
 				}

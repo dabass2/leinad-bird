@@ -56,11 +56,7 @@ import {
 	pieceTotal,
 	type TPuzzle,
 } from "#/lib/puzzle/game";
-import {
-	puzzleDetailUrl,
-	puzzleImageUrl,
-	type TPuzzleImage,
-} from "#/lib/puzzle/images";
+import { nameWithArtist, type TPuzzleImage } from "#/lib/puzzle/library";
 import { loadShapes } from "#/lib/puzzle/loadShapes";
 import type { TShapes } from "#/lib/puzzle/mesh";
 import type { TCamera } from "#/lib/puzzle/renderer";
@@ -141,9 +137,13 @@ function ToolButton({
 function BackLink({
 	packId,
 	...props
-}: { packId?: string } & Omit<ComponentProps<"a">, "href">) {
+}: { packId?: number } & Omit<ComponentProps<"a">, "href">) {
 	return packId ? (
-		<Link to="/puzzle/pack/$packId" params={{ packId }} {...props} />
+		<Link
+			to="/puzzle/pack/$packId"
+			params={{ packId: String(packId) }}
+			{...props}
+		/>
 	) : (
 		<Link to="/puzzle" {...props} />
 	);
@@ -154,7 +154,7 @@ interface PuzzleBoardProps {
 	/** The size, each of which has its own saved progress */
 	pieces: number;
 	/** The pack to go back to, or none for the main page */
-	packId?: string;
+	packId?: number;
 	onRestart: () => void;
 }
 
@@ -254,52 +254,45 @@ export function PuzzleBoard({
 				if (isComplete(current)) setCompletedMs(current.elapsedMs);
 			};
 
-			sceneRef.current = new PuzzleScene(
-				canvas,
-				img,
-				shapes,
-				puzzleDetailUrl(image.id, pieceTotal(current)),
-				current,
-				{
-					onChange: (snapped) => {
-						dirty = true;
-						if (snapped) navigator.vibrate?.(12);
-						saveTimer ??= setTimeout(save, SAVE_DELAY_MS);
-						report();
-						if (isComplete(current) && !wasComplete) {
-							wasComplete = true;
-							confetti({
-								particleCount: 160,
-								spread: 90,
-								origin: { y: 0.7 },
-								disableForReducedMotion: true,
-							});
-						}
-					},
-					onPenDetected: () => {
-						setPenSeen(true);
-						setFingersMove(false);
-					},
-					// Changes with every frame of a pan, so it skips React
-					onViewChange: ({ x, y, width, height }, zoomedIn, camera) => {
-						cameraRef.current = { ...camera };
-						placeTrayLabels(trayLabelsRef.current, traysRef.current, camera);
-						setIsZoomedIn(zoomedIn);
-						const frame = frameRef.current;
-						if (!frame) return;
-						const left = Math.max(0, x);
-						const top = Math.max(0, y);
-						const right = Math.min(1, x + width);
-						const bottom = Math.min(1, y + height);
-						frame.style.left = `${left * 100}%`;
-						frame.style.top = `${top * 100}%`;
-						frame.style.width = `${Math.max(0, right - left) * 100}%`;
-						frame.style.height = `${Math.max(0, bottom - top) * 100}%`;
-					},
-					// Only for the names to follow; it's saved once let go
-					onTrayMove: report,
+			sceneRef.current = new PuzzleScene(canvas, img, shapes, current, {
+				onChange: (snapped) => {
+					dirty = true;
+					if (snapped) navigator.vibrate?.(12);
+					saveTimer ??= setTimeout(save, SAVE_DELAY_MS);
+					report();
+					if (isComplete(current) && !wasComplete) {
+						wasComplete = true;
+						confetti({
+							particleCount: 160,
+							spread: 90,
+							origin: { y: 0.7 },
+							disableForReducedMotion: true,
+						});
+					}
 				},
-			);
+				onPenDetected: () => {
+					setPenSeen(true);
+					setFingersMove(false);
+				},
+				// Changes with every frame of a pan, so it skips React
+				onViewChange: ({ x, y, width, height }, zoomedIn, camera) => {
+					cameraRef.current = { ...camera };
+					placeTrayLabels(trayLabelsRef.current, traysRef.current, camera);
+					setIsZoomedIn(zoomedIn);
+					const frame = frameRef.current;
+					if (!frame) return;
+					const left = Math.max(0, x);
+					const top = Math.max(0, y);
+					const right = Math.min(1, x + width);
+					const bottom = Math.min(1, y + height);
+					frame.style.left = `${left * 100}%`;
+					frame.style.top = `${top * 100}%`;
+					frame.style.width = `${Math.max(0, right - left) * 100}%`;
+					frame.style.height = `${Math.max(0, bottom - top) * 100}%`;
+				},
+				// Only for the names to follow; it's saved once let go
+				onTrayMove: report,
+			});
 			clock = setInterval(() => {
 				if (!document.hidden && !isComplete(current)) current.elapsedMs += 1000;
 			}, 1000);
@@ -308,7 +301,7 @@ export function PuzzleBoard({
 		};
 
 		const img = new Image();
-		img.src = puzzleImageUrl(image.id);
+		img.src = image.fullUrl;
 		Promise.all([loadShapes(current.grid, current.seed, signal), img.decode()])
 			.then(([shapes]) => {
 				if (!signal.aborted) start(img, shapes);
@@ -381,7 +374,7 @@ export function PuzzleBoard({
 			<canvas
 				ref={canvasRef}
 				role="img"
-				aria-label={`Jigsaw of ${image.title} by ${image.artist}. Drag pieces to move them, a tray by the bar on top to move it or by its corner to resize it, drag the background to pan, pinch or scroll to zoom.`}
+				aria-label={`Jigsaw of ${nameWithArtist(image)}. Drag pieces to move them, a tray by the bar on top to move it or by its corner to resize it, drag the background to pan, pinch or scroll to zoom.`}
 				className="absolute inset-0 h-full w-full touch-none [-webkit-touch-callout:none]"
 			/>
 
@@ -603,7 +596,6 @@ export function PuzzleBoard({
 					<div className={cn("ml-auto", !showPicture && "hidden")}>
 						<PictureMap
 							image={image}
-							detailUrl={puzzleDetailUrl(image.id, progress.total)}
 							frameRef={frameRef}
 							isZoomedIn={isZoomedIn}
 							progress={progress}

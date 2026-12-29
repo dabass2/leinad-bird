@@ -23,6 +23,10 @@ export const pictures = sqliteTable("pictures", {
 	/** Goes up whenever the files change, as browsers keep them for good */
 	version: integer("version").notNull(),
 	bytes: integer("bytes").notNull(),
+	/** Never changes while the picture keeps its shape: progress hangs on it */
+	puzzleId: text("puzzle_id").notNull(),
+	puzzleWidth: integer("puzzle_width").notNull(),
+	puzzleHeight: integer("puzzle_height").notNull(),
 	trashedAt: integer("trashed_at", { mode: "timestamp_ms" }),
 });
 
@@ -65,6 +69,9 @@ export const packs = sqliteTable(
 	},
 	(table) => [index("packs_collection").on(table.collectionId)],
 );
+
+/** What has been done to this library once, and never needs doing again. */
+export const done = sqliteTable("done", { name: text("name").primaryKey() });
 
 export const packPictures = sqliteTable(
 	"pack_pictures",

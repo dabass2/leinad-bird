@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ImagePlus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -14,13 +15,10 @@ import {
 } from "#/components/ui/alert-dialog";
 import { Button } from "#/components/ui/button";
 import { Spinner } from "#/components/ui/spinner";
+import { shownCollectionsQuery } from "#/lib/library/api";
 import { deletePainting, listPaintings } from "#/lib/paint/browserPages";
 import { readPhoto, saveNumberPage } from "#/lib/paint/photo";
-import {
-	PUZZLE_IMAGES,
-	puzzleImageUrl,
-	puzzleThumbUrl,
-} from "#/lib/puzzle/images";
+import type { TPicture } from "#/types/library";
 import type { TNumberArt, TSavedCanvas } from "#/types/paint";
 import { PhotoToNumbers } from "./PhotoToNumbers";
 
@@ -73,6 +71,79 @@ const TILE =
 const TILE_GRID = "grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4";
 const HEADING =
 	"m-0 mb-3 text-3xl font-extrabold tracking-tight text-(--sea-ink)";
+
+/** Pictures from the library, by collection. */
+function LibraryPictures({
+	disabled,
+	onChoose,
+}: {
+	disabled: boolean;
+	onChoose: (picture: TPicture) => void;
+}) {
+	const { data, isError, refetch } = useQuery({
+		...shownCollectionsQuery("paint"),
+		staleTime: 60_000,
+	});
+	if (isError && !data) {
+		return (
+			<p className="m-0 flex flex-wrap items-center gap-3 text-sm">
+				Couldn't load the pictures.
+				<Button size="sm" variant="outline" onClick={() => refetch()}>
+					Try again
+				</Button>
+			</p>
+		);
+	}
+	if (!data) return <Spinner className="size-8" />;
+	const collections = data
+		.map(({ packs, ...rest }) => ({
+			...rest,
+			packs: packs.filter(({ pictures }) => pictures.length > 0),
+		}))
+		.filter(({ packs }) => packs.length > 0);
+	if (!collections.length) return null;
+	return (
+		<>
+			<h2 className="m-0 mb-3 text-lg font-bold text-(--sea-ink)">
+				Or pick a picture
+			</h2>
+			{collections.map(({ id, name, packs }) => (
+				<section key={id} className="mb-8">
+					<h3 className="m-0 mb-3 font-bold text-(--sea-ink)">{name}</h3>
+					{packs.map((pack) => (
+						<div key={pack.id} className="mb-5">
+							{packs.length > 1 && (
+								<h4 className="m-0 mb-2 text-sm font-semibold">{pack.name}</h4>
+							)}
+							<div className={TILE_GRID}>
+								{pack.pictures.map((picture) => (
+									<button
+										key={picture.id}
+										type="button"
+										disabled={disabled}
+										onClick={() => onChoose(picture)}
+										className={TILE}
+									>
+										<img
+											src={picture.smallUrl}
+											alt=""
+											loading="lazy"
+											className="aspect-square w-full border-b border-(--line) object-cover"
+										/>
+										<div className="px-3 py-2.5 text-sm sm:px-4">
+											<div className="font-bold">{picture.title}</div>
+											{picture.artist}
+										</div>
+									</button>
+								))}
+							</div>
+						</div>
+					))}
+				</section>
+			))}
+		</>
+	);
+}
 
 export function PaintCanvasPicker() {
 	const navigate = useNavigate();
@@ -178,31 +249,10 @@ export function PaintCanvasPicker() {
 						"That picture couldn't be opened. Try another."}
 				</output>
 			</div>
-			<h2 className="m-0 mb-3 text-lg font-bold text-(--sea-ink)">
-				Or an artwork from The Met
-			</h2>
-			<section className={TILE_GRID}>
-				{PUZZLE_IMAGES.map(({ id, title, artist }) => (
-					<button
-						key={id}
-						type="button"
-						disabled={photoStatus === "busy"}
-						onClick={() => choosePhoto(puzzleImageUrl(id))}
-						className={TILE}
-					>
-						<img
-							src={puzzleThumbUrl(id)}
-							alt=""
-							loading="lazy"
-							className="aspect-square w-full border-b border-(--line) object-cover"
-						/>
-						<div className="px-3 py-2.5 text-sm sm:px-4">
-							<div className="font-bold">{title}</div>
-							{artist}
-						</div>
-					</button>
-				))}
-			</section>
+			<LibraryPictures
+				disabled={photoStatus === "busy"}
+				onChoose={({ fullUrl }) => choosePhoto(fullUrl)}
+			/>
 			<PhotoToNumbers
 				photo={photo}
 				onClose={() => setPhoto(null)}

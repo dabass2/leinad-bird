@@ -11,6 +11,16 @@ export interface TPictureDetails {
 	link: string;
 }
 
+/**
+ * What browsers save a puzzle's progress under, and the size it's cut at.
+ * Both stay the same for as long as the picture keeps its shape.
+ */
+export interface TPuzzleIdentity {
+	id: string;
+	width: number;
+	height: number;
+}
+
 export interface TPicture extends TPictureDetails {
 	id: number;
 	/** Pixels of the full copy */
@@ -20,6 +30,7 @@ export interface TPicture extends TPictureDetails {
 	/** Bytes of both copies together */
 	bytes: number;
 	inTrash: boolean;
+	puzzle: TPuzzleIdentity;
 	smallUrl: string;
 	fullUrl: string;
 }

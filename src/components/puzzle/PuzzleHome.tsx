@@ -3,18 +3,12 @@ import { Search } from "lucide-react";
 import { useId, useState } from "react";
 import { usePuzzleTheme } from "#/hooks/usePuzzleTheme";
 import {
-	getPuzzleImage,
-	PUZZLE_IMAGES,
-	puzzleThumbUrl,
-} from "#/lib/puzzle/images";
-import {
 	countFinished,
-	PACK_TAGS,
-	PACKS,
 	packOf,
 	searchPuzzles,
 	type TPack,
-} from "#/lib/puzzle/packs";
+	type TPuzzleImage,
+} from "#/lib/puzzle/library";
 import {
 	readProgress,
 	type TProgress,
@@ -23,7 +17,7 @@ import {
 import { cn } from "#/lib/utils";
 import { PictureGrid } from "./PictureGrid";
 import { ProgressRing } from "./ProgressRing";
-import { percentDone } from "./sizes";
+import { describePack, percentDone } from "./sizes";
 
 const route = getRouteApi("/puzzle/");
 
@@ -34,7 +28,13 @@ const FOCUS =
 	"focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-(--ring)";
 
 /** Puzzles that were started, last played first. Any more scroll sideways. */
-function Unfinished({ puzzles }: { puzzles: TProgress[] }) {
+function Unfinished({
+	puzzles,
+	images,
+}: {
+	puzzles: TProgress[];
+	images: TPuzzleImage[];
+}) {
 	return (
 		<section
 			aria-label="Unfinished puzzles"
@@ -42,7 +42,7 @@ function Unfinished({ puzzles }: { puzzles: TProgress[] }) {
 		>
 			{puzzles.map((puzzle) => {
 				const { imageId, count } = puzzle;
-				const image = getPuzzleImage(imageId);
+				const image = images.find(({ id }) => id === imageId);
 				if (!image) return null;
 				const percent = percentDone({ progress: puzzle });
 				return (
@@ -57,7 +57,7 @@ function Unfinished({ puzzles }: { puzzles: TProgress[] }) {
 						)}
 					>
 						<img
-							src={puzzleThumbUrl(imageId)}
+							src={image.smallUrl}
 							alt=""
 							decoding="async"
 							className="block h-full w-full object-cover object-[50%_35%]"
@@ -86,24 +86,26 @@ function PackCover({ pack }: { pack: TPack }) {
 	return (
 		<span className="flex aspect-4/3 gap-0.75 overflow-hidden rounded-2xl">
 			<img
-				src={puzzleThumbUrl(first.id)}
+				src={first.smallUrl}
 				alt=""
 				loading="lazy"
 				decoding="async"
 				className="block h-full min-w-0 flex-2 object-cover"
 			/>
-			<span className="flex min-w-0 flex-1 flex-col gap-0.75">
-				{rest.map(({ id }) => (
-					<img
-						key={id}
-						src={puzzleThumbUrl(id)}
-						alt=""
-						loading="lazy"
-						decoding="async"
-						className="block min-h-0 w-full flex-1 object-cover"
-					/>
-				))}
-			</span>
+			{rest.length > 0 && (
+				<span className="flex min-w-0 flex-1 flex-col gap-0.75">
+					{rest.map(({ id, smallUrl }) => (
+						<img
+							key={id}
+							src={smallUrl}
+							alt=""
+							loading="lazy"
+							decoding="async"
+							className="block min-h-0 w-full flex-1 object-cover"
+						/>
+					))}
+				</span>
+			)}
 		</span>
 	);
 }
@@ -124,7 +126,7 @@ function Packs({
 					<li key={pack.id}>
 						<Link
 							to="/puzzle/pack/$packId"
-							params={{ packId: pack.id }}
+							params={{ packId: String(pack.id) }}
 							className={cn(
 								"block rounded-2xl text-(--sea-ink)! no-underline",
 								FOCUS,
@@ -137,9 +139,7 @@ function Packs({
 										{pack.name}
 									</span>
 									<span className="mt-0.5 block text-sm text-muted-foreground">
-										{finished
-											? `${finished} of ${total} done`
-											: `${total} pictures`}
+										{describePack(finished, total)}
 									</span>
 								</span>
 								{finished > 0 && (
@@ -159,27 +159,32 @@ const CHIP =
 
 export function PuzzleHome() {
 	const id = useId();
-	const { tag } = route.useSearch();
+	const library = route.useLoaderData();
+	const search = route.useSearch();
 	const navigate = route.useNavigate();
 	const [query, setQuery] = useState("");
-	const [progress] = useState(() => readProgress(PUZZLE_IMAGES));
+	const [progress] = useState(() => readProgress(library.images));
 	usePuzzleTheme();
 
 	const unfinished = progress.started
 		.filter(({ isDone }) => !isDone)
 		.slice(0, MAX_RECENT);
 	const isSearching = query.trim() !== "";
-	const found = isSearching
-		? searchPuzzles(query)
-		: { packs: PACKS, pictures: [] };
-	const packs = found.packs.filter(({ tags }) => !tag || tags.includes(tag));
-	const isEmpty = !packs.length && !found.pictures.length;
+	const hasChoice = library.collections.length > 1;
+	// None if it has since been deleted or hidden
+	const chosen = library.collections.find(({ id }) => id === search.collection);
+	const found = searchPuzzles(
+		chosen ? { ...library, collections: [chosen] } : library,
+		query,
+	);
+	const pictures = isSearching ? found.pictures : [];
+	const isEmpty = !found.collections.length && !pictures.length;
 
 	return (
 		<main className="page-wrap flex flex-col gap-5 pt-4 pb-8 md:gap-6 md:pt-6">
 			<h1 className="sr-only">Puzzles</h1>
 			{unfinished.length > 0 && !isSearching && (
-				<Unfinished puzzles={unfinished} />
+				<Unfinished puzzles={unfinished} images={library.images} />
 			)}
 			<div className="flex flex-col gap-3 md:flex-row md:items-center">
 				<search className="md:order-2 md:ml-auto md:w-72">
@@ -201,39 +206,50 @@ export function PuzzleHome() {
 						/>
 					</label>
 				</search>
-				<div
-					role="toolbar"
-					aria-label="Kinds of packs"
-					className="-mx-4 flex gap-2 overflow-x-auto px-4 py-0.5 [scrollbar-width:none] md:m-0 md:p-0.5"
-				>
-					{[undefined, ...PACK_TAGS].map((each) => (
-						<button
-							key={each ?? "all"}
-							type="button"
-							aria-pressed={each === tag}
-							onClick={() =>
-								navigate({
-									search: { tag: each },
-									replace: true,
-									resetScroll: false,
-								})
-							}
-							className={cn(
-								CHIP,
-								FOCUS,
-								each === tag
-									? "border-(--tile-solid-bg) bg-(--tile-solid-bg) text-(--tile-solid-ink)"
-									: "border-(--puzzle-line) bg-(--puzzle-control)",
-							)}
-						>
-							{each ?? "All"}
-						</button>
-					))}
-				</div>
+				{hasChoice && (
+					<div
+						role="toolbar"
+						aria-label="Collections"
+						className="-mx-4 flex gap-2 overflow-x-auto px-4 py-0.5 [scrollbar-width:none] md:m-0 md:p-0.5"
+					>
+						{[undefined, ...library.collections].map((each) => (
+							<button
+								key={each?.id ?? "all"}
+								type="button"
+								aria-pressed={each === chosen}
+								onClick={() =>
+									navigate({
+										search: { collection: each?.id },
+										replace: true,
+										resetScroll: false,
+									})
+								}
+								className={cn(
+									CHIP,
+									FOCUS,
+									each === chosen
+										? "border-(--tile-solid-bg) bg-(--tile-solid-bg) text-(--tile-solid-ink)"
+										: "border-(--puzzle-line) bg-(--puzzle-control)",
+								)}
+							>
+								{each?.name ?? "All"}
+							</button>
+						))}
+					</div>
+				)}
 			</div>
 
-			{packs.length > 0 && <Packs packs={packs} progress={progress} />}
-			{found.pictures.length > 0 && (
+			{found.collections.map(({ id: collectionId, name, packs }) => (
+				<section key={collectionId} aria-label={name}>
+					{hasChoice && !chosen && (
+						<h2 className="mt-0 mb-3 text-lg font-extrabold tracking-tight">
+							{name}
+						</h2>
+					)}
+					<Packs packs={packs} progress={progress} />
+				</section>
+			))}
+			{pictures.length > 0 && (
 				<section aria-labelledby={`${id}-pictures`}>
 					<h2
 						id={`${id}-pictures`}
@@ -242,9 +258,9 @@ export function PuzzleHome() {
 						Pictures
 					</h2>
 					<PictureGrid
-						pictures={found.pictures}
+						pictures={pictures}
 						progress={progress}
-						packIdOf={(image) => packOf(image.id)?.id ?? PACKS[0].id}
+						packIdOf={(image) => packOf(library, image.id)?.id ?? 0}
 					/>
 				</section>
 			)}
@@ -252,21 +268,13 @@ export function PuzzleHome() {
 				<p className="m-0 py-10 text-center text-muted-foreground">
 					{isSearching
 						? `Nothing matches "${query.trim()}".`
-						: "There are no packs of this kind yet."}
+						: "There are no puzzles here yet."}
 				</p>
 			)}
 
 			<p className="mt-4 mb-0 text-sm text-muted-foreground">
-				Pictures are public domain (CC0), from{" "}
-				<a
-					href="https://www.metmuseum.org/about-the-met/policies-and-documents/open-access"
-					target="_blank"
-					rel="noreferrer"
-					className="text-(--sea-ink)!"
-				>
-					The Met's Open Access collection
-				</a>
-				. Progress is saved in this browser.
+				Open a picture to see where it's from. Progress is saved in this
+				browser.
 			</p>
 		</main>
 	);

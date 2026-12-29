@@ -1,8 +1,9 @@
+import { randomBytes } from "node:crypto";
 import { count, eq, getTableColumns, inArray, sql } from "drizzle-orm";
 import type z from "zod";
 import type { TPicture, TTag } from "#/types/library";
 import type { pictureChange, pictureInput, TTrim } from "../input";
-import { isSameShape } from "../sizes";
+import { cutSize, isSameShape } from "../sizes";
 import { convertUpload, type TConverted, trimEdges } from "./convert.server";
 import { libraryDb } from "./db.server";
 import { RequestError } from "./errors";
@@ -18,14 +19,34 @@ import { pictures, pictureTags, tags } from "./schema";
 type TRow = typeof pictures.$inferSelect;
 
 function toPicture(row: TRow, tagNames: string[]): TPicture {
-	const { format: _, version, trashedAt, ...rest } = row;
+	const {
+		format: _,
+		version,
+		trashedAt,
+		puzzleId,
+		puzzleWidth,
+		puzzleHeight,
+		...rest
+	} = row;
 	const url = (copy: TCopy) => `/api/pictures/${row.id}/${copy}?v=${version}`;
 	return {
 		...rest,
 		tags: tagNames,
 		inTrash: trashedAt !== null,
+		puzzle: { id: puzzleId, width: puzzleWidth, height: puzzleHeight },
 		smallUrl: url("small"),
 		fullUrl: url("full"),
+	};
+}
+
+/** For a new picture, or one whose shape changed: old progress doesn't fit. */
+function newPuzzle(size: { width: number; height: number }) {
+	const { width, height } = cutSize(size);
+	return {
+		// The letter keeps it from being taken for a number in an address
+		puzzleId: `p${randomBytes(6).toString("hex")}`,
+		puzzleWidth: width,
+		puzzleHeight: height,
 	};
 }
 
@@ -119,7 +140,7 @@ export async function addPicture(
 	const { copies, ...file } = await convertUpload(upload);
 	const [row] = await db
 		.insert(pictures)
-		.values({ ...details, ...file, version: 1 })
+		.values({ ...details, ...file, ...newPuzzle(file), version: 1 })
 		.returning();
 	try {
 		await writeCopies(row, copies);
@@ -151,14 +172,19 @@ export async function changePicture(
 }
 
 /** New files get a new version, and the old ones go once it's in place. */
-async function replaceFiles(row: TRow, { copies, ...file }: TConverted) {
+async function replaceFiles(
+	row: TRow,
+	{ copies, ...file }: TConverted,
+	isOtherShape: boolean,
+) {
 	const db = await libraryDb();
+	const values = { ...file, ...(isOtherShape && newPuzzle(file)) };
 	const next = { ...row, ...file, version: row.version + 1 };
 	try {
 		await writeCopies(next, copies);
 		const changed = await db
 			.update(pictures)
-			.set({ ...file, version: next.version })
+			.set({ ...values, version: next.version })
 			.where(
 				sql`${pictures.id} = ${row.id} AND ${pictures.version} = ${row.version}`,
 			);
@@ -181,20 +207,21 @@ export async function swapFile(
 ) {
 	const row = await getRow(id);
 	const converted = await convertUpload(upload);
-	if (!allowOtherShape && !isSameShape(row, converted)) {
+	const isOtherShape = !isSameShape(row, converted);
+	if (isOtherShape && !allowOtherShape) {
 		throw new RequestError(
 			409,
 			"The new file has a different shape",
 			"other-shape",
 		);
 	}
-	return replaceFiles(row, converted);
+	return replaceFiles(row, converted, isOtherShape);
 }
 
 export async function trimPicture(id: number, trim: TTrim) {
 	const row = await getRow(id);
 	const full = await readCopy(row, "full");
-	return replaceFiles(row, await trimEdges(full, row, trim));
+	return replaceFiles(row, await trimEdges(full, row, trim), true);
 }
 
 export async function deleteForGood(ids: number[]) {

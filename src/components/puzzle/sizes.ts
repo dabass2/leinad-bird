@@ -40,6 +40,11 @@ export function percentDone({
 	return Math.min(99, Math.floor((progress.joined / progress.total) * 100));
 }
 
+export function describePack(finished: number, total: number) {
+	if (finished) return `${finished} of ${total} done`;
+	return total === 1 ? "1 picture" : `${total} pictures`;
+}
+
 export function describeSize(count: number, state: TSizeState | undefined) {
 	const pieces = `${count.toLocaleString()} pieces`;
 	if (state?.progress && !state.progress.isDone) {

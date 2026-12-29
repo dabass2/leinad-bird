@@ -24,20 +24,27 @@ async function makeCopies(image: Sharp) {
 		.resize(FULL_SIDE, FULL_SIDE, { fit: "inside", withoutEnlargement: true })
 		.webp({ quality: FULL_QUALITY })
 		.toBuffer({ resolveWithObject: true });
+	return withSmallCopy(full, info);
+}
+
+async function withSmallCopy(
+	full: Buffer,
+	{ width, height }: { width: number; height: number },
+) {
 	const small = await sharp(full)
 		.resize(SMALL_SIDE, SMALL_SIDE, { fit: "inside", withoutEnlargement: true })
 		.webp({ quality: SMALL_QUALITY })
 		.toBuffer();
 	return {
-		width: info.width,
-		height: info.height,
+		width,
+		height,
 		format: "webp",
 		bytes: full.length + small.length,
 		copies: { full, small },
 	};
 }
 
-export type TConverted = Awaited<ReturnType<typeof makeCopies>>;
+export type TConverted = Awaited<ReturnType<typeof withSmallCopy>>;
 
 /** Turns an upload into the two copies that are kept. */
 export const convertUpload = (upload: Buffer) =>
@@ -60,6 +67,10 @@ export const convertUpload = (upload: Buffer) =>
 			);
 		}
 	});
+
+/** For a file that's right as it is: WebP, and no larger than a full copy. */
+export const keepAsFull = (full: Buffer) =>
+	inTurn(async () => withSmallCopy(full, await sharp(full).metadata()));
 
 export const trimEdges = (
 	full: Buffer,
