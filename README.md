@@ -9,6 +9,27 @@ npm install
 npm run dev
 ```
 
+# Managing pictures
+
+`/manage` is where pictures are uploaded and put into collections and packs. The puzzle and paint pages don't use them yet.
+
+To run it on your own computer:
+
+1. `npm install`. It adds `sharp`, which makes the smaller copies.
+2. `cp .env.example .env`, then set `MANAGE_PASSWORD` in `.env` to a password of your choice. Without one, nothing can be changed.
+3. `npm run dev`, then open http://localhost:3000/manage and sign in.
+
+To open it on an iPad on the same Wi-Fi, start it with `npm run dev -- --host` and use the "Network" address it prints, followed by `/manage`.
+
+Everything is kept in the `data` folder, which git ignores: `library.db` and `pictures/`. It's made the first time it's needed. To start over, stop the site and delete the folder. To back up, copy it. `DATA_DIR` puts it somewhere else.
+
+- Each picture is kept twice, as WebP: 640 px for lists, and full size, up to 6,000 px on the long side. The uploaded file isn't kept.
+- JPEG, PNG and WebP work, up to 150 MB each.
+- A tag goes away with the last picture that has it.
+- Signing in lasts 30 days. Changing the password signs every device out.
+
+The pages use an API: `GET /api/collections?app=puzzle` (or `paint`) lists the collections that aren't hidden with their packs and pictures, and each picture has a `smallUrl` and `fullUrl`. The code is in `src/lib/library`, and only `server/files.server.ts` there knows where the files are.
+
 # Building For Production
 
 To build this application for production:

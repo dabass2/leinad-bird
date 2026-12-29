@@ -11,6 +11,9 @@ const config = defineConfig({
 		devtools(),
 		nitro({
 			rollupConfig: { external: [/^@sentry\//] },
+			// Without it Nitro can't find how to load sharp, and bundles it instead
+			// of copying it, which breaks its native parts
+			exportConditions: ["import"],
 		}),
 		tsconfigPaths({ projects: ["./tsconfig.json"] }),
 		tailwindcss(),

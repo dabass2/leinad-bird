@@ -1,0 +1,52 @@
+/** Each app has its own collections. */
+export type TLibraryApp = "puzzle" | "paint";
+
+export interface TPictureDetails {
+	title: string;
+	artist: string;
+	/** As written, such as "ca. 1830-32" */
+	date: string;
+	credit: string;
+	/** The page the picture came from */
+	link: string;
+}
+
+export interface TPicture extends TPictureDetails {
+	id: number;
+	/** Pixels of the full copy */
+	width: number;
+	height: number;
+	tags: string[];
+	/** Bytes of both copies together */
+	bytes: number;
+	inTrash: boolean;
+	smallUrl: string;
+	fullUrl: string;
+}
+
+export interface TLibraryPack {
+	id: number;
+	name: string;
+	hidden: boolean;
+	pictures: TPicture[];
+}
+
+export interface TCollection {
+	id: number;
+	app: TLibraryApp;
+	name: string;
+	hidden: boolean;
+	packs: TLibraryPack[];
+}
+
+export interface TTag {
+	name: string;
+	/** Pictures with it, the ones in the trash too */
+	count: number;
+}
+
+export interface TManageSession {
+	signedIn: boolean;
+	/** Whether the server has a password to check against */
+	hasPassword: boolean;
+}
