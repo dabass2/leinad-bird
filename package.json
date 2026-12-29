@@ -22,6 +22,7 @@
   },
   "dependencies": {
     "@base-ui/react": "^1.10.0",
+    "@better-auth/passkey": "^1.7.32",
     "@libsql/client": "^0.17.2",
     "@pixi/3d": "^0.1.0",
     "@pixi/react": "^9.0.0",
@@ -32,6 +33,7 @@
     "@tanstack/react-start": "latest",
     "@tanstack/react-store": "^0.9.1",
     "@tanstack/store": "latest",
+    "better-auth": "^1.7.32",
     "canvas-confetti": "^1.9.4",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

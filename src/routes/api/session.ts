@@ -1,31 +1,30 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { passwordInput } from "#/lib/library/input";
 import {
+	hasPasskey,
 	hasPassword,
 	isSignedIn,
 	signIn,
 	signOut,
-} from "#/lib/library/server/auth.server";
+} from "#/lib/auth/server/auth.server";
+import { passwordInput } from "#/lib/library/input";
 import { anyone, readJson, sameSite } from "#/lib/library/server/http.server";
 import type { TManageSession } from "#/types/library";
-
-const withCookie = (cookie: string) =>
-	new Response(null, { status: 204, headers: { "Set-Cookie": cookie } });
 
 export const Route = createFileRoute("/api/session")({
 	server: {
 		handlers: {
 			GET: anyone(
-				({ request }): TManageSession => ({
-					signedIn: isSignedIn(request),
+				async ({ request }): Promise<TManageSession> => ({
+					signedIn: await isSignedIn(request),
 					hasPassword: hasPassword(),
+					hasPasskey: await hasPasskey(),
 				}),
 			),
 			POST: sameSite(async ({ request }) => {
 				const { password } = await readJson(request, passwordInput);
-				return withCookie(signIn(request, password));
+				return signIn(request, password);
 			}),
-			DELETE: sameSite(({ request }) => withCookie(signOut(request))),
+			DELETE: sameSite(({ request }) => signOut(request)),
 		},
 	},
 });

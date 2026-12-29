@@ -1,10 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { isSignedIn } from "#/lib/auth/server/auth.server";
 import {
 	appInput,
 	collectionInput,
 	collectionOrder,
 } from "#/lib/library/input";
-import { isSignedIn } from "#/lib/library/server/auth.server";
 import {
 	addCollection,
 	listCollections,
@@ -21,11 +21,11 @@ import {
 export const Route = createFileRoute("/api/collections/")({
 	server: {
 		handlers: {
-			GET: anyone(({ request }) => {
+			GET: anyone(async ({ request }) => {
 				const { searchParams } = new URL(request.url);
 				return listCollections(
 					check(appInput, searchParams.get("app")),
-					searchParams.has("hidden") && isSignedIn(request),
+					searchParams.has("hidden") && (await isSignedIn(request)),
 				);
 			}),
 			POST: ownerOnly(async ({ request }) => {

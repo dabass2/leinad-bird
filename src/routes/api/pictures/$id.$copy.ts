@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { isSignedIn } from "#/lib/library/server/auth.server";
+import { isSignedIn } from "#/lib/auth/server/auth.server";
 import { RequestError } from "#/lib/library/server/errors";
 import { COPIES } from "#/lib/library/server/files.server";
 import {
@@ -24,7 +24,7 @@ export const Route = createFileRoute("/api/pictures/$id/$copy")({
 						readId(params.id),
 						copy,
 					);
-					if (inTrash && !isSignedIn(request)) {
+					if (inTrash && !(await isSignedIn(request))) {
 						throw new RequestError(404, "Not found");
 					}
 					// With the version in the address, what it points to never changes
