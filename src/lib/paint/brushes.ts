@@ -233,6 +233,8 @@ const midpoint = (a: TInkPoint, b: TInkPoint): TInkPoint => ({
 export class StrokeRenderer {
 	/** Area drawn since `takeDirty` was last called. */
 	private dirty: TRect | null = null;
+	/** Area drawn since the stroke began. */
+	private drawn: TRect | null = null;
 	private last: TInkPoint | null = null;
 	/** The curve runs between midpoints, with the real points as its controls. */
 	private lastMid: TInkPoint | null = null;
@@ -264,12 +266,9 @@ export class StrokeRenderer {
 
 	private touch(x: number, y: number, radius: number) {
 		const r = radius + 2;
-		this.dirty = unionRect(this.dirty, {
-			x: x - r,
-			y: y - r,
-			width: r * 2,
-			height: r * 2,
-		});
+		const rect = { x: x - r, y: y - r, width: r * 2, height: r * 2 };
+		this.dirty = unionRect(this.dirty, rect);
+		this.drawn = unionRect(this.drawn, rect);
 	}
 
 	private dab({ x, y, p }: TInkPoint) {
@@ -356,6 +355,21 @@ export class StrokeRenderer {
 			this.lastMid = mid;
 		}
 		this.last = point;
+	}
+
+	/** Replaces everything drawn so far with these x, y, pressure triplets. */
+	redraw(points: number[]) {
+		const { drawn } = this;
+		if (drawn) {
+			this.ctx.clearRect(drawn.x, drawn.y, drawn.width, drawn.height);
+			this.dirty = unionRect(this.dirty, drawn);
+		}
+		this.drawn = null;
+		this.last = null;
+		this.lastMid = null;
+		for (let i = 0; i + 2 < points.length; i += 3) {
+			this.add(points[i], points[i + 1], points[i + 2]);
+		}
 	}
 
 	/** Draws the final half segment, which `add` holds back. */

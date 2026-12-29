@@ -48,6 +48,11 @@ const PINCH_GRACE_MS = 250;
 const PINCH_GRACE_DISTANCE = 40;
 /** Touches this soon after the pen was near the screen are the drawing hand. */
 const PALM_MS = 350;
+/**
+ * A pen's pressure is all over the place as it lands, so the start of a stroke
+ * is drawn evenly until it is this many screen pixels away.
+ */
+const OPENING_REACH = 40;
 /** The view counts as still once it hasn't moved for this long. */
 const SETTLE_MS = 140;
 /** Wheel events closer together than this belong to one gesture. */
@@ -64,6 +69,8 @@ type TAction =
 			at: TPoint;
 			raw: TPoint;
 			pressure: number;
+			/** Set while a pen is still near where it landed. */
+			opening: { from: TPoint; peak: number } | null;
 			startedAt: number;
 			startScreen: TPoint;
 	  }
@@ -542,7 +549,7 @@ export class PaintViewport {
 			default: {
 				const erase = tool === "eraser";
 				const isPen = e.pointerType === "pen";
-				const pressure = this.pressureOf(e, NEUTRAL_PRESSURE);
+				const pressure = isPen ? e.pressure : NEUTRAL_PRESSURE;
 				this.surface.beginStroke(
 					{
 						brush: erase ? "marker" : settings.brush,
@@ -561,6 +568,7 @@ export class PaintViewport {
 					at: page,
 					raw: page,
 					pressure,
+					opening: isPen ? { from: page, peak: pressure } : null,
 					startedAt: e.timeStamp,
 					startScreen: at,
 				};
@@ -643,10 +651,36 @@ export class PaintViewport {
 		};
 		const moved =
 			Math.hypot(next.x - action.at.x, next.y - action.at.y) * this.view.scale;
+		if (action.opening) this.settleOpening(action, action.opening, next);
 		// Skip sub-pixel jitter
 		if (moved < 0.6) return;
 		action.at = next;
-		this.surface.addPoint(next.x, next.y, action.pressure);
+		this.surface.addPoint(
+			next.x,
+			next.y,
+			action.opening?.peak ?? action.pressure,
+		);
+	}
+
+	/**
+	 * Keeps the start of a pen stroke one width. A dot is as wide as the pen was
+	 * pressed; once it moves on, the start takes the width the line has by then,
+	 * or landing hard would leave a blob at the end of a thin line.
+	 */
+	private settleOpening(
+		action: Extract<TAction, { kind: "stroke" }>,
+		opening: { from: TPoint; peak: number },
+		{ x, y }: TPoint,
+	) {
+		const { pressure } = action;
+		const reach = OPENING_REACH / this.view.scale;
+		if (Math.hypot(x - opening.from.x, y - opening.from.y) >= reach) {
+			action.opening = null;
+			this.surface.levelStroke(pressure);
+		} else if (pressure > opening.peak) {
+			opening.peak = pressure;
+			this.surface.levelStroke(pressure);
+		}
 	}
 
 	private readonly onPointerUp = (e: PointerEvent) => {
@@ -693,7 +727,8 @@ export class PaintViewport {
 		const { action } = this;
 		this.action = null;
 		if (action?.kind === "stroke") {
-			const { raw, at, pressure } = action;
+			const { raw, at, opening } = action;
+			const pressure = opening?.peak ?? action.pressure;
 			// Smoothing lags behind; end where the pointer actually stopped
 			if (raw.x !== at.x || raw.y !== at.y) {
 				this.surface.addPoint(raw.x, raw.y, pressure);

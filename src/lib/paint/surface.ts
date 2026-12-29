@@ -246,6 +246,16 @@ export class PaintSurface {
 		this.numbers.coverage.addPoint(...point);
 	}
 
+	/** Redraws the stroke in progress as if all of it had this pressure. */
+	levelStroke(pressure: number) {
+		if (!this.live) return;
+		const { points } = this.live.op;
+		const level = Math.round(pressure * 100) / 100;
+		for (let i = 2; i < points.length; i += 3) points[i] = level;
+		this.live.renderer.redraw(points);
+		this.numbers.coverage.redrawStroke(points);
+	}
+
 	endStroke() {
 		const live = this.live;
 		if (!live) return;
