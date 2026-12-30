@@ -51,10 +51,10 @@ it("moves the old pictures in once, under the names progress is saved under", as
 	]);
 	const [paint] = await listCollections("paint", false);
 	expect(paint.packs.map((pack) => pack.pictures.length)).toEqual([
-		4, 3, 4, 3, 3, 3, 3,
+		3, 4, 3, 5, 2,
 	]);
-	const inCategories = paint.packs.flatMap((pack) => pack.pictures);
-	expect(new Set(inCategories.map(({ id }) => id)).size).toBe(12);
+	const inPacks = paint.packs.flatMap((pack) => pack.pictures);
+	expect(new Set(inPacks.map(({ id }) => id)).size).toBe(12);
 	// Still there to go back to
 	const [all] = await listCollections("paint", true);
 	expect(all.packs[0]).toMatchObject({ name: "Paintings", hidden: true });
@@ -69,29 +69,50 @@ it("moves the old pictures in once, under the names progress is saved under", as
 	expect(await restarted.listPictures()).toHaveLength(11);
 });
 
-it("leaves a paint pack the owner has changed as it is", async () => {
-	const changed = mkdtempSync(join(tmpdir(), "changed-"));
-	vi.stubEnv("DATA_DIR", changed);
-	vi.resetModules();
-	const first = await import("./collections.server");
-	const [{ packs }] = await first.listCollections("paint", true);
-	const [paintings, ...categories] = packs;
-	for (const { id } of categories) await first.deletePack(id);
-	await first.changePack(paintings.id, {
-		hidden: false,
-		pictureIds: paintings.pictures.slice(1).map(({ id }) => id),
-	});
-	const client = createClient({ url: `file:${join(changed, "library.db")}` });
-	await client.execute("DELETE FROM done WHERE name = 'paint-categories'");
-	client.close();
+it("splits the paint pack once, unless the owner has changed it", async () => {
+	const own = mkdtempSync(join(tmpdir(), "own-"));
+	vi.stubEnv("DATA_DIR", own);
+	/** As if the site starts for the first time since there is a split. */
+	const restart = async () => {
+		const client = createClient({ url: `file:${join(own, "library.db")}` });
+		await client.execute("DELETE FROM done WHERE name = 'paint-packs-split'");
+		client.close();
+		vi.resetModules();
+		return import("./collections.server");
+	};
+	const names = (packs: { name: string }[]) => packs.map(({ name }) => name);
 
 	vi.resetModules();
-	const restarted = await import("./collections.server");
-	const [{ packs: after }] = await restarted.listCollections("paint", false);
-	expect(after.map(({ name }) => name)).toEqual(["Paintings"]);
-	expect(after[0].pictures).toHaveLength(11);
-	rmSync(changed, { recursive: true });
-});
+	const first = await import("./collections.server");
+	const [{ id, packs }] = await first.listCollections("paint", true);
+	const [paintings, ...split] = packs;
+	for (const pack of split) await first.deletePack(pack.id);
+	await first.changePack(paintings.id, { hidden: false });
+	await first.addPack(id, "Mine", [paintings.pictures[0].id]);
+
+	const second = await restart();
+	const [after] = await second.listCollections("paint", true);
+	expect(names(after.packs)).toEqual([
+		"Paintings",
+		"Van Gogh",
+		"By the water",
+		"Mountains and valleys",
+		"Fields and gardens",
+		"Before 1600",
+		"Mine",
+	]);
+
+	for (const pack of after.packs.slice(1, 6)) await second.deletePack(pack.id);
+	await second.changePack(paintings.id, {
+		hidden: false,
+		pictureIds: paintings.pictures.slice(1).map((picture) => picture.id),
+	});
+	const third = await restart();
+	const [changed] = await third.listCollections("paint", true);
+	expect(names(changed.packs)).toEqual(["Paintings", "Mine"]);
+	expect(changed.packs[0]).toMatchObject({ hidden: false });
+	rmSync(own, { recursive: true });
+}, 15_000);
 
 it("gives pictures from before a name and size for puzzles", async () => {
 	const old = mkdtempSync(join(tmpdir(), "old-"));

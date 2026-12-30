@@ -1,7 +1,7 @@
 import { drizzle, type LibSQLDatabase } from "drizzle-orm/libsql";
 import { openDatabase } from "./open.server";
 import * as schema from "./schema";
-import { addPaintCategories, addStarterPictures } from "./starter.server";
+import { addStarterPictures, splitPaintPack } from "./starter.server";
 
 /** Add steps, and never change one that has been released. */
 export const STEPS = [
@@ -68,7 +68,7 @@ async function open(): Promise<TLibraryDb> {
 	const db = drizzle(client, { schema });
 	try {
 		await addStarterPictures(db);
-		await addPaintCategories(db);
+		await splitPaintPack(db);
 	} catch (err) {
 		// The library works without them, and the next start tries again
 		console.error("Couldn't add the starter pictures", err);

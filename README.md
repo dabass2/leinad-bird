@@ -11,7 +11,7 @@ npm run dev
 
 # Managing pictures
 
-`/manage` is where pictures are uploaded and put into collections and packs. `/puzzle` and `/paint` show whatever is in there, each with collections of its own. On `/paint`, every pack is a category.
+`/manage` is where pictures are uploaded and put into collections and packs. `/puzzle` and `/paint` show whatever is in there, each with collections of its own.
 
 To run it on your own computer:
 

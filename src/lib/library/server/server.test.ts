@@ -30,7 +30,7 @@ import {
 // Tested by itself, in starter.test.ts
 vi.mock("./starter.server", () => ({
 	addStarterPictures: async () => {},
-	addPaintCategories: async () => {},
+	splitPaintPack: async () => {},
 }));
 
 const folder = mkdtempSync(join(tmpdir(), "library-"));

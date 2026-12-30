@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { and, asc, eq, inArray, max } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, max, sql } from "drizzle-orm";
 import { cutSize } from "../sizes";
 import { keepAsFull } from "./convert.server";
 import type { TLibraryDb } from "./db.server";
@@ -95,18 +95,7 @@ const PAINT_PACKS: [string, TName[]][] = [
 	[PAINT_PACK, PICTURES.map(([name]) => name)],
 ];
 
-const PAINT_CATEGORIES_DONE = "paint-categories";
-/** What the one pack for painting was split into later. */
-const PAINT_CATEGORIES: [string, TName[]][] = [
-	// The ones that turn into the fewest areas
-	["Quicker to paint", ["great-wave", "matterhorn", "oxbow", "venice"]],
-	["Van Gogh", ["wheat-field", "cypresses", "irises"]],
-	["By the water", ["boating", "great-wave", "venice", "sainte-adresse"]],
-	["Mountains", ["andes", "matterhorn", "oxbow"]],
-	["Flowers and gardens", ["irises", "sainte-adresse", "unicorn"]],
-	["Fields and trees", ["harvesters", "wheat-field", "cypresses"]],
-	["People", ["sainte-adresse", "boating", "harvesters"]],
-];
+const PAINT_SPLIT = "paint-packs-split";
 
 /**
  * Puts the pictures both apps always had in a library that hasn't had them yet,
@@ -218,20 +207,25 @@ async function addCollections(db: TLibraryDb, idOf: Map<TName, number>) {
 }
 
 /**
- * Splits the pack of all starter pictures for painting into categories. Hides
- * that pack rather than deleting it, so it can be put back in /manage. Once
- * only, and not if the owner has changed what's in it, renamed it or hidden it.
+ * Splits the pack of all starter pictures for painting into the packs puzzles
+ * have. Hides that pack rather than deleting it, so it can be put back in
+ * /manage. Once only, and not if the owner has changed what's in it, renamed it
+ * or hidden it.
  */
-export async function addPaintCategories(db: TLibraryDb) {
+export async function splitPaintPack(db: TLibraryDb) {
 	const already = await db
 		.select()
 		.from(done)
-		.where(eq(done.name, PAINT_CATEGORIES_DONE));
+		.where(eq(done.name, PAINT_SPLIT));
 	if (already.length > 0) return;
-	const markDone = db.insert(done).values({ name: PAINT_CATEGORIES_DONE });
+	const markDone = db.insert(done).values({ name: PAINT_SPLIT });
 
 	const [pack] = await db
-		.select({ id: packs.id, collectionId: packs.collectionId })
+		.select({
+			id: packs.id,
+			collectionId: packs.collectionId,
+			position: packs.position,
+		})
 		.from(packs)
 		.innerJoin(collections, eq(collections.id, packs.collectionId))
 		.where(
@@ -258,21 +252,28 @@ export async function addPaintCategories(db: TLibraryDb) {
 		return;
 	}
 
-	const [[{ lastId }], [{ lastPosition }]] = await db.batch([
-		db.select({ lastId: max(packs.id) }).from(packs),
-		db.select({ lastPosition: max(packs.position) }).from(packs),
-	]);
-	const rows = PAINT_CATEGORIES.map(([name], index) => ({
+	const [{ lastId }] = await db.select({ lastId: max(packs.id) }).from(packs);
+	const rows = PUZZLE_PACKS.map(([name], index) => ({
 		id: (lastId ?? 0) + 1 + index,
 		collectionId: pack.collectionId,
 		name,
 		hidden: false,
-		position: (lastPosition ?? 0) + 1 + index,
+		position: pack.position + 1 + index,
 	}));
 	await db.batch([
+		// Makes room, so they come where the old one was
+		db
+			.update(packs)
+			.set({ position: sql`${packs.position} + ${rows.length}` })
+			.where(
+				and(
+					eq(packs.collectionId, pack.collectionId),
+					gt(packs.position, pack.position),
+				),
+			),
 		db.insert(packs).values(rows),
 		db.insert(packPictures).values(
-			PAINT_CATEGORIES.flatMap(([, names], index) =>
+			PUZZLE_PACKS.flatMap(([, names], index) =>
 				names.map((name, position) => ({
 					packId: rows[index].id,
 					pictureId: idOf.get(name) ?? 0,
