@@ -1,6 +1,7 @@
 import { getRouteApi, Link } from "@tanstack/react-router";
 import { Search } from "lucide-react";
 import { useId, useState } from "react";
+import { FilterChips } from "#/components/ui/filter-chips";
 import { usePuzzleTheme } from "#/hooks/usePuzzleTheme";
 import {
 	countFinished,
@@ -154,9 +155,6 @@ function Packs({
 	);
 }
 
-const CHIP =
-	"h-11 shrink-0 cursor-pointer rounded-full border px-4.5 text-[0.9375rem] font-bold";
-
 export function PuzzleHome() {
 	const id = useId();
 	const library = route.useLoaderData();
@@ -207,35 +205,18 @@ export function PuzzleHome() {
 					</label>
 				</search>
 				{hasChoice && (
-					<div
-						role="toolbar"
-						aria-label="Collections"
-						className="-mx-4 flex gap-2 overflow-x-auto px-4 py-0.5 [scrollbar-width:none] md:m-0 md:p-0.5"
-					>
-						{[undefined, ...library.collections].map((each) => (
-							<button
-								key={each?.id ?? "all"}
-								type="button"
-								aria-pressed={each === chosen}
-								onClick={() =>
-									navigate({
-										search: { collection: each?.id },
-										replace: true,
-										resetScroll: false,
-									})
-								}
-								className={cn(
-									CHIP,
-									FOCUS,
-									each === chosen
-										? "border-(--tile-solid-bg) bg-(--tile-solid-bg) text-(--tile-solid-ink)"
-										: "border-(--puzzle-line) bg-(--puzzle-control)",
-								)}
-							>
-								{each?.name ?? "All"}
-							</button>
-						))}
-					</div>
+					<FilterChips
+						label="Collections"
+						options={library.collections}
+						chosen={chosen?.id}
+						onChoose={(collection) =>
+							navigate({
+								search: { collection },
+								replace: true,
+								resetScroll: false,
+							})
+						}
+					/>
 				)}
 			</div>
 

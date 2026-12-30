@@ -50,7 +50,14 @@ it("moves the old pictures in once, under the names progress is saved under", as
 		3, 4, 3, 5, 2,
 	]);
 	const [paint] = await listCollections("paint", false);
-	expect(paint.packs[0].pictures).toHaveLength(12);
+	expect(paint.packs.map((pack) => pack.pictures.length)).toEqual([
+		4, 3, 4, 3, 3, 3, 3,
+	]);
+	const inCategories = paint.packs.flatMap((pack) => pack.pictures);
+	expect(new Set(inCategories.map(({ id }) => id)).size).toBe(12);
+	// Still there to go back to
+	const [all] = await listCollections("paint", true);
+	expect(all.packs[0]).toMatchObject({ name: "Paintings", hidden: true });
 	const { file } = await readPictureFile(pictures[0].id, "small");
 	expect(file.length).toBeGreaterThan(1000);
 
@@ -60,6 +67,30 @@ it("moves the old pictures in once, under the names progress is saved under", as
 	vi.resetModules();
 	const restarted = await import("./pictures.server");
 	expect(await restarted.listPictures()).toHaveLength(11);
+});
+
+it("leaves a paint pack the owner has changed as it is", async () => {
+	const changed = mkdtempSync(join(tmpdir(), "changed-"));
+	vi.stubEnv("DATA_DIR", changed);
+	vi.resetModules();
+	const first = await import("./collections.server");
+	const [{ packs }] = await first.listCollections("paint", true);
+	const [paintings, ...categories] = packs;
+	for (const { id } of categories) await first.deletePack(id);
+	await first.changePack(paintings.id, {
+		hidden: false,
+		pictureIds: paintings.pictures.slice(1).map(({ id }) => id),
+	});
+	const client = createClient({ url: `file:${join(changed, "library.db")}` });
+	await client.execute("DELETE FROM done WHERE name = 'paint-categories'");
+	client.close();
+
+	vi.resetModules();
+	const restarted = await import("./collections.server");
+	const [{ packs: after }] = await restarted.listCollections("paint", false);
+	expect(after.map(({ name }) => name)).toEqual(["Paintings"]);
+	expect(after[0].pictures).toHaveLength(11);
+	rmSync(changed, { recursive: true });
 });
 
 it("gives pictures from before a name and size for puzzles", async () => {

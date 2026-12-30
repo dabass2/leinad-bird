@@ -617,8 +617,8 @@ a {
   display: none;
 }
 
-/* Puzzle pages use the site's colours, but flat, so that the pictures stand
-   out. Set on <body> by usePuzzleTheme. */
+/* Puzzle pages and the choice of paintings use the site's colours, but flat, so
+   that the pictures stand out. Set on <body> by usePuzzleTheme. */
 .puzzle-page {
   --bg-base: #fefcef;
   --header-bg: rgba(251, 255, 248, 0.88);
