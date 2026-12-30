@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { searchCollections } from "#/lib/library/search";
 import type { TCollection, TPicture } from "#/types/library";
 import {
 	allPacks,
 	countFinished,
 	maxPiecesFor,
 	packOf,
-	searchPuzzles,
 	toPuzzleLibrary,
 } from "./library";
 
@@ -80,7 +80,10 @@ describe("puzzle library", () => {
 
 	it("finds packs by name and pictures by artist, title or tag, once", () => {
 		const names = (query: string) => {
-			const { collections, pictures } = searchPuzzles(library, query);
+			const { collections, pictures } = searchCollections(
+				library.collections,
+				query,
+			);
 			return [
 				...collections.flatMap(({ packs }) => packs.map(({ name }) => name)),
 				...pictures.map(({ title }) => title),

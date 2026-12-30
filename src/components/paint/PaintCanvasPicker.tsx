@@ -1,7 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
-import { ImagePlus, Trash2 } from "lucide-react";
+import { getRouteApi, Link, useNavigate } from "@tanstack/react-router";
+import { ArrowLeft, ChevronRight, ImagePlus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { FilterChips } from "#/components/library/FilterChips";
+import { LibrarySearch } from "#/components/library/LibrarySearch";
+import { PackCover } from "#/components/library/PackCover";
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -15,12 +18,17 @@ import {
 } from "#/components/ui/alert-dialog";
 import { Button } from "#/components/ui/button";
 import { Spinner } from "#/components/ui/spinner";
+import { usePuzzleTheme } from "#/hooks/usePuzzleTheme";
 import { shownCollectionsQuery } from "#/lib/library/api";
+import { searchCollections } from "#/lib/library/search";
 import { deletePainting, listPaintings } from "#/lib/paint/browserPages";
 import { readPhoto, saveNumberPage } from "#/lib/paint/photo";
-import type { TPicture } from "#/types/library";
+import { cn } from "#/lib/utils";
+import type { TCollection, TLibraryPack, TPicture } from "#/types/library";
 import type { TNumberArt, TSavedCanvas } from "#/types/paint";
 import { PhotoToNumbers } from "./PhotoToNumbers";
+
+const route = getRouteApi("/paint/");
 
 const relativeTime = new Intl.RelativeTimeFormat(undefined, {
 	numeric: "auto",
@@ -66,82 +74,307 @@ function DeleteCanvasButton({ onDelete }: { onDelete: () => void }) {
 	);
 }
 
-const TILE =
-	"flex cursor-pointer touch-manipulation flex-col overflow-hidden rounded-2xl border border-(--line) bg-(--surface) text-left text-(--sea-ink) transition hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--ring)";
-const TILE_GRID = "grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4";
-const HEADING =
-	"m-0 mb-3 text-3xl font-extrabold tracking-tight text-(--sea-ink)";
-
-/** Pictures from the library, by collection. */
-function LibraryPictures({
-	disabled,
-	onChoose,
-}: {
-	disabled: boolean;
-	onChoose: (picture: TPicture) => void;
-}) {
-	const { data, isError, refetch } = useQuery({
-		...shownCollectionsQuery("paint"),
-		staleTime: 60_000,
-	});
-	if (isError && !data) {
-		return (
-			<p className="m-0 flex flex-wrap items-center gap-3 text-sm">
-				Couldn't load the pictures.
-				<Button size="sm" variant="outline" onClick={() => refetch()}>
-					Try again
-				</Button>
-			</p>
-		);
-	}
-	if (!data) return <Spinner className="size-8" />;
-	const collections = data
+/** Leaves out what's empty, as there would be nothing to paint. */
+const withPictures = (collections: TCollection[]) =>
+	collections
 		.map(({ packs, ...rest }) => ({
 			...rest,
 			packs: packs.filter(({ pictures }) => pictures.length > 0),
 		}))
 		.filter(({ packs }) => packs.length > 0);
-	if (!collections.length) return null;
+
+const countPictures = ({ length }: TPicture[]) =>
+	length === 1 ? "1 picture" : `${length} pictures`;
+
+const FOCUS =
+	"focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-(--ring)";
+const HEADING = "m-0 text-xl font-extrabold tracking-tight";
+/** Goes on past the edges of the page on phones, to show that it scrolls. */
+const SHELF =
+	"-mx-4 mt-3 mb-0 flex list-none gap-3 overflow-x-auto overscroll-x-contain px-4 py-1 [scrollbar-width:none] md:-mx-1 md:gap-4 md:px-1 md:[scrollbar-width:thin]";
+
+/** Pages that were started, last painted first. */
+function YourPaintings({
+	canvases,
+	onDelete,
+}: {
+	canvases: TSavedCanvas[];
+	onDelete: (id: string) => void;
+}) {
 	return (
-		<>
-			<h2 className="m-0 mb-3 text-lg font-bold text-(--sea-ink)">
-				Or pick a picture
-			</h2>
-			{collections.map(({ id, name, packs }) => (
-				<section key={id} className="mb-8">
-					<h3 className="m-0 mb-3 font-bold text-(--sea-ink)">{name}</h3>
-					{packs.map((pack) => (
-						<div key={pack.id} className="mb-5">
-							{packs.length > 1 && (
-								<h4 className="m-0 mb-2 text-sm font-semibold">{pack.name}</h4>
-							)}
-							<div className={TILE_GRID}>
-								{pack.pictures.map((picture) => (
-									<button
-										key={picture.id}
-										type="button"
-										disabled={disabled}
-										onClick={() => onChoose(picture)}
-										className={TILE}
-									>
-										<img
-											src={picture.smallUrl}
-											alt=""
-											loading="lazy"
-											className="aspect-square w-full border-b border-(--line) object-cover"
-										/>
-										<div className="px-3 py-2.5 text-sm sm:px-4">
-											<div className="font-bold">{picture.title}</div>
-											{picture.artist}
-										</div>
-									</button>
-								))}
-							</div>
-						</div>
-					))}
-				</section>
+		<ul className={SHELF}>
+			{canvases.map(({ id, thumbnail, updatedAt }) => (
+				<li key={id} className="shrink-0">
+					<Link
+						to="/paint/$canvasId"
+						params={{ canvasId: id }}
+						className={cn(
+							"block h-36 min-w-28 overflow-hidden rounded-lg border border-(--puzzle-line) bg-white md:h-44",
+							FOCUS,
+						)}
+						aria-label={`Open painting from ${formatUpdatedAt(updatedAt)}`}
+					>
+						{thumbnail && (
+							<img
+								src={thumbnail}
+								alt=""
+								className="mx-auto h-full w-auto max-w-[80vw] object-contain"
+							/>
+						)}
+					</Link>
+					<div className="flex items-center justify-between gap-1 text-sm text-muted-foreground">
+						{formatUpdatedAt(updatedAt)}
+						<DeleteCanvasButton onDelete={() => onDelete(id)} />
+					</div>
+				</li>
 			))}
-		</>
+		</ul>
+	);
+}
+
+type TPictureChoice = {
+	/** The picture that's being opened, if any */
+	opening: number | null;
+	disabled: boolean;
+	onChoose: (picture: TPicture) => void;
+};
+
+function PictureButton({
+	picture,
+	opening,
+	disabled,
+	onChoose,
+}: TPictureChoice & { picture: TPicture }) {
+	const { id, title, artist, width, height, smallUrl } = picture;
+	return (
+		<button
+			type="button"
+			disabled={disabled}
+			onClick={() => onChoose(picture)}
+			className={cn(
+				"block w-full cursor-pointer touch-manipulation rounded-lg text-left disabled:cursor-default",
+				FOCUS,
+			)}
+		>
+			<span
+				style={{ aspectRatio: width / height }}
+				className="relative block w-full overflow-hidden rounded-lg bg-(--puzzle-panel)"
+			>
+				<img
+					src={smallUrl}
+					alt=""
+					loading="lazy"
+					decoding="async"
+					className="block size-full object-cover"
+				/>
+				{opening === id && (
+					<span className="absolute inset-0 grid place-items-center bg-background/60">
+						<Spinner className="size-8" />
+					</span>
+				)}
+			</span>
+			<span className="mt-2 block truncate text-[0.9375rem] leading-tight font-bold">
+				{title}
+			</span>
+			<span className="mt-0.5 block truncate text-sm text-muted-foreground">
+				{artist}
+			</span>
+		</button>
+	);
+}
+
+/** One row of a pack, all equally high. Any more scroll sideways. */
+function PictureShelf({
+	pictures,
+	...choice
+}: TPictureChoice & { pictures: TPicture[] }) {
+	return (
+		<ul className={cn(SHELF, "[--row:150px] md:[--row:200px]")}>
+			{pictures.map((picture) => (
+				<li
+					key={picture.id}
+					className="max-w-[85vw] shrink-0"
+					style={{
+						width: `calc(var(--row) * ${picture.width / picture.height})`,
+					}}
+				>
+					<PictureButton picture={picture} {...choice} />
+				</li>
+			))}
+		</ul>
+	);
+}
+
+/** All pictures, in rows that fill the width. */
+function PictureRows({
+	pictures,
+	...choice
+}: TPictureChoice & { pictures: TPicture[] }) {
+	return (
+		<ul className="mt-4 mb-0 flex list-none flex-wrap gap-x-3 gap-y-5 p-0 [--row:115px] md:gap-x-4 md:gap-y-6 md:[--row:240px]">
+			{pictures.map((picture) => {
+				const ratio = picture.width / picture.height;
+				return (
+					<li
+						key={picture.id}
+						className="min-w-0"
+						style={{ flex: `${ratio} 1 calc(var(--row) * ${ratio})` }}
+					>
+						<PictureButton picture={picture} {...choice} />
+					</li>
+				);
+			})}
+			{/* Takes up the rest of the last row, so its pictures don't get huge */}
+			<li aria-hidden className="h-0 grow-[100]" />
+		</ul>
+	);
+}
+
+function PackCards({ packs }: { packs: TLibraryPack[] }) {
+	return (
+		<ul className="m-0 mt-3 grid list-none grid-cols-2 gap-x-3 gap-y-6 p-0 md:grid-cols-3 md:gap-x-4 lg:grid-cols-4">
+			{packs.map(({ id, name, pictures }) => (
+				<li key={id}>
+					<Link
+						to="/paint"
+						search={{ pack: id }}
+						className={cn(
+							"block rounded-2xl text-(--sea-ink)! no-underline",
+							FOCUS,
+						)}
+					>
+						<PackCover pictures={pictures} />
+						<span className="mt-2.5 block text-base leading-tight font-extrabold tracking-tight">
+							{name}
+						</span>
+						<span className="mt-0.5 block text-sm text-muted-foreground">
+							{countPictures(pictures)}
+						</span>
+					</Link>
+				</li>
+			))}
+		</ul>
+	);
+}
+
+/** Everything in one collection, a row for each pack. */
+function PackShelves({
+	packs,
+	...choice
+}: TPictureChoice & { packs: TLibraryPack[] }) {
+	return packs.map(({ id, name, pictures }) => (
+		<section key={id} aria-label={name}>
+			<h2 className={HEADING}>
+				<Link
+					to="/paint"
+					search={{ pack: id }}
+					className={cn(
+						"inline-flex items-center gap-1 rounded-sm text-(--sea-ink)! no-underline",
+						FOCUS,
+					)}
+				>
+					{name}
+					<ChevronRight className="size-5" aria-hidden />
+				</Link>
+			</h2>
+			<PictureShelf pictures={pictures} {...choice} />
+		</section>
+	));
+}
+
+/** All pictures of a pack, as a page of its own. */
+function PackPictures({
+	pack,
+	collection,
+	...choice
+}: TPictureChoice & { pack: TLibraryPack; collection: TCollection }) {
+	return (
+		<div>
+			<header className="flex items-center gap-4 rounded-3xl bg-(--puzzle-band) p-4 md:gap-5 md:px-6 md:py-7">
+				<Link
+					to="/paint"
+					search={{ collection: collection.id }}
+					aria-label={collection.name}
+					title={collection.name}
+					className={cn(
+						"grid size-12 shrink-0 place-items-center rounded-full bg-(--puzzle-surface) text-(--sea-ink)!",
+						FOCUS,
+					)}
+				>
+					<ArrowLeft className="size-5" aria-hidden />
+				</Link>
+				<div className="min-w-0 flex-1">
+					<h1 className="m-0 text-2xl leading-[1.05] font-extrabold tracking-tight text-balance sm:text-4xl md:text-5xl">
+						{pack.name}
+					</h1>
+					<p className="mt-1.5 mb-0 text-[0.9375rem] font-semibold">
+						{countPictures(pack.pictures)} from {collection.name}
+					</p>
+				</div>
+			</header>
+			<PictureRows pictures={pack.pictures} {...choice} />
+		</div>
+	);
+}
+
+/** The library: packs by collection, a collection's pictures, or a search. */
+function LibraryPictures({
+	collections,
+	...choice
+}: TPictureChoice & { collections: TCollection[] }) {
+	const search = route.useSearch();
+	const navigate = route.useNavigate();
+	const [query, setQuery] = useState("");
+	const hasChoice = collections.length > 1;
+	// None if it has since been deleted or hidden
+	const chosen = hasChoice
+		? collections.find(({ id }) => id === search.collection)
+		: collections[0];
+	const isSearching = query.trim() !== "";
+	const found = searchCollections(chosen ? [chosen] : collections, query);
+
+	return (
+		<div className="flex flex-col gap-7 md:gap-9">
+			<div className="flex flex-col gap-3 md:flex-row md:items-start">
+				<LibrarySearch query={query} onChange={setQuery} />
+				{hasChoice && (
+					<FilterChips
+						label="Collections"
+						options={collections}
+						chosen={chosen?.id}
+						onChoose={(collection) =>
+							navigate({
+								search: { collection },
+								replace: true,
+								resetScroll: false,
+							})
+						}
+						className="md:flex-wrap"
+					/>
+				)}
+			</div>
+			{chosen && !isSearching ? (
+				<PackShelves packs={chosen.packs} {...choice} />
+			) : (
+				found.collections.map(({ id, name, packs }) => (
+					<section key={id} aria-label={name}>
+						<h2 className={HEADING}>{name}</h2>
+						<PackCards packs={packs} />
+					</section>
+				))
+			)}
+			{isSearching && found.pictures.length > 0 && (
+				<section aria-label="Pictures">
+					<h2 className={HEADING}>Pictures</h2>
+					<PictureRows pictures={found.pictures} {...choice} />
+				</section>
+			)}
+			{isSearching && !found.collections.length && !found.pictures.length && (
+				<p className="m-0 py-10 text-center text-muted-foreground">
+					Nothing matches "{query.trim()}".
+				</p>
+			)}
+		</div>
 	);
 }
 
@@ -153,7 +386,16 @@ export function PaintCanvasPicker() {
 	const [photoStatus, setPhotoStatus] = useState<"idle" | "busy" | "error">(
 		"idle",
 	);
+	const [opening, setOpening] = useState<number | null>(null);
 	const fileInputRef = useRef<HTMLInputElement>(null);
+
+	const { pack: packId } = route.useSearch();
+	const library = useQuery({
+		...shownCollectionsQuery("paint"),
+		select: withPictures,
+		staleTime: 60_000,
+	});
+	usePuzzleTheme();
 
 	useEffect(() => {
 		let cancelled = false;
@@ -177,7 +419,11 @@ export function PaintCanvasPicker() {
 		}
 	};
 
-	const choosePhoto = async (source: File | string) => {
+	const choosePhoto = async (
+		source: File | string,
+		id: number | null = null,
+	) => {
+		setOpening(id);
 		setPhotoStatus("busy");
 		try {
 			setPhoto(await readPhoto(source));
@@ -194,65 +440,103 @@ export function PaintCanvasPicker() {
 		navigate({ to: "/paint/$canvasId", params: { canvasId } });
 	};
 
-	return (
-		<main className="page-wrap px-4 pt-8 pb-8">
-			{(loadError || (canvases && canvases.length > 0)) && (
-				<section className="mb-8">
-					<h2 className={HEADING}>Your paintings</h2>
-					{loadError ? (
-						<p className="text-sm">Couldn't load your saved paintings.</p>
-					) : (
-						<div className={TILE_GRID}>
-							{canvases?.map(({ id, thumbnail, updatedAt }) => (
-								<div key={id} className={TILE}>
-									<Link
-										to="/paint/$canvasId"
-										params={{ canvasId: id }}
-										className="block aspect-square overflow-hidden border-b border-(--line) bg-white"
-										aria-label={`Open painting from ${formatUpdatedAt(updatedAt)}`}
-									>
-										{thumbnail && (
-											<img
-												src={thumbnail}
-												alt=""
-												className="size-full object-contain"
-											/>
-										)}
-									</Link>
-									<div className="flex items-center justify-between gap-1 py-1 pr-1 pl-3 text-sm sm:pl-4">
-										{formatUpdatedAt(updatedAt)}
-										<DeleteCanvasButton onDelete={() => handleDelete(id)} />
-									</div>
-								</div>
-							))}
-						</div>
-					)}
-				</section>
-			)}
+	const isFindingPack = packId !== undefined && library.isPending;
+	const isBusy = photoStatus === "busy";
+	const choice: TPictureChoice = {
+		opening: isBusy ? opening : null,
+		disabled: isBusy,
+		onChoose: ({ id, fullUrl }) => choosePhoto(fullUrl, id),
+	};
+	// None if it has since been deleted or hidden
+	const opened = library.data
+		?.flatMap((collection) =>
+			collection.packs.map((pack) => ({ pack, collection })),
+		)
+		.find(({ pack }) => pack.id === packId);
 
-			<h1 className={HEADING}>Paint by number</h1>
-			<p className="mt-0 mb-4 max-w-prose">
-				Pick a photo and it becomes a numbered page to color in. Your paintings
-				stay in this browser, on this device.
+	return (
+		<main className="page-wrap flex flex-col gap-7 pt-4 pb-8 text-(--sea-ink) md:gap-9 md:pt-6">
+			{!opened && !isFindingPack && (
+				<>
+					{(loadError || (canvases && canvases.length > 0)) && (
+						<section aria-label="Your paintings">
+							<h2 className={HEADING}>Your paintings</h2>
+							{loadError ? (
+								<p className="text-sm">Couldn't load your saved paintings.</p>
+							) : (
+								<YourPaintings
+									canvases={canvases ?? []}
+									onDelete={handleDelete}
+								/>
+							)}
+						</section>
+					)}
+
+					<header className="flex flex-col overflow-hidden rounded-3xl bg-(--puzzle-band) md:h-76 md:flex-row-reverse">
+						{/* Made with the site's own converter, from Van Gogh's Irises */}
+						<img
+							src="/paint/half-painted.webp"
+							alt=""
+							className="block h-44 w-full object-cover object-[50%_45%] md:h-full md:w-[58%]"
+						/>
+						<div className="flex flex-1 flex-col items-start justify-center gap-4 p-5 md:p-9">
+							<h1 className="m-0 text-3xl leading-[1.05] font-extrabold tracking-tight text-balance md:text-5xl">
+								Paint by number
+							</h1>
+							<p className="m-0 text-pretty">
+								Turn a photo of yours into a numbered page, or pick a picture
+								below.
+							</p>
+							<button
+								type="button"
+								disabled={isBusy}
+								onClick={() => fileInputRef.current?.click()}
+								className={cn(
+									"flex h-12 cursor-pointer touch-manipulation items-center gap-2.5 rounded-full bg-(--tile-solid-bg) px-5.5 font-bold text-(--tile-solid-ink) hover:bg-(--tile-solid-hover) disabled:cursor-default",
+									FOCUS,
+								)}
+							>
+								{isBusy && opening === null ? (
+									<Spinner />
+								) : (
+									<ImagePlus className="size-5" aria-hidden />
+								)}
+								Choose a photo
+							</button>
+						</div>
+					</header>
+				</>
+			)}
+			<output
+				className={cn(
+					"-mt-3 text-sm font-semibold",
+					photoStatus !== "error" && "sr-only",
+				)}
+			>
+				{photoStatus === "error" &&
+					"That picture couldn't be opened. Try another."}
+			</output>
+
+			{library.isError && !library.data && (
+				<p className="m-0 flex flex-wrap items-center gap-3 text-sm">
+					Couldn't load the pictures.
+					<Button size="sm" variant="outline" onClick={() => library.refetch()}>
+						Try again
+					</Button>
+				</p>
+			)}
+			{library.isPending && <Spinner className="mx-auto my-10 size-8" />}
+			{opened ? (
+				<PackPictures {...opened} {...choice} />
+			) : (
+				library.data &&
+				library.data.length > 0 && (
+					<LibraryPictures collections={library.data} {...choice} />
+				)
+			)}
+			<p className="m-0 text-sm text-muted-foreground">
+				Your paintings stay in this browser, on this device.
 			</p>
-			<div className="mb-8 flex flex-wrap items-center gap-3">
-				<Button
-					size="lg"
-					disabled={photoStatus === "busy"}
-					onClick={() => fileInputRef.current?.click()}
-				>
-					{photoStatus === "busy" ? <Spinner /> : <ImagePlus />}
-					Choose a photo
-				</Button>
-				<output className="text-sm">
-					{photoStatus === "error" &&
-						"That picture couldn't be opened. Try another."}
-				</output>
-			</div>
-			<LibraryPictures
-				disabled={photoStatus === "busy"}
-				onChoose={({ fullUrl }) => choosePhoto(fullUrl)}
-			/>
 			<PhotoToNumbers
 				photo={photo}
 				onClose={() => setPhoto(null)}

@@ -28,7 +28,10 @@ import {
 } from "./pictures.server";
 
 // Tested by itself, in starter.test.ts
-vi.mock("./starter.server", () => ({ addStarterPictures: async () => {} }));
+vi.mock("./starter.server", () => ({
+	addStarterPictures: async () => {},
+	splitPaintPack: async () => {},
+}));
 
 const folder = mkdtempSync(join(tmpdir(), "library-"));
 beforeAll(() => vi.stubEnv("DATA_DIR", folder));

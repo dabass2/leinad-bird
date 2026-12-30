@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { eq, inArray } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, max, sql } from "drizzle-orm";
 import { cutSize } from "../sizes";
 import { keepAsFull } from "./convert.server";
 import type { TLibraryDb } from "./db.server";
@@ -90,9 +90,12 @@ const PUZZLE_PACKS: [string, TName[]][] = [
 	],
 	["Before 1600", ["unicorn", "harvesters"]],
 ];
+const PAINT_PACK = "Paintings";
 const PAINT_PACKS: [string, TName[]][] = [
-	["Paintings", PICTURES.map(([name]) => name)],
+	[PAINT_PACK, PICTURES.map(([name]) => name)],
 ];
+
+const PAINT_SPLIT = "paint-packs-split";
 
 /**
  * Puts the pictures both apps always had in a library that hasn't had them yet,
@@ -200,5 +203,85 @@ async function addCollections(db: TLibraryDb, idOf: Map<TName, number>) {
 			)
 			.onConflictDoNothing(),
 		db.insert(done).values({ name: DONE }),
+	]);
+}
+
+/**
+ * Splits the pack of all starter pictures for painting into the packs puzzles
+ * have. Hides that pack rather than deleting it, so it can be put back in
+ * /manage. Once only, and not if the owner has changed what's in it, renamed it
+ * or hidden it.
+ */
+export async function splitPaintPack(db: TLibraryDb) {
+	const already = await db
+		.select()
+		.from(done)
+		.where(eq(done.name, PAINT_SPLIT));
+	if (already.length > 0) return;
+	const markDone = db.insert(done).values({ name: PAINT_SPLIT });
+
+	const [pack] = await db
+		.select({
+			id: packs.id,
+			collectionId: packs.collectionId,
+			position: packs.position,
+		})
+		.from(packs)
+		.innerJoin(collections, eq(collections.id, packs.collectionId))
+		.where(
+			and(
+				eq(collections.app, "paint"),
+				eq(packs.name, PAINT_PACK),
+				eq(packs.hidden, false),
+			),
+		)
+		.orderBy(asc(packs.id))
+		.limit(1);
+	const inPack = pack
+		? await db
+				.select({ id: pictures.id, name: pictures.puzzleId })
+				.from(packPictures)
+				.innerJoin(pictures, eq(pictures.id, packPictures.pictureId))
+				.where(eq(packPictures.packId, pack.id))
+		: [];
+	const idOf = new Map(inPack.map(({ id, name }) => [name, id]));
+	const isUntouched =
+		idOf.size === PICTURES.length && PICTURES.every(([name]) => idOf.has(name));
+	if (!isUntouched) {
+		await markDone;
+		return;
+	}
+
+	const [{ lastId }] = await db.select({ lastId: max(packs.id) }).from(packs);
+	const rows = PUZZLE_PACKS.map(([name], index) => ({
+		id: (lastId ?? 0) + 1 + index,
+		collectionId: pack.collectionId,
+		name,
+		hidden: false,
+		position: pack.position + 1 + index,
+	}));
+	await db.batch([
+		// Makes room, so they come where the old one was
+		db
+			.update(packs)
+			.set({ position: sql`${packs.position} + ${rows.length}` })
+			.where(
+				and(
+					eq(packs.collectionId, pack.collectionId),
+					gt(packs.position, pack.position),
+				),
+			),
+		db.insert(packs).values(rows),
+		db.insert(packPictures).values(
+			PUZZLE_PACKS.flatMap(([, names], index) =>
+				names.map((name, position) => ({
+					packId: rows[index].id,
+					pictureId: idOf.get(name) ?? 0,
+					position,
+				})),
+			),
+		),
+		db.update(packs).set({ hidden: true }).where(eq(packs.id, pack.id)),
+		markDone,
 	]);
 }

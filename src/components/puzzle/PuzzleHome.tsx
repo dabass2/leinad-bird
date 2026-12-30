@@ -1,13 +1,11 @@
 import { getRouteApi, Link } from "@tanstack/react-router";
-import { Search } from "lucide-react";
 import { useId, useState } from "react";
+import { FilterChips } from "#/components/library/FilterChips";
+import { LibrarySearch } from "#/components/library/LibrarySearch";
+import { PackCover } from "#/components/library/PackCover";
 import { usePuzzleTheme } from "#/hooks/usePuzzleTheme";
-import {
-	countFinished,
-	packOf,
-	searchPuzzles,
-	type TPack,
-} from "#/lib/puzzle/library";
+import { searchCollections } from "#/lib/library/search";
+import { countFinished, packOf, type TPack } from "#/lib/puzzle/library";
 import {
 	clearProgress,
 	readProgress,
@@ -23,35 +21,6 @@ const route = getRouteApi("/puzzle/");
 
 const FOCUS =
 	"focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-(--ring)";
-
-function PackCover({ pack }: { pack: TPack }) {
-	const [first, ...rest] = pack.pictures.slice(0, 3);
-	return (
-		<span className="flex aspect-4/3 gap-0.75 overflow-hidden rounded-2xl">
-			<img
-				src={first.smallUrl}
-				alt=""
-				loading="lazy"
-				decoding="async"
-				className="block h-full min-w-0 flex-2 object-cover"
-			/>
-			{rest.length > 0 && (
-				<span className="flex min-w-0 flex-1 flex-col gap-0.75">
-					{rest.map(({ id, smallUrl }) => (
-						<img
-							key={id}
-							src={smallUrl}
-							alt=""
-							loading="lazy"
-							decoding="async"
-							className="block min-h-0 w-full flex-1 object-cover"
-						/>
-					))}
-				</span>
-			)}
-		</span>
-	);
-}
 
 function Packs({
 	packs,
@@ -75,7 +44,7 @@ function Packs({
 								FOCUS,
 							)}
 						>
-							<PackCover pack={pack} />
+							<PackCover pictures={pack.pictures} />
 							<span className="mt-2.5 flex items-center gap-2.5">
 								<span className="min-w-0 flex-1">
 									<span className="block text-base leading-tight font-extrabold tracking-tight md:text-[1.0625rem]">
@@ -97,9 +66,6 @@ function Packs({
 	);
 }
 
-const CHIP =
-	"h-11 shrink-0 cursor-pointer rounded-full border px-4.5 text-[0.9375rem] font-bold";
-
 export function PuzzleHome() {
 	const id = useId();
 	const library = route.useLoaderData();
@@ -114,8 +80,8 @@ export function PuzzleHome() {
 	const hasChoice = library.collections.length > 1;
 	// None if it has since been deleted or hidden
 	const chosen = library.collections.find(({ id }) => id === search.collection);
-	const found = searchPuzzles(
-		chosen ? { ...library, collections: [chosen] } : library,
+	const found = searchCollections(
+		chosen ? [chosen] : library.collections,
 		query,
 	);
 	const pictures = isSearching ? found.pictures : [];
@@ -135,55 +101,20 @@ export function PuzzleHome() {
 				/>
 			)}
 			<div className="flex flex-col gap-3 md:flex-row md:items-center">
-				<search className="md:order-2 md:ml-auto md:w-72">
-					<label
-						htmlFor={id}
-						className="flex h-11 cursor-text items-center gap-2.5 rounded-full border border-(--puzzle-line) bg-(--puzzle-control) px-4 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-(--ring)"
-					>
-						<Search className="size-4.5 shrink-0" aria-hidden />
-						<span className="sr-only">Search packs and pictures</span>
-						<input
-							id={id}
-							type="search"
-							value={query}
-							onChange={(e) => setQuery(e.target.value)}
-							placeholder="Search packs and pictures"
-							autoComplete="off"
-							// iOS zooms the page in on any smaller text
-							className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground"
-						/>
-					</label>
-				</search>
+				<LibrarySearch query={query} onChange={setQuery} />
 				{hasChoice && (
-					<div
-						role="toolbar"
-						aria-label="Collections"
-						className="-mx-4 flex gap-2 overflow-x-auto px-4 py-0.5 [scrollbar-width:none] md:m-0 md:p-0.5"
-					>
-						{[undefined, ...library.collections].map((each) => (
-							<button
-								key={each?.id ?? "all"}
-								type="button"
-								aria-pressed={each === chosen}
-								onClick={() =>
-									navigate({
-										search: { collection: each?.id },
-										replace: true,
-										resetScroll: false,
-									})
-								}
-								className={cn(
-									CHIP,
-									FOCUS,
-									each === chosen
-										? "border-(--tile-solid-bg) bg-(--tile-solid-bg) text-(--tile-solid-ink)"
-										: "border-(--puzzle-line) bg-(--puzzle-control)",
-								)}
-							>
-								{each?.name ?? "All"}
-							</button>
-						))}
-					</div>
+					<FilterChips
+						label="Collections"
+						options={library.collections}
+						chosen={chosen?.id}
+						onChoose={(collection) =>
+							navigate({
+								search: { collection },
+								replace: true,
+								resetScroll: false,
+							})
+						}
+					/>
 				)}
 			</div>
 
