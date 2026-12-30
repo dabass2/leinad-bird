@@ -149,10 +149,9 @@ function Converter({
 			</div>
 			<div className="flex flex-wrap items-center justify-between gap-2">
 				<ToggleGroup
-					type="single"
 					variant="outline"
-					value={view}
-					onValueChange={(value) => value && setView(value as TView)}
+					value={[view]}
+					onValueChange={([value]) => value && setView(value as TView)}
 				>
 					<ToggleGroupItem value="page" className="flex-none px-3">
 						Numbers
@@ -183,12 +182,11 @@ function Converter({
 				onValueChange={([value]) => setDetail(value)}
 			/>
 			<ToggleGroup
-				type="single"
 				variant="outline"
 				aria-label="Lines"
 				className="w-full"
-				value={faceted ? "faceted" : "smooth"}
-				onValueChange={(value) => value && setFaceted(value === "faceted")}
+				value={[faceted ? "faceted" : "smooth"]}
+				onValueChange={([value]) => value && setFaceted(value === "faceted")}
 			>
 				<ToggleGroupItem value="smooth">Smooth lines</ToggleGroupItem>
 				<ToggleGroupItem value="faceted">Low poly</ToggleGroupItem>

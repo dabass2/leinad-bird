@@ -77,11 +77,10 @@ export function TypersSettingsDialog() {
 				<div className="flex flex-col gap-2">
 					<span className="text-sm font-medium">Time length</span>
 					<ToggleGroup
-						type="single"
 						variant="outline"
 						className="w-full"
-						value={endlessMode ? ENDLESS_VALUE : String(timeLengthSeconds)}
-						onValueChange={(value) => {
+						value={[endlessMode ? ENDLESS_VALUE : String(timeLengthSeconds)]}
+						onValueChange={([value]) => {
 							if (!value) return;
 							if (value === ENDLESS_VALUE) {
 								setEndlessMode(true);

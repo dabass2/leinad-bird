@@ -13,6 +13,12 @@ import {
 	DialogDescription,
 	DialogTitle,
 } from "./dialog";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuTrigger,
+} from "./dropdown-menu";
 
 afterEach(cleanup);
 
@@ -59,4 +65,20 @@ describe("tapping a button in a dialog", () => {
 			expect(isMoveCanceled(button, "direct")).toBe(false);
 		});
 	}
+});
+
+describe("tapping an item in a menu", () => {
+	it("isn't undone by a scroll lock", () => {
+		render(
+			<DropdownMenu open>
+				<DropdownMenuTrigger>More</DropdownMenuTrigger>
+				<DropdownMenuContent>
+					<DropdownMenuItem>Start over</DropdownMenuItem>
+				</DropdownMenuContent>
+			</DropdownMenu>,
+		);
+		const item = screen.getByRole("menuitem", { name: "Start over" });
+		expect(isMoveCanceled(item, "stylus")).toBe(false);
+		expect(isMoveCanceled(item, "direct")).toBe(false);
+	});
 });

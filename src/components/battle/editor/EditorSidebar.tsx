@@ -68,11 +68,10 @@ export function EditorSidebar(props: TEditorSidebar) {
 					Paint on
 				</h2>
 				<ToggleGroup
-					type="single"
 					variant="outline"
 					size="sm"
-					value={layer}
-					onValueChange={(value) =>
+					value={[layer]}
+					onValueChange={([value]) =>
 						value && props.onLayerChange(value as LayerName)
 					}
 					className="w-full"

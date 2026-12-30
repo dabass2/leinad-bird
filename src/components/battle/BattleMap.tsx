@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { ArrowLeft, Pencil } from "lucide-react";
 import { Application, Container } from "pixi.js";
 import { useEffect, useRef, useState } from "react";
-import { Button } from "#/components/ui/button";
+import { buttonVariants } from "#/components/ui/button";
 import { fetchJson, loadRules, type MapFile, parseMap } from "#/lib/battle/map";
 import { MapView } from "#/lib/battle/render";
 
@@ -83,11 +83,12 @@ export function BattleMap() {
 				<h1 className="m-0 text-4xl font-extrabold tracking-tight text-(--sea-ink)">
 					{mapName ?? "Battle"}
 				</h1>
-				<Button asChild variant="outline">
-					<Link to="/games/battle-editor">
-						<Pencil /> Map editor
-					</Link>
-				</Button>
+				<Link
+					to="/games/battle-editor"
+					className={buttonVariants({ variant: "outline" })}
+				>
+					<Pencil /> Map editor
+				</Link>
 			</header>
 
 			{error && (

@@ -4,26 +4,8 @@ import * as React from "react";
 
 import { cn } from "#/lib/utils";
 
-function Dialog({ onOpenChange, ...props }: DialogPrimitive.Root.Props) {
-	return (
-		<DialogPrimitive.Root
-			data-slot="dialog"
-			onOpenChange={(open, details) => {
-				// These were for a menu in the dialog. Menus are still Radix's, and
-				// Base UI only knows about its own.
-				const wasForMenu =
-					(details.reason === "escape-key" && details.event.defaultPrevented) ||
-					(details.reason === "outside-press" &&
-						document.querySelector("[data-radix-menu-content]"));
-				if (wasForMenu) {
-					details.cancel();
-					return;
-				}
-				onOpenChange?.(open, details);
-			}}
-			{...props}
-		/>
-	);
+function Dialog({ ...props }: DialogPrimitive.Root.Props) {
+	return <DialogPrimitive.Root data-slot="dialog" {...props} />;
 }
 
 function DialogTrigger({ ...props }: DialogPrimitive.Trigger.Props) {

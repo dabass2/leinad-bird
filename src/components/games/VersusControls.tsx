@@ -39,10 +39,9 @@ export function VersusControls({
 	return (
 		<>
 			<ToggleGroup
-				type="single"
 				variant="outline"
-				value={opponent}
-				onValueChange={(value) => value && setOpponent(value as Opponent)}
+				value={[opponent]}
+				onValueChange={([value]) => value && setOpponent(value as Opponent)}
 				aria-label="Opponent"
 			>
 				<ToggleGroupItem value="computer" className={ITEM}>
@@ -54,10 +53,11 @@ export function VersusControls({
 			</ToggleGroup>
 			{vsComputer && (
 				<ToggleGroup
-					type="single"
 					variant="outline"
-					value={difficulty}
-					onValueChange={(value) => value && setDifficulty(value as Difficulty)}
+					value={[difficulty]}
+					onValueChange={([value]) =>
+						value && setDifficulty(value as Difficulty)
+					}
 					aria-label="Difficulty"
 				>
 					<ToggleGroupItem value="easy" className={ITEM}>

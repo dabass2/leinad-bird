@@ -12,7 +12,7 @@ import {
 	AlertDialogTitle,
 	AlertDialogTrigger,
 } from "#/components/ui/alert-dialog";
-import { Button } from "#/components/ui/button";
+import { buttonVariants } from "#/components/ui/button";
 import {
 	Dialog,
 	DialogClose,
@@ -174,7 +174,7 @@ function SizeChoice({
 							<DropdownMenuItem
 								key={count}
 								aria-label={describeSize(count, undefined)}
-								onSelect={() => onChange(count)}
+								onClick={() => onChange(count)}
 								className="h-12 cursor-pointer justify-center rounded-2xl p-0 text-[0.9375rem] font-bold tabular-nums"
 							>
 								{count.toLocaleString()}
@@ -341,18 +341,17 @@ function Sizes({
 						</>
 					)}
 				</div>
-				<Button asChild className={START}>
-					<Link
-						{...link}
-						onClick={(e) => {
-							// Anything else opens it in another tab, next to this one
-							const isPlain = !e.metaKey && !e.ctrlKey && !e.shiftKey;
-							if (isDone && isPlain) clearProgress(image.id, pieces);
-						}}
-					>
-						{isDone ? "Play again" : isStarted ? "Continue" : "Start"}
-					</Link>
-				</Button>
+				<Link
+					{...link}
+					className={cn(buttonVariants(), START)}
+					onClick={(e) => {
+						// Anything else opens it in another tab, next to this one
+						const isPlain = !e.metaKey && !e.ctrlKey && !e.shiftKey;
+						if (isDone && isPlain) clearProgress(image.id, pieces);
+					}}
+				>
+					{isDone ? "Play again" : isStarted ? "Continue" : "Start"}
+				</Link>
 			</div>
 		</>
 	);
