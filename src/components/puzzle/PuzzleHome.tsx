@@ -7,79 +7,22 @@ import {
 	packOf,
 	searchPuzzles,
 	type TPack,
-	type TPuzzleImage,
 } from "#/lib/puzzle/library";
 import {
+	clearProgress,
 	readProgress,
-	type TProgress,
 	type TProgressIndex,
 } from "#/lib/puzzle/storage";
 import { cn } from "#/lib/utils";
+import { InProgress } from "./InProgress";
 import { PictureGrid } from "./PictureGrid";
 import { ProgressRing } from "./ProgressRing";
-import { describePack, percentDone } from "./sizes";
+import { describePack } from "./sizes";
 
 const route = getRouteApi("/puzzle/");
 
-/** More than this is a list to dig through, rather than something to get back to */
-const MAX_RECENT = 12;
-
 const FOCUS =
 	"focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-(--ring)";
-
-/** Puzzles that were started, last played first. Any more scroll sideways. */
-function Unfinished({
-	puzzles,
-	images,
-}: {
-	puzzles: TProgress[];
-	images: TPuzzleImage[];
-}) {
-	return (
-		<section
-			aria-label="Unfinished puzzles"
-			className="-mx-4 -my-1 flex snap-x scroll-px-4 gap-4 overflow-x-auto overscroll-x-contain px-4 py-1 [scrollbar-width:none] md:-mx-1 md:scroll-px-1 md:gap-5 md:px-1"
-		>
-			{puzzles.map((puzzle) => {
-				const { imageId, count } = puzzle;
-				const image = images.find(({ id }) => id === imageId);
-				if (!image) return null;
-				const percent = percentDone({ progress: puzzle });
-				return (
-					<Link
-						key={`${imageId}:${count}`}
-						to="/puzzle/$imageId"
-						params={{ imageId }}
-						search={{ pieces: count }}
-						className={cn(
-							"relative block h-40 w-[82%] shrink-0 snap-start overflow-hidden rounded-2xl text-(--sea-ink)! no-underline sm:w-[calc((100%-1rem)/2)] md:h-46 md:w-[calc((100%-2.5rem)/3)]",
-							FOCUS,
-						)}
-					>
-						<img
-							src={image.smallUrl}
-							alt=""
-							decoding="async"
-							className="block h-full w-full object-cover object-[50%_35%]"
-						/>
-						<span className="absolute inset-x-3 bottom-3 flex h-14.5 items-center gap-3 rounded-full bg-(--puzzle-surface) pr-2.5 pl-5">
-							<span className="min-w-0 flex-1 leading-tight">
-								<span className="block truncate text-[0.9375rem] font-extrabold">
-									{image.title}
-								</span>
-								<span className="block text-[0.8125rem] text-muted-foreground">
-									{count.toLocaleString()} pieces
-									<span className="sr-only">, {percent}% done</span>
-								</span>
-							</span>
-							<ProgressRing share={percent / 100} className="size-10" />
-						</span>
-					</Link>
-				);
-			})}
-		</section>
-	);
-}
 
 function PackCover({ pack }: { pack: TPack }) {
 	const [first, ...rest] = pack.pictures.slice(0, 3);
@@ -163,12 +106,10 @@ export function PuzzleHome() {
 	const search = route.useSearch();
 	const navigate = route.useNavigate();
 	const [query, setQuery] = useState("");
-	const [progress] = useState(() => readProgress(library.images));
+	const [progress, setProgress] = useState(() => readProgress(library.images));
 	usePuzzleTheme();
 
-	const unfinished = progress.started
-		.filter(({ isDone }) => !isDone)
-		.slice(0, MAX_RECENT);
+	const unfinished = progress.started.filter(({ isDone }) => !isDone);
 	const isSearching = query.trim() !== "";
 	const hasChoice = library.collections.length > 1;
 	// None if it has since been deleted or hidden
@@ -183,8 +124,15 @@ export function PuzzleHome() {
 	return (
 		<main className="page-wrap flex flex-col gap-5 pt-4 pb-8 md:gap-6 md:pt-6">
 			<h1 className="sr-only">Puzzles</h1>
-			{unfinished.length > 0 && !isSearching && (
-				<Unfinished puzzles={unfinished} images={library.images} />
+			{!isSearching && (
+				<InProgress
+					puzzles={unfinished}
+					images={library.images}
+					onDelete={({ imageId, count }) => {
+						clearProgress(imageId, count);
+						setProgress(readProgress(library.images));
+					}}
+				/>
 			)}
 			<div className="flex flex-col gap-3 md:flex-row md:items-center">
 				<search className="md:order-2 md:ml-auto md:w-72">
