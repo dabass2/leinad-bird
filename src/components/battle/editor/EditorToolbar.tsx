@@ -15,7 +15,7 @@ import {
 	Undo2,
 } from "lucide-react";
 import { useRef, useState } from "react";
-import { Button } from "#/components/ui/button";
+import { Button, buttonVariants } from "#/components/ui/button";
 import {
 	Dialog,
 	DialogContent,
@@ -67,21 +67,21 @@ export function EditorToolbar(props: TEditorToolbar) {
 
 	return (
 		<div className="flex w-full flex-wrap items-center justify-center gap-3 border-b border-(--line) px-3 py-2 text-sm font-semibold">
-			<Button asChild size="sm" variant="ghost">
-				<Link to="/games/battle">
-					<ArrowLeft />
-					Battle
-				</Link>
-			</Button>
+			<Link
+				to="/games/battle"
+				className={buttonVariants({ size: "sm", variant: "ghost" })}
+			>
+				<ArrowLeft />
+				Battle
+			</Link>
 
 			<Separator orientation="vertical" className="h-6!" />
 
 			<ToggleGroup
-				type="single"
 				variant="outline"
 				size="sm"
-				value={tool}
-				onValueChange={(value) =>
+				value={[tool]}
+				onValueChange={([value]) =>
 					value && props.onToolChange(value as EditorTool)
 				}
 			>

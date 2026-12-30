@@ -36,7 +36,7 @@ import {
 	AlertDialogHeader,
 	AlertDialogTitle,
 } from "#/components/ui/alert-dialog";
-import { Button } from "#/components/ui/button";
+import { Button, buttonVariants } from "#/components/ui/button";
 import {
 	DropdownMenu,
 	DropdownMenuContent,
@@ -395,9 +395,12 @@ export function PuzzleBoard({
 			{status === "error" && (
 				<div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-sm">
 					<p className="m-0">Couldn't load this puzzle.</p>
-					<Button asChild size="sm" variant="outline">
-						<BackLink packId={packId}>Back to puzzles</BackLink>
-					</Button>
+					<BackLink
+						packId={packId}
+						className={buttonVariants({ size: "sm", variant: "outline" })}
+					>
+						Back to puzzles
+					</BackLink>
 				</div>
 			)}
 
@@ -482,13 +485,7 @@ export function PuzzleBoard({
 								>
 									<Ellipsis className="size-5" aria-hidden />
 								</DropdownMenuTrigger>
-								<DropdownMenuContent
-									align="end"
-									onCloseAutoFocus={(e) => {
-										// The dialog has the focus by now
-										if (confirmRestart) e.preventDefault();
-									}}
-								>
+								<DropdownMenuContent align="end">
 									<p className="m-0 px-2 py-1.5 text-sm font-semibold tabular-nums">
 										{progress.joined.toLocaleString()} of{" "}
 										{progress.total.toLocaleString()} pieces
@@ -496,31 +493,27 @@ export function PuzzleBoard({
 									<DropdownMenuSeparator />
 									<DropdownMenuItem
 										className="sm:hidden"
-										// Stays open, as zooming usually takes a few presses
-										onSelect={(e) => {
-											e.preventDefault();
-											sceneRef.current?.zoomBy(1.25);
-										}}
+										// Zooming usually takes a few presses
+										closeOnClick={false}
+										onClick={() => sceneRef.current?.zoomBy(1.25)}
 									>
 										<Plus aria-hidden /> Zoom in
 									</DropdownMenuItem>
 									<DropdownMenuItem
 										className="sm:hidden"
-										onSelect={(e) => {
-											e.preventDefault();
-											sceneRef.current?.zoomBy(0.8);
-										}}
+										closeOnClick={false}
+										onClick={() => sceneRef.current?.zoomBy(0.8)}
 									>
 										<Minus aria-hidden /> Zoom out
 									</DropdownMenuItem>
 									<DropdownMenuSeparator className="sm:hidden" />
 									<DropdownMenuItem
-										onSelect={() => setShowPicture(!showPicture)}
+										onClick={() => setShowPicture(!showPicture)}
 									>
 										{showPicture ? <EyeOff aria-hidden /> : <Eye aria-hidden />}
 										{showPicture ? "Hide picture" : "Show picture"}
 									</DropdownMenuItem>
-									<DropdownMenuItem onSelect={() => setShowStats(!showStats)}>
+									<DropdownMenuItem onClick={() => setShowStats(!showStats)}>
 										<ChartNoAxesColumn aria-hidden />
 										{showStats ? "Hide stats" : "Show stats"}
 										<kbd className="ml-auto pl-4 text-xs text-muted-foreground">
@@ -528,7 +521,7 @@ export function PuzzleBoard({
 										</kbd>
 									</DropdownMenuItem>
 									{fullscreen.supported && (
-										<DropdownMenuItem onSelect={fullscreen.toggle}>
+										<DropdownMenuItem onClick={fullscreen.toggle}>
 											{fullscreen.isFullscreen ? (
 												<Minimize aria-hidden />
 											) : (
@@ -540,7 +533,7 @@ export function PuzzleBoard({
 										</DropdownMenuItem>
 									)}
 									<DropdownMenuSeparator />
-									<DropdownMenuItem onSelect={() => setConfirmRestart(true)}>
+									<DropdownMenuItem onClick={() => setConfirmRestart(true)}>
 										<RotateCcw aria-hidden /> Start over
 									</DropdownMenuItem>
 								</DropdownMenuContent>
@@ -581,14 +574,15 @@ export function PuzzleBoard({
 								>
 									Play again
 								</Button>
-								<Button asChild>
-									<BackLink
-										packId={packId}
-										className="text-(--primary-foreground)!"
-									>
-										More puzzles
-									</BackLink>
-								</Button>
+								<BackLink
+									packId={packId}
+									className={cn(
+										buttonVariants(),
+										"text-(--primary-foreground)!",
+									)}
+								>
+									More puzzles
+								</BackLink>
 							</div>
 						</div>
 					)}

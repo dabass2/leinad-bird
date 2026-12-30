@@ -226,27 +226,24 @@ function CollectionCard({
 						onMove={onMove}
 					/>
 					<DropdownMenu>
-						<DropdownMenuTrigger asChild>
-							<Button
-								variant="ghost"
-								size="icon"
-								aria-label={`More for ${name}`}
-							>
-								<Ellipsis />
-							</Button>
+						<DropdownMenuTrigger
+							render={<Button variant="ghost" size="icon" />}
+							aria-label={`More for ${name}`}
+						>
+							<Ellipsis />
 						</DropdownMenuTrigger>
 						<DropdownMenuContent align="end">
 							<DropdownMenuItem
-								onSelect={() => onOpen({ kind: "rename", collection })}
+								onClick={() => onOpen({ kind: "rename", collection })}
 							>
 								<Pencil /> Rename
 							</DropdownMenuItem>
-							<DropdownMenuItem onSelect={onCopy}>
+							<DropdownMenuItem onClick={onCopy}>
 								<Copy /> Copy to {APP_NAMES[otherApp(app)]}
 							</DropdownMenuItem>
 							<DropdownMenuSeparator />
 							<DropdownMenuItem
-								onSelect={() => onOpen({ kind: "delete", collection })}
+								onClick={() => onOpen({ kind: "delete", collection })}
 							>
 								<Trash2 /> Delete
 							</DropdownMenuItem>

@@ -227,7 +227,14 @@ export function EditorCanvas(props: TEditorCanvas) {
 			}
 		};
 
+		// A palm resting on the screen mustn't take over from the pen
+		let activePointer: number | null = null;
+		const isOther = (e: PointerEvent) =>
+			activePointer !== null && e.pointerId !== activePointer;
+
 		const onPointerDown = (e: PointerEvent) => {
+			if (isOther(e)) return;
+			activePointer = e.pointerId;
 			canvas.setPointerCapture(e.pointerId);
 			const { tool, layer, map, selected } = propsRef.current;
 			if (tool === "pan" || e.button === 1) {
@@ -260,6 +267,7 @@ export function EditorCanvas(props: TEditorCanvas) {
 		};
 
 		const onPointerMove = (e: PointerEvent) => {
+			if (isOther(e)) return;
 			if (panFrom) {
 				world.position.set(
 					world.x + e.clientX - panFrom.x,
@@ -282,7 +290,9 @@ export function EditorCanvas(props: TEditorCanvas) {
 			drawCursor(tile);
 		};
 
-		const onPointerUp = () => {
+		const onPointerUp = (e: PointerEvent) => {
+			if (isOther(e)) return;
+			activePointer = null;
 			if (panFrom) {
 				panFrom = null;
 				canvas.style.cursor = propsRef.current.tool === "pan" ? "grab" : "none";
@@ -294,7 +304,8 @@ export function EditorCanvas(props: TEditorCanvas) {
 			}
 		};
 
-		const onPointerLeave = () => {
+		const onPointerLeave = (e: PointerEvent) => {
+			if (isOther(e)) return;
 			hovered = null;
 			propsRef.current.onHover(null);
 			cursorRef.current?.clear();
@@ -326,6 +337,11 @@ export function EditorCanvas(props: TEditorCanvas) {
 		canvas.addEventListener("pointerup", onPointerUp);
 		canvas.addEventListener("pointercancel", onPointerUp);
 		canvas.addEventListener("pointerleave", onPointerLeave);
+		// Without canceling touches too, iPadOS can take a pen stroke for its
+		// loupe or Scribble
+		const block = (e: Event) => e.preventDefault();
+		canvas.addEventListener("touchstart", block, { passive: false });
+		canvas.addEventListener("touchmove", block, { passive: false });
 		const onContextMenu = (e: MouseEvent) => e.preventDefault();
 		canvas.addEventListener("wheel", onWheel, { passive: false });
 		canvas.addEventListener("contextmenu", onContextMenu);
@@ -335,6 +351,8 @@ export function EditorCanvas(props: TEditorCanvas) {
 			canvas.removeEventListener("pointerup", onPointerUp);
 			canvas.removeEventListener("pointercancel", onPointerUp);
 			canvas.removeEventListener("pointerleave", onPointerLeave);
+			canvas.removeEventListener("touchstart", block);
+			canvas.removeEventListener("touchmove", block);
 			canvas.removeEventListener("wheel", onWheel);
 			canvas.removeEventListener("contextmenu", onContextMenu);
 		};
