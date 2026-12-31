@@ -1,5 +1,6 @@
 import type { TBrushId, TPaintTool, TPoint, TRect } from "#/types/paint";
 import { context2d, NEUTRAL_PRESSURE, snapRect, unionRect } from "./brushes";
+import { paperOf } from "./numbers";
 import type { PaintSurface } from "./surface";
 import {
 	clampView,
@@ -392,7 +393,7 @@ export class PaintViewport {
 				this.settling === undefined && this.surface.numbers.canBeSharp(visible);
 		}
 		this.surface.show(ctx, visible, this.sharpNumbers);
-		ctx.strokeStyle = "rgba(0, 0, 0, 0.18)";
+		ctx.strokeStyle = paperOf(this.surface.art).edge;
 		ctx.lineWidth = 1 / view.scale;
 		ctx.strokeRect(0, 0, this.surface.width, this.surface.height);
 

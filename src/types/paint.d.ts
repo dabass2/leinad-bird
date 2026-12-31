@@ -21,6 +21,8 @@ export type TNumberArt = {
 	kind: "numbers";
 	width: number;
 	height: number;
+	/** Printed on black paper, with light lines and numbers. */
+	dark?: boolean;
 	/** Hex colors; paint 1 comes first. */
 	colors: string[];
 	areas: TNumberArea[];

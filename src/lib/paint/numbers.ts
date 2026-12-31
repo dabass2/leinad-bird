@@ -7,8 +7,46 @@ import { boundsOfLabels, findLines, labelRegions } from "./raster";
 /** Page pixels per pixel of the converted photo. */
 export const NUMBER_PAGE_SCALE = 2;
 
-/** Borders as printed, and in page pixels. */
-const LINE_COLOR = "#8a9095";
+/** How a page looks before anything is painted. */
+type TPaper = {
+	page: string;
+	/** Drawn around the page on screen, to set it off from what's behind. */
+	edge: string;
+	line: string;
+	/** Puts the borders over the paint, without hiding it. */
+	lineBlend: GlobalCompositeOperation;
+	number: string;
+	/** Keeps a number readable over paint that doesn't belong there. */
+	halo: string;
+	/** Red, green, blue and alpha of the stripes on areas to paint next. */
+	hint: number[];
+};
+
+const LIGHT_PAPER: TPaper = {
+	page: "#ffffff",
+	edge: "rgba(0, 0, 0, 0.18)",
+	line: "#8a9095",
+	lineBlend: "multiply",
+	number: "#43494e",
+	halo: "rgba(255, 255, 255, 0.75)",
+	hint: [0, 0, 0, 34],
+};
+
+const DARK_PAPER: TPaper = {
+	page: "#000000",
+	edge: "rgba(255, 255, 255, 0.3)",
+	line: "#8a9095",
+	lineBlend: "screen",
+	number: "#ffffff",
+	halo: "rgba(0, 0, 0, 0.75)",
+	// Differences near black are harder to see
+	hint: [255, 255, 255, 62],
+};
+
+export const paperOf = ({ dark }: Pick<TNumberArt, "dark">) =>
+	dark ? DARK_PAPER : LIGHT_PAPER;
+
+/** In page pixels, as printed. */
 const LINE_WIDTH = 2;
 /** Borders as the bucket and brushes see them: solid, so nothing leaks. */
 const WALL_WIDTH = 3;
@@ -16,8 +54,6 @@ const WALL_WIDTH = 3;
 /** An area counts as painted once this much of it has the right color. */
 const DONE_SHARE = 0.98;
 
-/** Stripes marking the areas that still need the chosen paint. */
-const HINT_ALPHA = 34;
 /** Hints are drawn at a fraction of the page size, to save memory. */
 const HINT_SHRINK = 2;
 const HINT_STRIPE = 8;
@@ -55,20 +91,20 @@ function drawLines(
 }
 
 export const drawNumberLines = (canvas: HTMLCanvasElement, art: TNumberArt) =>
-	drawLines(canvas, art, LINE_COLOR, LINE_WIDTH);
+	drawLines(canvas, art, paperOf(art).line, LINE_WIDTH);
 
 /** Prints each area's number, in the art's own coordinates. */
 export function drawNumbers(
 	ctx: CanvasRenderingContext2D,
 	areas: Iterable<TNumberArea>,
+	{ number: color, halo }: TPaper,
 ) {
 	ctx.save();
 	ctx.textAlign = "center";
 	ctx.textBaseline = "alphabetic";
 	ctx.lineJoin = "round";
-	ctx.fillStyle = "#43494e";
-	// Keeps a number readable over paint that doesn't belong there
-	ctx.strokeStyle = "rgba(255, 255, 255, 0.75)";
+	ctx.fillStyle = color;
+	ctx.strokeStyle = halo;
 	for (const { number, x, y, radius } of areas) {
 		// The biggest type that fits in the area, within reason, and
 		// in steps, as every size of type has to be prepared separately
@@ -323,11 +359,16 @@ export class NumberLayer {
 		]);
 		const ctx = context2d(this.hints);
 		const image = ctx.createImageData(right - left, bottom - top);
-		for (let y = top, p = 3; y < bottom; y++) {
+		// Whole pixels at a time, as this runs over the page for every new paint
+		const pixels = new Uint32Array(image.data.buffer);
+		const [hint] = new Uint32Array(
+			Uint8Array.from(paperOf(this.art).hint).buffer,
+		);
+		for (let y = top, p = 0; y < bottom; y++) {
 			let i = y * HINT_SHRINK * this.width + left * HINT_SHRINK;
-			for (let x = left; x < right; x++, i += HINT_SHRINK, p += 4) {
+			for (let x = left; x < right; x++, i += HINT_SHRINK, p++) {
 				if (marked[this.labels[i]] && ((x + y) / HINT_STRIPE) & 1) {
-					image.data[p] = HINT_ALPHA;
+					pixels[p] = hint;
 				}
 			}
 		}
@@ -368,7 +409,7 @@ export class NumberLayer {
 		ctx.clip();
 		ctx.clearRect(rect.x, rect.y, rect.width, rect.height);
 		ctx.scale(this.scale, this.scale);
-		drawNumbers(ctx, this.numbersIn(rect));
+		drawNumbers(ctx, this.numbersIn(rect), paperOf(this.art));
 		ctx.restore();
 	}
 
@@ -383,7 +424,7 @@ export class NumberLayer {
 		}
 		ctx.save();
 		ctx.scale(this.scale, this.scale);
-		drawNumbers(ctx, this.numbersIn(visible));
+		drawNumbers(ctx, this.numbersIn(visible), paperOf(this.art));
 		ctx.restore();
 	}
 

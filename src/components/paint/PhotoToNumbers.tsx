@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "#/components/ui/button";
 import {
 	Dialog,
@@ -18,6 +18,7 @@ import {
 	drawNumbers,
 	expandRuns,
 	NUMBER_PAGE_SCALE,
+	paperOf,
 } from "#/lib/paint/numbers";
 import { convertPhoto } from "#/lib/paint/photo";
 import type { TNumberArt } from "#/types/paint";
@@ -51,7 +52,7 @@ function Preview({ art, view }: { art: TNumberArt; view: TView }) {
 		drawNumberLines(canvas, art);
 		const ctx = context2d(canvas);
 		ctx.scale(NUMBER_PAGE_SCALE, NUMBER_PAGE_SCALE);
-		drawNumbers(ctx, art.areas);
+		drawNumbers(ctx, art.areas, paperOf(art));
 	}, [art, view]);
 	return (
 		<canvas
@@ -60,7 +61,8 @@ function Preview({ art, view }: { art: TNumberArt; view: TView }) {
 			aria-label={
 				view === "page" ? "The numbered page" : "The finished painting"
 			}
-			className="max-h-full max-w-full bg-white"
+			className="max-h-full max-w-full"
+			style={{ backgroundColor: paperOf(art).page }}
 		/>
 	);
 }
@@ -94,7 +96,12 @@ function Converter({
 	const [detail, setDetail] = useState(2);
 	const [faceted, setFaceted] = useState(false);
 	const [view, setView] = useState<TView>("page");
-	const [art, setArt] = useState<TNumberArt | null>(null);
+	const [dark, setDark] = useState(false);
+	const [converted, setConverted] = useState<TNumberArt | null>(null);
+	const art = useMemo(
+		() => converted && { ...converted, dark },
+		[converted, dark],
+	);
 	const [status, setStatus] = useState<
 		"converting" | "ready" | "starting" | "failed"
 	>("converting");
@@ -109,9 +116,9 @@ function Converter({
 				{ colors, minArea, minRadius, smoothing, faceted },
 				abort.signal,
 			)
-				.then((converted) => {
+				.then((result) => {
 					if (abort.signal.aborted) return;
-					setArt(converted);
+					setConverted(result);
 					setStatus("ready");
 				})
 				.catch((err) => {
@@ -191,6 +198,16 @@ function Converter({
 				<ToggleGroupItem value="smooth">Smooth lines</ToggleGroupItem>
 				<ToggleGroupItem value="faceted">Low poly</ToggleGroupItem>
 			</ToggleGroup>
+			<ToggleGroup
+				variant="outline"
+				aria-label="Page color"
+				className="w-full"
+				value={[dark ? "dark" : "light"]}
+				onValueChange={([value]) => value && setDark(value === "dark")}
+			>
+				<ToggleGroupItem value="light">Light page</ToggleGroupItem>
+				<ToggleGroupItem value="dark">Dark page</ToggleGroupItem>
+			</ToggleGroup>
 			<div className="flex justify-between gap-2">
 				<Button
 					variant="outline"
@@ -229,7 +246,8 @@ export function PhotoToNumbers({
 				<DialogHeader>
 					<DialogTitle>Set up your page</DialogTitle>
 					<DialogDescription className="sr-only">
-						Choose how many colors and how much detail to use.
+						Choose how many colors and how much detail to use, and a light or
+						dark page.
 					</DialogDescription>
 				</DialogHeader>
 				{photo && (
