@@ -19,9 +19,8 @@ import {
 } from "./brushes";
 import type { TCoveragePatch } from "./coverage";
 import { withoutClearedOps } from "./document";
-import { drawNumberLines, NumberLayer } from "./numbers";
+import { drawNumberLines, NumberLayer, paperOf } from "./numbers";
 
-const PAGE_COLOR = "#ffffff";
 /** An opaque pixel, all four channels at once. */
 const OPAQUE = 0xffffffff;
 
@@ -671,9 +670,10 @@ export class PaintSurface {
 		// The page goes in behind, so the eraser above only removes paint
 		ctx.globalCompositeOperation = "destination-over";
 		if (withHints) this.numbers.drawHints(ctx);
-		ctx.fillStyle = PAGE_COLOR;
+		const { page, lineBlend } = paperOf(this.art);
+		ctx.fillStyle = page;
 		ctx.fillRect(0, 0, this.width, this.height);
-		ctx.globalCompositeOperation = "multiply";
+		ctx.globalCompositeOperation = lineBlend;
 		ctx.drawImage(this.lines, 0, 0);
 		ctx.restore();
 	}
