@@ -175,6 +175,8 @@ export class NumberLayer {
 	readonly labels: Int32Array;
 	/** The rectangle around each label; see `boundsOfLabels`. */
 	private readonly bounds: Int32Array;
+	/** A point on a border, in page pixels, if there are any. */
+	readonly lineSpot: TPoint | null;
 	/** What has been painted so far. Tell it about every change. */
 	readonly coverage: Coverage;
 	private readonly scale: number;
@@ -195,6 +197,9 @@ export class NumberLayer {
 			context2d(walls).getImageData(0, 0, width, height).data,
 		);
 		walls.width = walls.height = 0;
+		const line = lines.indexOf(1, Math.floor(lines.length / 2));
+		this.lineSpot =
+			line < 0 ? null : { x: line % width, y: Math.floor(line / width) };
 		this.labels = labelAreas(lines, width, height, art);
 		this.bounds = boundsOfLabels(this.labels, width, height);
 		this.scale = width / art.width;

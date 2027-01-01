@@ -1,5 +1,11 @@
-import type { TPaintOp, TRect, TStrokeOp } from "#/types/paint";
-import { createCanvas, grainTile, StrokeRenderer, snapRect } from "./brushes";
+import type { TPaintOp, TPoint, TRect, TStrokeOp } from "#/types/paint";
+import {
+	createCanvas,
+	grainTile,
+	mainMemory2d,
+	StrokeRenderer,
+	snapRect,
+} from "./brushes";
 import { hexToRgb } from "./color";
 
 /** Page pixels per cell, across and down. */
@@ -34,11 +40,26 @@ export function closestPaint(
 /** Cells to put back on undo. */
 export type TCoveragePatch = { rect: TRect; cells: Uint8ClampedArray };
 
-function readableContext(canvas: HTMLCanvasElement) {
-	// Kept in main memory, so reading it doesn't have to wait for the GPU
-	const ctx = canvas.getContext("2d", { willReadFrequently: true });
-	if (!ctx) throw new Error("This browser can't draw on a canvas");
-	return ctx;
+/**
+ * Where the most paint is among full-page cells, in page pixels, or null if
+ * there's none to speak of. Shows whether a canvas still has what it should.
+ */
+export function paintedSpot(
+	{ rect, cells }: TCoveragePatch,
+	minAlpha = 8,
+): TPoint | null {
+	let best = -1;
+	let bestAlpha = minAlpha;
+	for (let a = 3; a < cells.length && bestAlpha < 255; a += 4) {
+		if (cells[a] <= bestAlpha) continue;
+		bestAlpha = cells[a];
+		best = (a - 3) / 4;
+	}
+	if (best < 0) return null;
+	return {
+		x: (rect.x + (best % rect.width)) * CELL,
+		y: (rect.y + Math.floor(best / rect.width)) * CELL,
+	};
 }
 
 const grainAlpha = new Map<string, Uint8Array>();
@@ -48,7 +69,7 @@ function grainOf(kind: "fine" | "coarse") {
 	const cached = grainAlpha.get(kind);
 	if (cached) return cached;
 	const tile = grainTile(kind);
-	const copy = readableContext(createCanvas(tile.width, tile.height));
+	const copy = mainMemory2d(createCanvas(tile.width, tile.height));
 	copy.drawImage(tile, 0, 0);
 	const { data } = copy.getImageData(0, 0, tile.width, tile.height);
 	const alpha = Uint8Array.from(
@@ -120,7 +141,7 @@ export class Coverage {
 				this.sizes[label - 1]++;
 			}
 		}
-		this.ink = readableContext(createCanvas(this.width, this.height));
+		this.ink = mainMemory2d(createCanvas(this.width, this.height));
 	}
 
 	dispose() {
@@ -206,6 +227,11 @@ export class Coverage {
 			}
 			this.endStroke();
 		}
+	}
+
+	/** See `paintedSpot`. */
+	get spot() {
+		return paintedSpot({ rect: this.page, cells: this.cells });
 	}
 
 	/** Copies the cells under part of the page, for `restore`. */

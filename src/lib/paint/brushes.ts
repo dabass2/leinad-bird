@@ -103,6 +103,16 @@ export function context2d(canvas: HTMLCanvasElement) {
 	return ctx;
 }
 
+/**
+ * For a canvas that's drawn without graphics acceleration, in main memory, so
+ * reading it doesn't have to wait for the graphics card.
+ */
+export function mainMemory2d(canvas: HTMLCanvasElement) {
+	const ctx = canvas.getContext("2d", { willReadFrequently: true });
+	if (!ctx) throw new Error("This browser can't draw on a canvas");
+	return ctx;
+}
+
 export const THUMBNAIL_SIZE = 480;
 
 export const unionRect = (a: TRect | null, b: TRect | null): TRect | null => {
@@ -166,7 +176,7 @@ export function grainTile(kind: "fine" | "coarse") {
 	const threshold = kind === "fine" ? 0.36 : 0.4;
 
 	const tile = createCanvas(GRAIN_SIZE, GRAIN_SIZE);
-	const ctx = context2d(tile);
+	const ctx = mainMemory2d(tile);
 	const image = ctx.createImageData(GRAIN_SIZE, GRAIN_SIZE);
 	for (let y = 0; y < GRAIN_SIZE; y++) {
 		for (let x = 0; x < GRAIN_SIZE; x++) {
@@ -199,7 +209,7 @@ const STAMP_SIZE = 128;
 
 function makeStamp(hardness: number) {
 	const stamp = createCanvas(STAMP_SIZE, STAMP_SIZE);
-	const ctx = context2d(stamp);
+	const ctx = mainMemory2d(stamp);
 	const r = STAMP_SIZE / 2;
 	const gradient = ctx.createRadialGradient(r, r, 0, r, r, r);
 	gradient.addColorStop(0, "#000000ff");

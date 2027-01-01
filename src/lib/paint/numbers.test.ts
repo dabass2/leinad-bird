@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TNumberArt } from "#/types/paint";
 import { convertToNumbers } from "./convert";
-import { closestPaint } from "./coverage";
+import { closestPaint, paintedSpot } from "./coverage";
 import { expandRuns, labelAreas } from "./numbers";
 
 /** A blue disc and a small red speck on a pale page. */
@@ -90,5 +90,22 @@ describe("closestPaint", () => {
 			[20, 20, 200],
 		];
 		expect(closestPaint(paints, 190, 30, 25)).toBe(1);
+	});
+});
+
+describe("paintedSpot", () => {
+	const cells = (alphas: number[]) =>
+		Uint8ClampedArray.from(alphas.flatMap((a) => [1, 2, 3, a]));
+	const rect = { x: 0, y: 0, width: 3, height: 2 };
+
+	it("finds the most painted cell, in page pixels", () => {
+		expect(paintedSpot({ rect, cells: cells([0, 40, 0, 0, 0, 200]) })).toEqual({
+			x: 4,
+			y: 2,
+		});
+	});
+
+	it("finds nothing on a bare page", () => {
+		expect(paintedSpot({ rect, cells: cells([0, 0, 3, 0, 0, 0]) })).toBeNull();
 	});
 });
