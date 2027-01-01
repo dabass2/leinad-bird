@@ -11,13 +11,14 @@ import {
 	createCanvas,
 	getBrush,
 	grainTile,
+	mainMemory2d,
 	StrokeRenderer,
 	snapRect,
 	THUMBNAIL_SIZE,
 	tintInk,
 	unionRect,
 } from "./brushes";
-import type { TCoveragePatch } from "./coverage";
+import { paintedSpot, type TCoveragePatch } from "./coverage";
 import { withoutClearedOps } from "./document";
 import { drawNumberLines, NumberLayer, paperOf } from "./numbers";
 
@@ -41,6 +42,9 @@ const MAX_CACHED_MASKS = 6;
  */
 const CHECKPOINT_WEIGHT = 50_000;
 
+/** How much to redraw at once while opening a painting, in the same measure. */
+const LOAD_WEIGHT = 3000;
+
 /** What even the smallest step costs to redraw, in the same measure. */
 const STEP_WEIGHT = 150;
 
@@ -56,6 +60,29 @@ function loadImage(src: string) {
 		image.src = src;
 	});
 }
+
+/** Pixels around a spot to look at, as a line or a speck may be just off it. */
+const PROBE = 8;
+
+/** Whether a canvas has anything drawn around a point. */
+function hasInkAt(canvas: HTMLCanvasElement, { x, y }: TPoint) {
+	// Copied first, as reading a canvas directly can make browsers slow it down
+	const ctx = mainMemory2d(createCanvas(PROBE, PROBE));
+	ctx.drawImage(canvas, PROBE / 2 - x, PROBE / 2 - y);
+	const { data } = ctx.getImageData(0, 0, PROBE, PROBE);
+	return data.some((value, i) => i % 4 === 3 && value > 0);
+}
+
+/** What strokes are drawn on; see `PaintSurface`. */
+type TLayers = {
+	paint: CanvasRenderingContext2D;
+	ink: CanvasRenderingContext2D;
+	stroke: CanvasRenderingContext2D;
+};
+
+const freeCanvas = (canvas: HTMLCanvasElement) => {
+	canvas.width = canvas.height = 0;
+};
 
 type TMask = { rect: TRect; canvas: HTMLCanvasElement };
 const NOWHERE: TRect = { x: 0, y: 0, width: 0, height: 0 };
@@ -89,6 +116,9 @@ type TLiveStroke = {
  * Paint is a single layer under the borders. A stroke is first drawn at full
  * strength on `ink`, copied to `stroke` with its color, paper grain and area mask
  * applied, then merged into `paint` at the brush opacity.
+ *
+ * iPads can lose what's on canvases kept by the graphics card, without an
+ * error. The steps are what counts, so then the page is to be opened again.
  */
 export class PaintSurface {
 	readonly width: number;
@@ -101,6 +131,8 @@ export class PaintSurface {
 	onChange: (() => void) | null = null;
 	/** Gets the part of the page that looks different, or null for none. */
 	onRedraw: ((rect: TRect | null) => void) | null = null;
+	/** The browser lost the canvases. Open the painting again. */
+	onLost: (() => void) | null = null;
 
 	/** Paint from before `ops`, which can no longer be undone. */
 	private base: TSnapshot | null = null;
@@ -112,11 +144,8 @@ export class PaintSurface {
 	/** Pixels to put back per op, aligned with the end of `ops`. */
 	private patches: TPatch[] = [];
 
-	private readonly paint: HTMLCanvasElement;
-	private readonly paintCtx: CanvasRenderingContext2D;
-	private readonly ink: HTMLCanvasElement;
-	private readonly inkCtx: CanvasRenderingContext2D;
-	private readonly stroke: HTMLCanvasElement;
+	/** Replaced while redrawing old steps; see `replay`. */
+	private layers: TLayers;
 	/** The page as shown on screen, but for the numbers. */
 	private readonly composite: HTMLCanvasElement;
 	private readonly compositeCtx: CanvasRenderingContext2D;
@@ -124,7 +153,6 @@ export class PaintSurface {
 	private stale: TRect | null = null;
 	/** The end of the stroke in progress, which still moves. */
 	private liveEnd: TRect | null = null;
-	private readonly strokeCtx: CanvasRenderingContext2D;
 	private readonly masks = new Map<number, TMask>();
 	private readonly grain = new Map<string, CanvasPattern | null>();
 	private live: TLiveStroke | null = null;
@@ -132,51 +160,70 @@ export class PaintSurface {
 	private constructor(
 		doc: TPaintDocument,
 		private readonly lines: HTMLCanvasElement,
-		baseImage: HTMLImageElement | null,
 	) {
 		this.thumbnailIsOld = doc.thumbnailIsOld ?? false;
 		this.width = doc.width;
 		this.height = doc.height;
 		this.art = doc.art;
-		this.paint = createCanvas(doc.width, doc.height);
-		this.paintCtx = context2d(this.paint);
-		this.ink = createCanvas(doc.width, doc.height);
-		this.inkCtx = context2d(this.ink);
-		this.stroke = createCanvas(doc.width, doc.height);
-		this.strokeCtx = context2d(this.stroke);
+		this.layers = this.createLayers(context2d);
 		this.composite = createCanvas(doc.width, doc.height);
 		this.compositeCtx = context2d(this.composite);
 		this.stale = this.page;
 		this.numbers = new NumberLayer(doc.art, doc.width, doc.height);
-		if (baseImage) {
-			this.paintCtx.drawImage(baseImage, 0, 0);
-			this.numbers.coverage.load(baseImage);
-			this.base = this.snapshot();
-			this.baseSource = doc.base;
-		}
-		for (const op of doc.ops) {
-			this.draw(op);
-			this.numbers.coverage.apply(op);
-			this.ops.push(op);
-			this.updateCheckpoint();
-		}
-		this.numbers.update();
+		// Not all browsers tell, so `isIntact` has to be checked as well
+		lines.addEventListener("contextlost", () => this.onLost?.());
 	}
 
-	static async open(doc: TPaintDocument) {
+	/** `gently` takes longer, but asks less of the graphics card at once. */
+	static async open(doc: TPaintDocument, gently = false) {
 		const base =
 			typeof doc.base === "string" ? await loadImage(doc.base) : null;
 		const lines = createCanvas(doc.width, doc.height);
 		drawNumberLines(lines, doc.art);
-		return new PaintSurface(doc, lines, base);
+		const surface = new PaintSurface(doc, lines);
+		await surface.load(doc, base, gently);
+		return surface;
+	}
+
+	/** Redraws a stored painting, a few strokes at a time. */
+	private async load(
+		{ base, ops }: TPaintDocument,
+		baseImage: HTMLImageElement | null,
+		gently: boolean,
+	) {
+		const { coverage } = this.numbers;
+		const finish = this.startReplay();
+		if (baseImage) {
+			this.layers.paint.drawImage(baseImage, 0, 0);
+			coverage.load(baseImage);
+			this.base = this.snapshot();
+			this.baseSource = base;
+		}
+		let weight = 0;
+		for (const [i, op] of ops.entries()) {
+			// So that the first undo doesn't have to redraw everything
+			if (i >= ops.length - UNDO_REFILL) {
+				this.keepPatch(this.boundsOf(op) ?? NOWHERE);
+			}
+			this.draw(op);
+			coverage.apply(op);
+			this.ops.push(op);
+			this.updateCheckpoint();
+			weight += weightOf(op);
+			if (gently || weight > LOAD_WEIGHT) {
+				weight = 0;
+				// Browsers only clean up after drawing once the script pauses
+				await new Promise((resolve) => setTimeout(resolve, gently ? 16 : 0));
+			}
+		}
+		finish();
+		this.numbers.update();
 	}
 
 	/** Frees canvas memory now; Safari is slow to collect it. */
 	dispose() {
 		for (const canvas of [
-			this.paint,
-			this.ink,
-			this.stroke,
+			...this.layerCanvases,
 			this.composite,
 			this.lines,
 			this.base?.canvas,
@@ -187,6 +234,55 @@ export class PaintSurface {
 			if (canvas) canvas.width = canvas.height = 0;
 		}
 		this.numbers.dispose();
+	}
+
+	private createLayers(
+		contextOf: (canvas: HTMLCanvasElement) => CanvasRenderingContext2D,
+	): TLayers {
+		const create = () => contextOf(createCanvas(this.width, this.height));
+		return { paint: create(), ink: create(), stroke: create() };
+	}
+
+	private get layerCanvases() {
+		const { paint, ink, stroke } = this.layers;
+		return [paint.canvas, ink.canvas, stroke.canvas];
+	}
+
+	/**
+	 * Swaps the layers for empty ones without graphics acceleration, to redraw
+	 * many steps on. Hundreds of strokes at once can be too much for an iPad's
+	 * graphics card, which then drops everything on it. The function returned
+	 * puts the layers back, with the new paint.
+	 */
+	private startReplay() {
+		const shown = this.layers;
+		this.layers = this.createLayers(mainMemory2d);
+		this.freeMasks();
+		return () => {
+			shown.paint.clearRect(0, 0, this.width, this.height);
+			shown.paint.drawImage(this.layers.paint.canvas, 0, 0);
+			this.layerCanvases.forEach(freeCanvas);
+			this.layers = shown;
+			this.freeMasks();
+		};
+	}
+
+	private freeMasks() {
+		for (const { canvas } of this.masks.values()) freeCanvas(canvas);
+		this.masks.clear();
+	}
+
+	/**
+	 * Whether the canvases still have what was drawn on them. Waits for the
+	 * graphics card, so don't check while painting.
+	 */
+	isIntact() {
+		const { lineSpot, coverage } = this.numbers;
+		const { spot } = coverage;
+		return (
+			(!lineSpot || hasInkAt(this.lines, lineSpot)) &&
+			(!spot || hasInkAt(this.layers.paint.canvas, spot))
+		);
 	}
 
 	private get page(): TRect {
@@ -295,7 +391,7 @@ export class PaintSurface {
 	private startStroke(op: TStrokeOp): TLiveStroke {
 		return {
 			op,
-			renderer: new StrokeRenderer(this.inkCtx, op),
+			renderer: new StrokeRenderer(this.layers.ink, op),
 			mask: op.clip ? this.maskAt(...op.clip) : null,
 			bounds: null,
 			tail: null,
@@ -339,14 +435,14 @@ export class PaintSurface {
 		);
 		if (!rect) return null;
 
-		const ctx = this.strokeCtx;
+		const ctx = this.layers.stroke;
 		ctx.save();
 		ctx.beginPath();
 		ctx.rect(rect.x, rect.y, rect.width, rect.height);
 		ctx.clip();
 		ctx.clearRect(rect.x, rect.y, rect.width, rect.height);
 		ctx.drawImage(
-			this.ink,
+			this.layers.ink.canvas,
 			rect.x,
 			rect.y,
 			rect.width,
@@ -372,12 +468,12 @@ export class PaintSurface {
 	}
 
 	private mergeStroke(op: TStrokeOp, rect: TRect) {
-		const ctx = this.paintCtx;
+		const ctx = this.layers.paint;
 		ctx.save();
 		ctx.globalAlpha = op.opacity;
 		if (op.erase) ctx.globalCompositeOperation = "destination-out";
 		ctx.drawImage(
-			this.stroke,
+			this.layers.stroke.canvas,
 			rect.x,
 			rect.y,
 			rect.width,
@@ -392,15 +488,15 @@ export class PaintSurface {
 
 	private clearStroke(rect: TRect | null) {
 		if (!rect) return;
-		this.inkCtx.clearRect(rect.x, rect.y, rect.width, rect.height);
-		this.strokeCtx.clearRect(rect.x, rect.y, rect.width, rect.height);
+		this.layers.ink.clearRect(rect.x, rect.y, rect.width, rect.height);
+		this.layers.stroke.clearRect(rect.x, rect.y, rect.width, rect.height);
 	}
 
 	private grainPattern(kind: "fine" | "coarse") {
 		if (!this.grain.has(kind)) {
 			this.grain.set(
 				kind,
-				this.strokeCtx.createPattern(grainTile(kind), "repeat"),
+				this.layers.stroke.createPattern(grainTile(kind), "repeat"),
 			);
 		}
 		return this.grain.get(kind) ?? null;
@@ -439,7 +535,7 @@ export class PaintSurface {
 
 		const rect = this.numbers.boundsOf(label - 1);
 		const canvas = createCanvas(rect.width, rect.height);
-		const ctx = context2d(canvas);
+		const ctx = mainMemory2d(canvas);
 		const image = ctx.createImageData(rect.width, rect.height);
 		const pixels = new Uint32Array(image.data.buffer);
 		for (let py = 0, p = 0; py < rect.height; py++) {
@@ -453,8 +549,10 @@ export class PaintSurface {
 		const mask = { rect, canvas };
 		this.masks.set(label, mask);
 		if (this.masks.size > MAX_CACHED_MASKS) {
-			const [oldest] = this.masks.keys();
+			const [[oldest, { canvas: unused }]] = this.masks;
 			this.masks.delete(oldest);
+			// Safari is slow to collect it
+			freeCanvas(unused);
 		}
 		return mask;
 	}
@@ -469,18 +567,18 @@ export class PaintSurface {
 		const patch = this.patches.pop();
 		if (patch) {
 			const { rect, canvas } = patch;
-			this.paintCtx.clearRect(rect.x, rect.y, rect.width, rect.height);
-			this.paintCtx.drawImage(canvas, rect.x, rect.y);
+			this.layers.paint.clearRect(rect.x, rect.y, rect.width, rect.height);
+			this.layers.paint.drawImage(canvas, rect.x, rect.y);
 			this.numbers.coverage.restore(patch.coverage);
 		} else {
-			this.paintCtx.clearRect(0, 0, this.width, this.height);
 			const from =
 				this.checkpoint && this.checkpoint.count <= this.ops.length
 					? this.checkpoint
 					: { canvas: null, coverage: null, ...this.base, count: 0 };
-			if (from.canvas) this.paintCtx.drawImage(from.canvas, 0, 0);
 			if (from.coverage) this.numbers.coverage.restore(from.coverage);
 			else this.numbers.coverage.reset();
+			const finish = this.startReplay();
+			if (from.canvas) this.layers.paint.drawImage(from.canvas, 0, 0);
 			for (let i = from.count; i < this.ops.length; i++) {
 				const earlier = this.ops[i];
 				if (i >= this.ops.length - UNDO_REFILL) {
@@ -490,6 +588,7 @@ export class PaintSurface {
 				this.draw(earlier);
 				this.numbers.coverage.apply(earlier);
 			}
+			finish();
 		}
 		if (this.checkpoint && this.checkpoint.count > this.ops.length) {
 			this.checkpoint = null;
@@ -518,7 +617,7 @@ export class PaintSurface {
 	/** Copies the paint in `rect`, for undoing what is drawn there next. */
 	private keepPatch(rect: TRect) {
 		const canvas = createCanvas(rect.width, rect.height);
-		context2d(canvas).drawImage(this.paint, -rect.x, -rect.y);
+		context2d(canvas).drawImage(this.layers.paint.canvas, -rect.x, -rect.y);
 		const coverage = this.numbers.coverage.save(rect);
 		this.patches.push({ rect, canvas, coverage });
 		let pixels = this.patches.reduce(
@@ -550,7 +649,7 @@ export class PaintSurface {
 
 	private snapshot(): TSnapshot {
 		const canvas = createCanvas(this.width, this.height);
-		context2d(canvas).drawImage(this.paint, 0, 0);
+		context2d(canvas).drawImage(this.layers.paint.canvas, 0, 0);
 		return { canvas, coverage: this.numbers.coverage.save() };
 	}
 
@@ -562,10 +661,16 @@ export class PaintSurface {
 		if (weight < CHECKPOINT_WEIGHT) return;
 		if (this.checkpoint) {
 			const { canvas, coverage } = this.checkpoint;
+			const spot = paintedSpot(coverage);
+			if (spot && !hasInkAt(canvas, spot)) {
+				// As the base it would wipe out all older paint, for good
+				this.onLost?.();
+				return;
+			}
 			const old = this.base?.canvas;
 			if (old) old.width = old.height = 0;
 			this.base = { canvas, coverage };
-			this.baseSource = canvas;
+			this.baseSource = spot ? canvas : undefined;
 			this.ops = this.ops.slice(this.checkpoint.count);
 		}
 		this.checkpoint = { ...this.snapshot(), count: this.ops.length };
@@ -594,7 +699,7 @@ export class PaintSurface {
 
 	/** Paints a finished op, without touching history. */
 	private draw(op: TPaintOp) {
-		const ctx = this.paintCtx;
+		const ctx = this.layers.paint;
 		switch (op.type) {
 			case "clear":
 				ctx.clearRect(0, 0, this.width, this.height);
@@ -610,6 +715,7 @@ export class PaintSurface {
 				tintedCtx.fillStyle = op.color;
 				tintedCtx.fillRect(0, 0, width, height);
 				ctx.drawImage(tinted, mask.rect.x, mask.rect.y);
+				freeCanvas(tinted);
 				break;
 			}
 			case "stroke": {
@@ -658,12 +764,12 @@ export class PaintSurface {
 
 	/** Draws all but the numbers. The context must have nothing under it yet. */
 	private renderLayers(ctx: CanvasRenderingContext2D, withHints: boolean) {
-		ctx.drawImage(this.paint, 0, 0);
+		ctx.drawImage(this.layers.paint.canvas, 0, 0);
 		if (this.live) {
 			ctx.save();
 			ctx.globalAlpha = this.live.op.opacity;
 			if (this.live.op.erase) ctx.globalCompositeOperation = "destination-out";
-			ctx.drawImage(this.stroke, 0, 0);
+			ctx.drawImage(this.layers.stroke.canvas, 0, 0);
 			ctx.restore();
 		}
 		ctx.save();

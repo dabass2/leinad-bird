@@ -39,6 +39,8 @@ const TOOL_SHORTCUTS: Record<string, TPaintTool> = {
 /** Space the toolbars take up, so the page is centered in what's left. */
 const WIDE_INSETS = { top: 76, right: 20, bottom: 20, left: 84 };
 const PANEL_INSET = 300;
+/** Losing the canvases again this soon means opening again doesn't help. */
+const REOPEN_MS = 30_000;
 const COMPACT_INSETS = { top: 68, right: 8, bottom: 232, left: 8 };
 
 async function exportImage(surface: PaintSurface) {
@@ -69,6 +71,9 @@ export function PaintWorkspace({ canvasId }: { canvasId: string }) {
 
 	const [surface, setSurface] = useState<PaintSurface | null>(null);
 	const [loadError, setLoadError] = useState<"missing" | "failed" | null>(null);
+	/** Goes up to open the painting again. */
+	const [opening, setOpening] = useState(0);
+	const reopenedAtRef = useRef(Number.NEGATIVE_INFINITY);
 	const { prefs, update, updateTool } = usePaintPrefs();
 	const [tool, setTool] = useState<TPaintTool>("brush");
 	const [stayInLines, setStayInLines] = useState(true);
@@ -132,7 +137,7 @@ export function PaintWorkspace({ canvasId }: { canvasId: string }) {
 		if (area) viewport.focusOn(area);
 	};
 
-	// Load once per canvas. The route remounts this component for another one.
+	// The route remounts this component for another canvas
 	useEffect(() => {
 		let cancelled = false;
 		const open = async () => {
@@ -142,7 +147,7 @@ export function PaintWorkspace({ canvasId }: { canvasId: string }) {
 				setLoadError("missing");
 				return;
 			}
-			const opened = await PaintSurface.open(saved);
+			const opened = await PaintSurface.open(saved, opening > 0);
 			if (cancelled) {
 				opened.dispose();
 				return;
@@ -158,7 +163,7 @@ export function PaintWorkspace({ canvasId }: { canvasId: string }) {
 		return () => {
 			cancelled = true;
 		};
-	}, [canvasId]);
+	}, [canvasId, opening]);
 
 	// Settings and events are handed over by the effects below
 	// biome-ignore lint/correctness/useExhaustiveDependencies: one viewport per surface
@@ -171,7 +176,7 @@ export function PaintWorkspace({ canvasId }: { canvasId: string }) {
 				savePainting(
 					canvasId,
 					surface.toDocument(),
-					final ? surface.thumbnail() : undefined,
+					final && surface.isIntact() ? surface.thumbnail() : undefined,
 				),
 			isBusy: () => viewport.isDrawing,
 			onStatus: setSaveStatus,
@@ -197,8 +202,28 @@ export function PaintWorkspace({ canvasId }: { canvasId: string }) {
 		viewportRef.current = viewport;
 		autosaverRef.current = autosaver;
 
-		const saveIfHidden = () => {
+		// Cleaning up saves the last steps first. They're kept apart from the
+		// canvases, so nothing that was lost ends up in the painting.
+		const reopen = () => {
+			if (viewportRef.current !== viewport) return;
+			console.warn("The browser lost the painting's canvases");
+			setSurface(null);
+			if (performance.now() - reopenedAtRef.current < REOPEN_MS) {
+				setLoadError("failed");
+				return;
+			}
+			reopenedAtRef.current = performance.now();
+			setOpening((count) => count + 1);
+		};
+		const checkCanvases = () => {
+			if (!surface.isIntact()) reopen();
+		};
+		surface.onLost = reopen;
+		checkCanvases();
+
+		const handleVisibility = () => {
 			if (document.visibilityState === "hidden") void autosaver.flush(true);
+			else checkCanvases();
 		};
 		const warnIfUnsaved = (e: BeforeUnloadEvent) => {
 			if (!autosaver.hasUnsaved) return;
@@ -211,11 +236,11 @@ export function PaintWorkspace({ canvasId }: { canvasId: string }) {
 		};
 		const root = document.documentElement;
 		root.addEventListener("mouseleave", saveOnMouseLeave);
-		document.addEventListener("visibilitychange", saveIfHidden);
+		document.addEventListener("visibilitychange", handleVisibility);
 		window.addEventListener("beforeunload", warnIfUnsaved);
 		return () => {
 			root.removeEventListener("mouseleave", saveOnMouseLeave);
-			document.removeEventListener("visibilitychange", saveIfHidden);
+			document.removeEventListener("visibilitychange", handleVisibility);
 			window.removeEventListener("beforeunload", warnIfUnsaved);
 			// In this order: finish the stroke, save it, then free the canvases
 			viewport.dispose();

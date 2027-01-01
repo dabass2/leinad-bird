@@ -103,18 +103,28 @@ async function run(
 }
 
 async function encode(image: ImageBitmap, type: string, quality?: number) {
+	const draw = (
+		ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null,
+	) => {
+		ctx?.drawImage(image, 0, 0);
+		const pixels = ctx?.getImageData(0, 0, image.width, image.height).data;
+		// Safari can lose what's on a canvas. Storing that would wipe out paint.
+		if (!pixels?.some((value, i) => i % 4 === 3 && value > 0)) {
+			throw new Error("The image of the painting is blank");
+		}
+	};
 	let blob: Blob | null;
 	if (typeof OffscreenCanvas === "undefined") {
 		// Not in a worker: browsers without this do the storing on the page
 		const canvas = createCanvas(image.width, image.height);
-		canvas.getContext("2d")?.drawImage(image, 0, 0);
+		draw(canvas.getContext("2d"));
 		blob = await new Promise((resolve) =>
 			canvas.toBlob(resolve, type, quality),
 		);
 		canvas.width = canvas.height = 0;
 	} else {
 		const canvas = new OffscreenCanvas(image.width, image.height);
-		canvas.getContext("2d")?.drawImage(image, 0, 0);
+		draw(canvas.getContext("2d", { willReadFrequently: true }));
 		blob = await canvas.convertToBlob({ type, quality });
 	}
 	image.close();
